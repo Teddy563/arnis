@@ -385,6 +385,10 @@ pub struct WorldEditor<'a> {
     carriageway: Option<Arc<crate::floodfill_cache::CoordinateBitmap>>,
     /// The streets run a block below their sidewalks, if any. Shared with the tile editors.
     sunk_streets: Option<Arc<crate::floodfill_cache::CoordinateBitmap>>,
+    /// `--road-edge`, the curb of the sunk streets.
+    pub road_edge: crate::args::RoadEdge,
+    /// Curbs laid by this ground pass, still to be shaped to their neighbours.
+    pub(crate) curbs: Vec<crate::ground_generation::LaidCurb>,
     /// Whether a street narrows to its core where its sidewalks are mapped inside it; off in
     /// One World pieces, which would each decide from their own part of the way.
     narrow_to_paths: bool,
@@ -651,6 +655,8 @@ impl<'a> WorldEditor<'a> {
             sealed_surface: None,
             carriageway: None,
             sunk_streets: None,
+            road_edge: Default::default(),
+            curbs: Vec::new(),
             narrow_to_paths: true,
             slabbed_road_tops: CoordMap::default(),
             relief_guard: false,
@@ -797,6 +803,8 @@ impl<'a> WorldEditor<'a> {
             sealed_surface: None,
             carriageway: None,
             sunk_streets: None,
+            road_edge: Default::default(),
+            curbs: Vec::new(),
             narrow_to_paths: true,
             slabbed_road_tops: CoordMap::default(),
             relief_guard: false,
@@ -943,6 +951,8 @@ impl<'a> WorldEditor<'a> {
             sealed_surface: None,
             carriageway: None,
             sunk_streets: None,
+            road_edge: Default::default(),
+            curbs: Vec::new(),
             narrow_to_paths: true,
             slabbed_road_tops: CoordMap::default(),
             relief_guard: false,
@@ -1265,6 +1275,39 @@ impl<'a> WorldEditor<'a> {
             && [(1, 0), (-1, 0), (0, 1), (0, -1)]
                 .iter()
                 .any(|&(dx, dz)| self.on_carriageway(x + dx, z + dz))
+    }
+
+    /// The stair at (x, y, z): its block, facing, shape and whether it hangs from the top.
+    pub(crate) fn stair_at(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<(Block, StairFacing, StairShape, bool)> {
+        let block = self.get_block_absolute(x, y, z)?;
+        if !block.name().ends_with("_stairs") {
+            return None;
+        }
+        let properties = self.block_properties_absolute(x, y, z);
+        let text = |key: &str| match &properties {
+            Some(fastnbt::Value::Compound(m)) => match m.get(key) {
+                Some(fastnbt::Value::String(s)) => Some(s.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let facing = [
+            StairFacing::North,
+            StairFacing::East,
+            StairFacing::South,
+            StairFacing::West,
+        ]
+        .into_iter()
+        .find(|f| text("facing").unwrap_or("north") == f.as_str())?;
+        let shape = StairShape::ALL
+            .into_iter()
+            .find(|s| text("shape").unwrap_or("straight") == s.as_str())?;
+        Some((block, facing, shape, text("half") == Some("top")))
     }
 
     /// Whether town streets are lowered in this world.

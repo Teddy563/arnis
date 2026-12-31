@@ -724,7 +724,10 @@ impl WorldEditor<'_> {
                 return step_slab(block);
             }
             let road = paved(x, z, block).then(|| road_slab(block)).flatten();
-            road.or_else(|| regional.then(|| step_slab(block)).flatten())
+            // A road block off the road mask takes its fitted slab too: a gray concrete
+            // slab is saved as deepslate tiles before 26.3.
+            let step = || step_slab(block).map(|s| road_slab(block).unwrap_or(s));
+            road.or_else(|| regional.then(step).flatten())
         };
         let chunks: Vec<_> = region.chunks.iter().collect();
         let found: Vec<(i32, i32, i32, BlockWithProperties)> = chunks

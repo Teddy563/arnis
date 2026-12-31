@@ -1,9 +1,9 @@
 use crate::block_definitions::{
     Block, BRICK, COBBLED_DEEPSLATE_SLAB, COBBLED_DEEPSLATE_STAIRS, COBBLESTONE, CYAN_CONCRETE,
-    CYAN_CONCRETE_SLAB, CYAN_CONCRETE_STAIRS, CYAN_TERRACOTTA, DEEPSLATE_TILE_SLAB,
-    DEEPSLATE_TILE_STAIRS, DIRT, GRASS_BLOCK, GRAVEL, GRAY_CONCRETE, GRAY_CONCRETE_POWDER,
-    GRAY_CONCRETE_SLAB, GRAY_CONCRETE_STAIRS, GREEN_WOOL, IRON_BLOCK, MANGROVE_SLAB,
-    MANGROVE_STAIRS, MUD, OAK_PLANKS, PACKED_ICE, PODZOL, POLISHED_TUFF_SLAB, POLISHED_TUFF_STAIRS,
+    CYAN_CONCRETE_SLAB, CYAN_CONCRETE_STAIRS, CYAN_TERRACOTTA, DIRT, GRASS_BLOCK, GRAVEL,
+    GRAY_CONCRETE, GRAY_CONCRETE_POWDER, GRAY_CONCRETE_SLAB, GRAY_CONCRETE_STAIRS, GREEN_WOOL,
+    IRON_BLOCK, MANGROVE_SLAB, MANGROVE_STAIRS, MUD, OAK_PLANKS, PACKED_ICE, PODZOL,
+    POLISHED_DEEPSLATE_SLAB, POLISHED_DEEPSLATE_STAIRS, POLISHED_TUFF_SLAB, POLISHED_TUFF_STAIRS,
     RED_CONCRETE, RED_CONCRETE_SLAB, RED_CONCRETE_STAIRS, RED_TERRACOTTA, SAND, SMOOTH_QUARTZ_SLAB,
     SMOOTH_QUARTZ_STAIRS, STONE, STONE_BLOCK_SLAB, STONE_BRICKS, STONE_STAIRS, TERRACOTTA,
     WAXED_OXIDIZED_COPPER, WAXED_OXIDIZED_CUT_COPPER_SLAB, WAXED_OXIDIZED_CUT_COPPER_STAIRS,
@@ -279,12 +279,12 @@ pub(crate) fn fit_slabs() -> bool {
 /// 26.3 textures and by eye.
 pub(crate) fn fitted_slab(block: Block, road: RoadSurface, newest: bool) -> Option<Block> {
     let pick = |new: Block, old: Block| if newest { new } else { old };
-    let concrete = pick(GRAY_CONCRETE_SLAB, DEEPSLATE_TILE_SLAB);
+    // Not deepslate tiles, which read as black tiles beside gray concrete.
+    let concrete = pick(GRAY_CONCRETE_SLAB, POLISHED_DEEPSLATE_SLAB);
     let asphalt = match road {
         RoadSurface::Concrete => concrete,
-        RoadSurface::Terracotta => POLISHED_TUFF_SLAB,
-        // No concrete or wool slab comes as near the powder's grain as cobbled deepslate.
-        RoadSurface::Arnis | RoadSurface::Powder => COBBLED_DEEPSLATE_SLAB,
+        // Polished tuff reads closest to the mix beside it; the darker deepslates stand out.
+        RoadSurface::Arnis | RoadSurface::Powder | RoadSurface::Terracotta => POLISHED_TUFF_SLAB,
     };
     Some(match block {
         GRAY_CONCRETE => concrete,
@@ -305,7 +305,7 @@ pub(crate) fn fitted_slab(block: Block, road: RoadSurface, newest: bool) -> Opti
 pub(crate) fn stairs_of(slab: Block) -> Option<Block> {
     Some(match slab {
         GRAY_CONCRETE_SLAB => GRAY_CONCRETE_STAIRS,
-        DEEPSLATE_TILE_SLAB => DEEPSLATE_TILE_STAIRS,
+        POLISHED_DEEPSLATE_SLAB => POLISHED_DEEPSLATE_STAIRS,
         COBBLED_DEEPSLATE_SLAB => COBBLED_DEEPSLATE_STAIRS,
         POLISHED_TUFF_SLAB => POLISHED_TUFF_STAIRS,
         WHITE_CONCRETE_SLAB => WHITE_CONCRETE_STAIRS,
@@ -324,6 +324,16 @@ pub(crate) fn stairs_of(slab: Block) -> Option<Block> {
 pub(crate) fn road_slab(block: Block) -> Option<Block> {
     let newest = crate::java_version::target() == crate::java_version::JavaVersion::V26_3;
     fitted_slab(block, road_surface(), newest)
+        .map(|slab| slab_for(slab, crate::java_version::target()))
+}
+
+/// 1.20.1 has no tuff slab: the mix keeps cobbled deepslate there.
+fn slab_for(slab: Block, version: crate::java_version::JavaVersion) -> Block {
+    if slab == POLISHED_TUFF_SLAB && version == crate::java_version::JavaVersion::V1_20_1 {
+        COBBLED_DEEPSLATE_SLAB
+    } else {
+        slab
+    }
 }
 
 // Process-wide like `PATCHES` below. A plain surface is laid in powder, which everything that
@@ -463,14 +473,47 @@ mod tests {
             }
         }
         assert_eq!(at(GRAY_CONCRETE_POWDER, Concrete, true), GRAY_CONCRETE_SLAB);
-        assert_eq!(
-            at(GRAY_CONCRETE_POWDER, Powder, true),
-            COBBLED_DEEPSLATE_SLAB
-        );
+        assert_eq!(at(GRAY_CONCRETE_POWDER, Powder, true), POLISHED_TUFF_SLAB);
         assert_eq!(at(CYAN_TERRACOTTA, Terracotta, false), POLISHED_TUFF_SLAB);
-        assert_eq!(at(YELLOW_CONCRETE, Concrete, false), DEEPSLATE_TILE_SLAB);
+        assert_eq!(
+            at(YELLOW_CONCRETE, Concrete, false),
+            POLISHED_DEEPSLATE_SLAB
+        );
+        // No road, in any version or on Bedrock, is saved with a tile or blackstone step.
+        for road in [Arnis, Concrete, Powder, Terracotta] {
+            for b in [GRAY_CONCRETE, GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA] {
+                let (new, old) = (at(b, road, true), at(b, road, false));
+                let (new, slab) = (new.name(), old.name());
+                let old = crate::java_version::block_before_26_3(slab).unwrap_or(slab);
+                for name in [new, old] {
+                    assert!(
+                        !name.contains("deepslate_tile") && !name.contains("blackstone"),
+                        "{road:?} {name}"
+                    );
+                    // The default surface keeps off the dark cobbled step too.
+                    assert!(
+                        road != Arnis || b == GRAY_CONCRETE || name == "polished_tuff_slab",
+                        "{name}"
+                    );
+                }
+            }
+        }
         assert_eq!(at(YELLOW_CONCRETE, Concrete, true), YELLOW_CONCRETE_SLAB);
         assert_eq!(fitted_slab(DIRT, Arnis, true), None);
+        use crate::java_version::JavaVersion;
+        assert_eq!(
+            slab_for(POLISHED_TUFF_SLAB, JavaVersion::V1_20_1),
+            COBBLED_DEEPSLATE_SLAB
+        );
+        assert_eq!(
+            slab_for(POLISHED_TUFF_SLAB, JavaVersion::V1_21_1),
+            POLISHED_TUFF_SLAB
+        );
+        assert_eq!(
+            crate::bedrock_block_map::to_bedrock_block_with_properties(POLISHED_TUFF_SLAB, None)
+                .name,
+            "minecraft:polished_tuff_slab"
+        );
     }
 
     #[test]

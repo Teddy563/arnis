@@ -495,6 +495,8 @@ struct LiveStartOptions {
     use_3d_enabled: bool,
     #[serde(default)]
     published_models_enabled: Option<bool>,
+    #[serde(default)]
+    fit_road_slabs: Option<bool>,
     aws_only_elevation: bool,
     bake_lighting_enabled: bool,
     signage: String,
@@ -762,6 +764,7 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
     args.overture = options.overture_enabled;
     args.use_3d = options.use_3d_enabled;
     args.published_models = options.published_models_enabled;
+    args.fit_road_slabs = options.fit_road_slabs.unwrap_or(true);
     args.aws_only_elevation = options.aws_only_elevation;
     args.bake_lighting = options.bake_lighting_enabled;
     args.signage = crate::args::SignageLevel::from_str_lossy(&options.signage);
@@ -2762,6 +2765,7 @@ const WINDOW_FLAGS: &[&str] = &[
     "min-y",
     "max-y",
     "road-detail",
+    "road-edge",
     "road-surface",
     "fit-road-slabs",
     "bike-lanes",

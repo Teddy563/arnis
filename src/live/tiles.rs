@@ -57,6 +57,7 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         flag("interior", a.interior),
         flag("canopy-height", a.canopy_height),
         flag("overture", a.overture),
+        flag("fit-road-slabs", a.fit_road_slabs),
         flag("rocks", a.scatter.rocks),
         flag("bushes", a.scatter.bushes),
         format!("--overture-source={}", value_name(&a.overture_source)),
@@ -109,6 +110,11 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
             .filter(|_| a.road_surface != Default::default())
         {
             f.push(format!("--road-surface={}", v.get_name()));
+        }
+        if a.road_edge != Default::default() {
+            if let Some(v) = clap::ValueEnum::to_possible_value(&a.road_edge) {
+                f.push(format!("--road-edge={}", v.get_name()));
+            }
         }
         if a.vanilla_height {
             f.push("--vanilla-height".to_string());

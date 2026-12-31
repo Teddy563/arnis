@@ -3,18 +3,18 @@
 import assert from 'node:assert';
 
 const defaults = { 'meld-margin-input': '0', 'meld-piece-order-select': 'centre', 'meld-tree-realm-select': 'auto', 'meld-cave-style-select': 'all-mix', 'meld-rock-density-input': '0.02', 'meld-bush-density-input': '0.05', 'meld-blinear-level-input': '6' };
-const groups = { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-road-surface-group': 'arnis', 'meld-regional-style-group': 'off', 'meld-props-group': 'auto', 'meld-tree-pack-mode-group': 'add', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' };
+const groups = { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-road-surface-group': 'arnis', 'meld-road-edge-group': 'stairs', 'meld-regional-style-group': 'off', 'meld-props-group': 'auto', 'meld-tree-pack-mode-group': 'add', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' };
 const controls = new Map();
 const reset = () => {
   controls.clear();
-  Object.assign(groups, { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-road-surface-group': 'arnis', 'meld-regional-style-group': 'off', 'meld-props-group': 'auto', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' });
+  Object.assign(groups, { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-road-surface-group': 'arnis', 'meld-road-edge-group': 'stairs', 'meld-regional-style-group': 'off', 'meld-props-group': 'auto', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' });
 };
 const control = (id) => {
   if (!controls.has(id)) controls.set(id, { value: defaults[id] ?? '', checked: ['meld-buildings-toggle', 'meld-parked-cars-toggle', 'advanced-meld-features-toggle', 'start-book-toggle', 'map-item-toggle'].includes(id), dispatchEvent() {} });
   return controls.get(id);
 };
 // The choices each button group offers: a job's value is only taken when its group has it.
-const offered = { 'meld-snap-group': ['off', 'cover', 'fit', 'merge'], 'meld-piece-size-group': ['auto', '2', '4', '8'], 'meld-regional-style-group': ['off', 'on'], 'meld-road-surface-group': ['arnis', 'concrete', 'powder', 'terracotta'], 'meld-road-detail-group': ['max', 'clean', 'compact'], 'meld-props-group': ['auto', 'all', 'none', 'custom'], 'meld-tree-pack-mode-group': ['add', 'replace'], 'meld-cave-ores-group': ['normal', 'more'], 'meld-river-bed-group': ['off', 'v1'], 'meld-water-detail-group': ['default', 'scaled'], 'meld-climate-mode-group': ['origin', 'per-position'], 'meld-region-format-group': ['mca', 'blinear'], 'meld-osm-source-group': ['default', 'archive', 'region'] };
+const offered = { 'meld-snap-group': ['off', 'cover', 'fit', 'merge'], 'meld-piece-size-group': ['auto', '2', '4', '8'], 'meld-regional-style-group': ['off', 'on'], 'meld-road-edge-group': ['stairs', 'slabs', 'flat'], 'meld-road-surface-group': ['arnis', 'concrete', 'powder', 'terracotta'], 'meld-road-detail-group': ['max', 'clean', 'compact'], 'meld-props-group': ['auto', 'all', 'none', 'custom'], 'meld-tree-pack-mode-group': ['add', 'replace'], 'meld-cave-ores-group': ['normal', 'more'], 'meld-river-bed-group': ['off', 'v1'], 'meld-water-detail-group': ['default', 'scaled'], 'meld-climate-mode-group': ['origin', 'per-position'], 'meld-region-format-group': ['mca', 'blinear'], 'meld-osm-source-group': ['default', 'archive', 'region'] };
 let clicks = 0;
 // Groups greyed out: their buttons are disabled, and a disabled button ignores click().
 const greyed = new Set();

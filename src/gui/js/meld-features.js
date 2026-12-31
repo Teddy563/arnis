@@ -194,7 +194,8 @@ export function meldFlags({ oneWorld, java, caves, extendHeight, lods, plan = fa
   }
   if (choice('meld-road-detail-group') !== 'max') add('--road-detail', choice('meld-road-detail-group'));
   if (choice('meld-road-surface-group') !== 'arnis') add('--road-surface', choice('meld-road-surface-group'));
-  if (on('meld-fit-road-slabs-toggle')) f.push('--fit-road-slabs');
+  if (choice('meld-road-edge-group') !== 'stairs') add('--road-edge', choice('meld-road-edge-group'));
+  if (!enabledToggle('meld-fit-road-slabs-toggle', true)) f.push('--fit-road-slabs=false');
   if (enabledToggle('meld-surface-patches-toggle')) f.push('--surface-patches');
   if (!enabledToggle('meld-buildings-toggle', true)) f.push('--no-buildings');
   if (!enabledToggle('meld-parked-cars-toggle', true)) f.push('--no-parked-cars');
@@ -360,7 +361,8 @@ const MELD_CONTROLS = [
   ['--ram-budget-mb', 'meld-ram-budget-input', 'value', ''], ['--seed', 'meld-seed-input', 'value', ''],
   ['--min-y', 'meld-min-y-input', 'value', ''], ['--max-y', 'meld-max-y-input', 'value', ''],
   ['--road-detail', 'meld-road-detail-group', 'group', 'max'], ['--road-surface', 'meld-road-surface-group', 'group', 'arnis'],
-  ['--fit-road-slabs', 'meld-fit-road-slabs-toggle', 'toggle'],
+  ['--road-edge', 'meld-road-edge-group', 'group', 'stairs'],
+  ['--fit-road-slabs', 'meld-fit-road-slabs-toggle', 'on'],
   ['--surface-patches', 'meld-surface-patches-toggle', 'toggle'],
   ['--no-buildings', 'meld-buildings-toggle', 'untoggle'], ['--no-parked-cars', 'meld-parked-cars-toggle', 'untoggle'],
   ['--props', 'meld-props-group', 'props', 'auto'],

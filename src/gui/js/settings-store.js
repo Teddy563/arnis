@@ -115,6 +115,7 @@ const SETTINGS = [
   { id: 'meld-min-y-input', kind: 'text', store: OWN },
   { id: 'meld-max-y-input', kind: 'text', store: OWN },
   { id: 'meld-road-detail-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
+  { id: 'meld-road-edge-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
   { id: 'meld-road-surface-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
   { id: 'meld-fit-road-slabs-toggle', kind: 'checkbox', store: OWN },
   { id: 'meld-buildings-toggle', kind: 'checkbox', store: OWN },

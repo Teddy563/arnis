@@ -10,6 +10,15 @@ use clap::{ArgAction, Parser};
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// `--road-edge`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum RoadEdge {
+    #[default]
+    Stairs,
+    Slabs,
+    Flat,
+}
+
 /// Command-line arguments parser
 #[derive(Parser, Debug)]
 #[command(author, version, about)]
@@ -467,6 +476,11 @@ pub struct Args {
     /// --lowered-streets=false; not in One World pieces)
     #[arg(long = "lowered-streets", default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
     pub lowered_streets: bool,
+
+    /// The edge of a lowered street: a stair curb, a row of bottom slabs, or a plain full
+    /// block step
+    #[arg(long = "road-edge", value_enum, default_value_t = RoadEdge::Stairs)]
+    pub road_edge: RoadEdge,
 
     /// Keep the vanilla build height (Y -64 to 319) and compress taller terrain to fit. By
     /// default Arnis adds a height pack where needed on Earth. Java 1.20.1+ can extend
@@ -1008,8 +1022,14 @@ pub struct Args {
     /// Half steps in the colour of the road, its lines and bike lanes wherever it climbs a
     /// block, with or without --regional-style. Java worlds with --mc-version 26.3 get concrete
     /// slabs and need Minecraft 26.3 or newer (older versions lose them); otherwise the nearest
-    /// older slabs are used.
-    #[arg(long)]
+    /// older slabs are used. On by default; --fit-road-slabs=false turns it off.
+    #[arg(
+        long,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        default_value_t = true,
+        default_missing_value = "true"
+    )]
     pub fit_road_slabs: bool,
 
     /// Cycle paths and lanes: realistic (with --regional-style on, the country's paint; a
@@ -1653,7 +1673,6 @@ pub fn refuse_live_extras(args: &Args) -> Result<(), String> {
         ),
         (args.road_detail != RoadDetail::Max, "--road-detail"),
         (args.road_surface != RoadSurface::Arnis, "--road-surface"),
-        (args.fit_road_slabs, "--fit-road-slabs"),
         (args.bike_lanes != BikeLanes::Realistic, "--bike-lanes"),
         (args.surface_patches, "--surface-patches"),
         (
@@ -3180,6 +3199,16 @@ fn parse_duration(arg: &str) -> Result<std::time::Duration, std::num::ParseIntEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matching_road_slabs_are_on_unless_turned_off() {
+        let on = |extra: &[&str]| {
+            let argv = ["arnis", "--bbox", "1,2,3,4", "--output-dir", "."];
+            Args::parse_from(argv.iter().chain(extra)).fit_road_slabs
+        };
+        assert!(on(&[]) && on(&["--fit-road-slabs"]) && on(&["--fit-road-slabs=true"]));
+        assert!(!on(&["--fit-road-slabs=false"]));
+    }
 
     #[test]
     fn flags_that_do_nothing_are_named_and_kept() {

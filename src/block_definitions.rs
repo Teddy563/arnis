@@ -1327,6 +1327,86 @@ pub fn create_stair_with_properties(
 
     BlockWithProperties::from_arc(base_stair_block, Some(properties))
 }
+impl StairShape {
+    pub const ALL: [Self; 5] = [
+        Self::Straight,
+        Self::OuterLeft,
+        Self::OuterRight,
+        Self::InnerLeft,
+        Self::InnerRight,
+    ];
+}
+
+impl StairFacing {
+    /// One block ahead in this direction, as (dx, dz).
+    pub fn step(self) -> (i32, i32) {
+        match self {
+            Self::North => (0, -1),
+            Self::East => (1, 0),
+            Self::South => (0, 1),
+            Self::West => (-1, 0),
+        }
+    }
+
+    pub fn counter_clockwise(self) -> Self {
+        match self {
+            Self::North => Self::West,
+            Self::West => Self::South,
+            Self::South => Self::East,
+            Self::East => Self::North,
+        }
+    }
+
+    pub fn across(self, other: Self) -> bool {
+        (self.step().0 == 0) != (other.step().0 == 0)
+    }
+}
+
+/// The shape the game gives a stair from its neighbours (`StairBlock.getStairsShape`). Bedrock
+/// works it out on every load, Java on the next block update, so a world's stairs must be
+/// placed with this shape to look the same in both. `beside` is the facing of the same-half
+/// stair on that side.
+pub fn game_stair_shape(
+    facing: StairFacing,
+    beside: impl Fn(StairFacing) -> Option<StairFacing>,
+) -> StairShape {
+    let free = |side: StairFacing| beside(side) != Some(facing);
+    let turned = |side: StairFacing| beside(side).filter(|f| f.across(facing));
+    let left = |f: StairFacing| f == facing.counter_clockwise();
+    let back = facing.counter_clockwise().counter_clockwise();
+    if let Some(f) = turned(facing).filter(|f| free(f.counter_clockwise().counter_clockwise())) {
+        if left(f) {
+            StairShape::OuterLeft
+        } else {
+            StairShape::OuterRight
+        }
+    } else if let Some(f) = turned(back).filter(|&f| free(f)) {
+        if left(f) {
+            StairShape::InnerLeft
+        } else {
+            StairShape::InnerRight
+        }
+    } else {
+        StairShape::Straight
+    }
+}
+
+/// Which quarters of the cell, NW NE SW SE, stand a full block high.
+pub fn stair_quarters(facing: StairFacing, shape: StairShape) -> [bool; 4] {
+    let (fx, fz) = facing.step();
+    let (lx, lz) = facing.counter_clockwise().step();
+    [(-1, -1), (1, -1), (-1, 1), (1, 1)].map(|(x, z)| {
+        let (front, left) = (x * fx + z * fz > 0, x * lx + z * lz > 0);
+        match shape {
+            StairShape::Straight => front,
+            StairShape::OuterLeft => front && left,
+            StairShape::OuterRight => front && !left,
+            StairShape::InnerLeft => front || left,
+            StairShape::InnerRight => front || !left,
+        }
+    })
+}
+
 #[allow(clippy::type_complexity)]
 static TOP_STAIR_CACHE: Lazy<Mutex<HashMap<(u16, StairFacing, StairShape), Arc<Value>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));

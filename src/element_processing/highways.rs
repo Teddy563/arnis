@@ -1455,11 +1455,13 @@ impl RoadWork {
         for (x, y, z, surface) in treads {
             // Carry the stripes over the half step. A full-height painted
             // block would put a curb straight through the tread.
-            let slab = match surface {
+            use crate::element_processing::surfaces::{fit_slabs, road_slab};
+            let fitted = fit_slabs().then(|| road_slab(surface)).flatten();
+            let slab = fitted.unwrap_or(match surface {
                 WHITE_CONCRETE => SMOOTH_QUARTZ_SLAB,
                 YELLOW_CONCRETE => BAMBOO_SLAB,
                 _ => POLISHED_TUFF_SLAB,
-            };
+            });
             editor.set_block_absolute(slab, x, y, z, Some(&[surface]), None);
         }
         lights

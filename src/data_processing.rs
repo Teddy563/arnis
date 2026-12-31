@@ -2532,6 +2532,7 @@ pub fn generate_world_with_options(
     editor.set_walks_by_sunk(Arc::clone(&walks_by_sunk));
     if lowered_streets {
         editor.set_sunk_streets(Arc::clone(&sunk_streets));
+        editor.road_edge = args.road_edge;
     }
     let mapped_paths = Arc::new(mapped_paths);
     editor.set_mapped_paths(Arc::clone(&mapped_paths));
@@ -3762,6 +3763,7 @@ pub fn generate_world_with_options(
             tile_editor.set_carriageway(Arc::clone(&carriageway));
             if lowered_streets {
                 tile_editor.set_sunk_streets(Arc::clone(&sunk_streets));
+                tile_editor.road_edge = args.road_edge;
                 tile_editor.set_squares(Arc::clone(&squares));
                 tile_editor.set_walks_by_sunk(Arc::clone(&walks_by_sunk));
             }

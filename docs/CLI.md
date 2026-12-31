@@ -181,7 +181,7 @@ Mode: all map modes.
 | `--no-parked-cars` | switch | off | Park no cars anywhere |
 | `--road-surface` | arnis, concrete, powder, terracotta | arnis | What asphalt roads are made of: arnis (gray concrete powder and cyan terracotta mixed), concrete (gray concrete only), powder (gray concrete powder only) or ... |
 | `--road-edge` | stairs, slabs, flat | stairs | The kerb where a sidewalk sits a block above a lowered street: stairs where the edge runs straight (the default), slabs (a half step everywhere) or flat (a full block). |
-| `--fit-road-slabs` | switch | off | Half steps in the colour of the road, its lines and bike lanes wherever it climbs a block, with or without --regional-style |
+| `--fit-road-slabs` | true, false | true | Half steps in the colour of the road, its lines and bike lanes wherever it climbs a block, with or without --regional-style |
 | `--bike-lanes` | realistic, red, arnis | realistic | Cycle paths and lanes: realistic (with --regional-style on, the country's paint; a mapped colour wins), red (all red) or arnis (as before: paths red, no lanes ... |
 | `--mineplus-heights` | true, false | true | "Mineplus building heights": heights for buildings the map gives none, from the tiles of --height-tiles |
 | `--height-tiles` | PATH or URL | not set | Folder or web address of the height tiles; Mineplus's own by default, "" for none |

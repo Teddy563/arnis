@@ -26,6 +26,8 @@ pub struct Request {
     pub look: String,
     pub caves: bool,
     pub structures: bool,
+    /// `--road-edge`; missing or `stairs` is the default.
+    pub road_edge: Option<String>,
     pub villages: bool,
     /// b_linear region files, for Leaf servers only.
     pub blinear: bool,
@@ -60,6 +62,13 @@ pub fn command_line(r: &Request) -> Vec<String> {
     }
     if ["style-decay2", "post-apocalyptic"].contains(&r.look.as_str()) {
         out.push(format!("--{}", r.look));
+    }
+    if let Some(edge) = r
+        .road_edge
+        .as_deref()
+        .filter(|e| ["slabs", "flat"].contains(e))
+    {
+        out.push(format!("--road-edge={edge}"));
     }
     out.extend(r.polygons.iter().map(|p| format!("--polygon={p}")));
     if let (Some(lat), Some(lng)) = (r.spawn_lat, r.spawn_lng) {

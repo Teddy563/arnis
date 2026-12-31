@@ -20448,6 +20448,50 @@ fn settle_stair_corners(editor: &mut WorldEditor, cells: &[(i32, i32, i32)]) {
     }
 }
 
+fn is_top_slab(properties: &Value) -> bool {
+    matches!(properties, Value::Compound(m) if m.get("type") == Some(&Value::String("top".into())))
+}
+
+/// Gives the stairs at `cells` the shape the game works out from their neighbours, turning a
+/// corner to its other facing where only that one draws it.
+fn settle_stair_shapes(editor: &mut WorldEditor, cells: &[(i32, i32, i32)]) {
+    use StairFacing::{East, North, South, West};
+    // What each cell was meant to draw, before any neighbour turns.
+    let meant: Vec<_> = cells
+        .iter()
+        .filter_map(|&(x, y, z)| {
+            let (_, facing, shape, _) = editor.stair_at(x, y, z)?;
+            Some(((x, y, z), stair_quarters(facing, shape)))
+        })
+        .collect();
+    for _ in 0..2 {
+        for &((x, y, z), high) in &meant {
+            let Some((block, facing, shape, top)) = editor.stair_at(x, y, z) else {
+                continue;
+            };
+            let beside = |side: StairFacing| {
+                let (dx, dz) = side.step();
+                editor
+                    .stair_at(x + dx, y, z + dz)
+                    .filter(|n| n.3 == top)
+                    .map(|n| n.1)
+            };
+            let fits = |f: StairFacing| stair_quarters(f, game_stair_shape(f, beside)) == high;
+            let turned = [facing, North, South, East, West]
+                .into_iter()
+                .find(|&f| fits(f))
+                .unwrap_or(facing);
+            let settled = game_stair_shape(turned, beside);
+            if (turned, settled) == (facing, shape) {
+                continue;
+            }
+            let stair = create_stair_with_properties(block, turned, settled);
+            let stair = if top { top_stair(stair) } else { stair };
+            editor.set_block_with_properties_absolute(stair, x, y, z, Some(&[block]), None);
+        }
+    }
+}
+
 /// Awnings over the display windows of a shopfront: a trapdoor canopy along
 /// the top of the glass, under the sign band, one colour per building.
 fn generate_storefront_awnings(
@@ -27948,6 +27992,7 @@ fn place_roof_blocks_with_stairs(
     // crown must leave its neighbours and the supporting storey intact.
     let rule: Option<&[Block]> = (!config.trim.hollow).then_some(&[]);
 
+    let mut stairs: Vec<(i32, i32, i32)> = Vec::new();
     for &(x, z) in floor_area {
         let roof_height = roof_heights[&(x, z)];
 
@@ -27981,6 +28026,7 @@ fn place_roof_blocks_with_stairs(
                         None,
                         rule,
                     );
+                    stairs.push((x, y + config.abs_terrain_offset, z));
                 } else {
                     editor.set_block_absolute(
                         config.roof_block,
@@ -28003,6 +28049,7 @@ fn place_roof_blocks_with_stairs(
             }
         }
     }
+    settle_stair_shapes(editor, &stairs);
 }
 
 /// A sloped glass facade over `floor_area`: glass where a cell faces the
@@ -28496,7 +28543,7 @@ fn place_roof_surface(
     };
     let gable_fill = config.trim.gable_block.unwrap_or(slab_full);
     let riser = config.full_block();
-    let mut tops = FnvHashMap::with_capacity_and_hasher(floor_area.len(), Default::default());
+    let mut caps: Vec<((i32, i32), i32, RoofCap, i32)> = Vec::with_capacity(floor_area.len());
     for &(x, z) in floor_area {
         // Crash reports show a cell without a level; a cell left bare beats losing the run.
         let Some(&l) = levels.get(&(x, z)) else {
@@ -28562,7 +28609,27 @@ fn place_roof_surface(
                 .unwrap_or(0)
                 .max(0)
         };
-        let block = match cap {
+        caps.push(((x, z), l, cap, shown));
+    }
+    // How high each cell is closed: a stair or a bottom slab only over half of its own cell.
+    let closed: FnvHashMap<(i32, i32), i32> = caps
+        .iter()
+        .map(|&(c, l, cap, _)| {
+            let whole = matches!(cap, RoofCap::Full | RoofCap::Slab { top: true });
+            (c, l.div_euclid(2) + i32::from(whole))
+        })
+        .collect();
+    let mut tops = FnvHashMap::with_capacity_and_hasher(floor_area.len(), Default::default());
+    let mut stairs: Vec<(i32, i32, i32)> = Vec::new();
+    for &((x, z), l, cap, shown) in &caps {
+        let y = l.div_euclid(2);
+        // A top slab leaves the lower half of its cell open: beside a surface more than half
+        // a block down, or a gable end, that is a slit under a floating row.
+        let slit = cap == (RoofCap::Slab { top: true })
+            && ROOF_SIDES
+                .iter()
+                .any(|&(dx, dz)| grid.get(x + dx, z + dz).is_none_or(|n| n < l - 1));
+        let block = match if slit { RoofCap::Full } else { cap } {
             RoofCap::Full => BlockWithProperties::simple(if shown > 0 { riser } else { slab_full }),
             RoofCap::Stair(facing, shape) => create_stair_with_properties(stair_mat, facing, shape),
             RoofCap::Slab { top } => {
@@ -28581,8 +28648,12 @@ fn place_roof_surface(
             .any(|&(dx, dz)| off(dx, dz) && outside(x + dx, z + dz).is_some());
         let fill = if gable { gable_fill } else { slab_full };
         let rule = (overwrite_inner || edge).then_some(super::doors::DOOR_HALVES);
+        // A hollow roof still closes its risers down to where the cells beside are closed.
         let filled = if config.trim.hollow && !edge {
-            y
+            ROOF_SIDES
+                .iter()
+                .filter_map(|&(dx, dz)| closed.get(&(x + dx, z + dz)).copied())
+                .fold(y, i32::min)
         } else {
             config.base_height
         };
@@ -28593,11 +28664,44 @@ fn place_roof_surface(
                 fill
             };
             let b = supported_wall_block(editor, b, x, yy + abs, z);
-            editor.set_block_absolute(b, x, yy + abs, z, None, rule);
+            // A lower cap of this roof under the column would leave the rows above floating.
+            let partial = editor
+                .get_block_absolute(x, yy + abs, z)
+                .filter(|&old| old == stair_mat || Some(old) == slab);
+            match partial {
+                Some(old) => editor.set_block_absolute(b, x, yy + abs, z, Some(&[old]), None),
+                None => editor.set_block_absolute(b, x, yy + abs, z, None, rule),
+            }
         }
         editor.set_block_with_properties_absolute(block, x, y + abs, z, None, rule);
         tops.insert((x, z), (y, cap));
+        if matches!(cap, RoofCap::Stair(..)) {
+            stairs.push((x, y + abs, z));
+        }
     }
+    // A bottom slab with another part of the roof right over it, from this pass or an earlier
+    // one, would leave that part floating half a block up: the slab is filled out.
+    if let Some(slab) = slab {
+        let under = |editor: &WorldEditor, x: i32, y: i32, z: i32| {
+            editor.get_block_absolute(x, y, z) == Some(slab)
+                && editor
+                    .block_properties_absolute(x, y, z)
+                    .is_none_or(|p| !is_top_slab(&p))
+        };
+        for (&(x, z), &(y, _)) in &tops {
+            for yy in [y + abs - 1, y + abs] {
+                // A wall or a chimney resting on it shows the same slit.
+                let resting = editor.get_block_absolute(x, yy + 1, z).is_some();
+                let top_above = editor
+                    .block_properties_absolute(x, yy + 1, z)
+                    .is_some_and(|p| is_top_slab(&p));
+                if resting && !top_above && under(editor, x, yy, z) {
+                    editor.set_block_absolute(riser, x, yy, z, Some(&[slab]), None);
+                }
+            }
+        }
+    }
+    settle_stair_shapes(editor, &stairs);
     if !glazed {
         editor
             .mapped_roofs
@@ -28985,8 +29089,13 @@ fn place_roof_eaves(
     };
     let ring_block = |stair: BlockWithProperties, upper: bool| -> BlockWithProperties {
         match (mode, slab) {
+            // The inner row lies low in its cell so that it meets the outer row under it.
             (PitchMode::Stairs, Some(s)) if config.trim.slab_eave || config.trim.turned => {
-                make_top_slab(s)
+                if upper && !short_eave {
+                    BlockWithProperties::simple(s)
+                } else {
+                    make_top_slab(s)
+                }
             }
             (PitchMode::Slabs, Some(s)) if upper => make_top_slab(s),
             (PitchMode::Slabs, Some(s)) => BlockWithProperties::simple(s),
@@ -29089,6 +29198,22 @@ fn place_roof_eaves(
             cell.1,
         );
     }
+    // Corner stairs as the game shapes them, soffits included.
+    let mut placed: Vec<(i32, i32, i32)> = inner
+        .keys()
+        .chain(corner_inner.keys())
+        .flat_map(|&(x, z)| [(x, y_inner, z), (x, y_inner - 1, z)])
+        .chain(
+            outer
+                .keys()
+                .chain(corner_outer.keys())
+                .chain(arms.keys())
+                .map(|&(x, z)| (x, y_outer, z)),
+        )
+        .collect();
+    placed.sort_unstable();
+    placed.dedup();
+    settle_stair_shapes(editor, &placed);
 }
 
 /// Eave seeds for a roof that drops on every open side (hipped family).
@@ -30221,7 +30346,8 @@ fn generate_gabled_roof(
 type StepOf<'a> = dyn Fn(&(i32, i32)) -> (i32, i32) + 'a;
 
 /// The gablets of a Dutch gable: where the ridge's gable rises above the hipped end, the step
-/// is walled in the gable block and the top course runs one cell on over the hip, as a verge.
+/// is walled in the gable block. No course runs on over the hip: a block or more above it, a
+/// verge there floats.
 fn place_gablets(
     editor: &mut WorldEditor,
     tops: &FnvHashMap<(i32, i32), (i32, RoofCap)>,
@@ -30230,8 +30356,6 @@ fn place_gablets(
     config: &RoofConfig,
     step_of: &StepOf,
 ) {
-    let stair_mat = config.stairs();
-    let slab = roof_slab_for_stair(stair_mat);
     let abs = config.abs_terrain_offset;
     let mut cells: Vec<(&(i32, i32), &SlopeSample)> = taken.iter().collect();
     cells.sort_unstable_by_key(|(c, _)| **c);
@@ -30245,7 +30369,7 @@ fn place_gablets(
         } else {
             (x + sx, z + sz)
         };
-        let (Some(&(y, cap)), Some(&(y_out, _))) = (tops.get(&(x, z)), tops.get(&out)) else {
+        let (Some(&(y, _)), Some(&(y_out, _))) = (tops.get(&(x, z)), tops.get(&out)) else {
             continue;
         };
         if y <= y_out + 1 {
@@ -30256,15 +30380,6 @@ fn place_gablets(
                 editor.set_block_absolute(wall, x, yy + abs, z, None, Some(&[]));
             }
         }
-        let verge = match (cap, slab) {
-            (RoofCap::Stair(facing, _), _) => {
-                create_stair_with_properties(stair_mat, facing, StairShape::Straight)
-            }
-            (RoofCap::Slab { top: true }, Some(s)) => make_top_slab(s),
-            (RoofCap::Slab { top: false }, Some(s)) => BlockWithProperties::simple(s),
-            _ => continue,
-        };
-        editor.set_block_with_properties_absolute(verge, out.0, y + abs, out.1, Some(&[AIR]), None);
     }
 }
 
@@ -43864,9 +43979,11 @@ mod facade_integration_tests {
                 editor.get_block_absolute(9, y, z),
                 Some(DEEPSLATE_TILE_SLAB)
             );
-            assert_eq!(
-                editor.get_block_absolute(10, y, z),
-                Some(DEEPSLATE_TILE_SLAB)
+            // A top slab over the gable wall would leave a half-block slit: a whole block.
+            let end = editor.get_block_absolute(10, y, z);
+            assert!(
+                end == Some(DEEPSLATE_TILES) || end == Some(DEEPSLATE_TILE_SLAB),
+                "{end:?}"
             );
         }
         // Respect a post in front of one pane and leave no partial sill.
@@ -49243,6 +49360,130 @@ mod roof_geometry_tests {
         cells.sort_unstable();
         cells.dedup();
         cells
+    }
+
+    /// Every stair carries the shape the game gives it, so Bedrock and Java show the same.
+    fn assert_game_shapes(editor: &WorldEditor, cells: &[(i32, i32)]) {
+        for &(x, z) in cells {
+            for y in 0..400 {
+                let Some((_, facing, shape, hung)) = editor.stair_at(x, y, z) else {
+                    continue;
+                };
+                let beside = |side: StairFacing| {
+                    let (dx, dz) = side.step();
+                    editor
+                        .stair_at(x + dx, y, z + dz)
+                        .filter(|n| n.3 == hung)
+                        .map(|n| n.1)
+                };
+                assert_eq!(shape, game_stair_shape(facing, beside), "({x}, {y}, {z})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_roof_has_no_slit_between_its_rows() {
+        let area = XZBBox::rect_from_xz_lengths(24.0, 24.0).unwrap();
+        let cells = rect_cells(8, 8);
+        // Two half blocks a cell on a turned roof, where stair places take top slabs; hollow.
+        for hollow in [false, true] {
+            let mut editor = test_editor(&area);
+            let mut config = roof_config(&cells);
+            config.trim.turned = true;
+            config.trim.hollow = hollow;
+            let levels: RoofLevels = cells
+                .iter()
+                .map(|&(x, z)| ((x, z), 2 * BASE + 9 - 3 * x.min(3)))
+                .collect();
+            let mode = PitchMode::Slabs;
+            place_roof_surface(
+                &mut editor,
+                &cells,
+                &levels,
+                &config,
+                mode,
+                &|_, _| None,
+                true,
+            );
+            // Half blocks closed in a column: the lowest open half above the floor.
+            let filled = |editor: &WorldEditor, x: i32, z: i32, half: i32| {
+                let y = half.div_euclid(2);
+                if editor.get_block_absolute(x, y, z).is_none() {
+                    return false;
+                }
+                let state = editor.block_properties_absolute(x, y, z);
+                let slab = editor.get_block_absolute(x, y, z) == Some(BRICK_SLAB);
+                let hung = state.as_ref().is_some_and(is_top_slab);
+                !slab || (half.rem_euclid(2) == 1) == hung
+            };
+            // Beside each cell, no half block is open under its roof but above the next one.
+            for &(x, z) in cells
+                .iter()
+                .filter(|c| (1..7).contains(&c.0) && (1..7).contains(&c.1))
+            {
+                for (dx, dz) in ROOF_SIDES {
+                    let top = |x, z| (0..80).rev().find(|&h| filled(&editor, x, z, h)).unwrap();
+                    let beside = top(x + dx, z + dz);
+                    for half in beside + 1..top(x, z) {
+                        assert!(
+                            filled(&editor, x, z, half),
+                            "slit at ({x}, {z}) half {half}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_slab_under_a_higher_roof_is_filled_out() {
+        let area = XZBBox::rect_from_xz_lengths(24.0, 24.0).unwrap();
+        let mut editor = test_editor(&area);
+        let cells = rect_cells(5, 5);
+        let config = roof_config(&cells);
+        editor.set_block_absolute(BRICK_SLAB, 2, BASE + 1, 2, None, None);
+        let levels: RoofLevels = cells.iter().map(|&c| (c, 2 * (BASE + 2))).collect();
+        let mode = PitchMode::Slabs;
+        place_roof_surface(
+            &mut editor,
+            &cells,
+            &levels,
+            &config,
+            mode,
+            &|_, _| None,
+            false,
+        );
+        assert_eq!(editor.get_block_absolute(2, BASE + 1, 2), Some(BRICK));
+    }
+
+    #[test]
+    fn roof_stairs_keep_the_shape_the_game_gives_them() {
+        let area = XZBBox::rect_from_xz_lengths(24.0, 24.0).unwrap();
+        let mut editor = test_editor(&area);
+        let cells = rect_cells(12, 12);
+        let config = roof_config(&cells);
+        // A hip with a notch: outer corners, inner corners and straight runs.
+        let levels: RoofLevels = cells
+            .iter()
+            .map(|&(x, z)| {
+                let mut rise = x.min(z).min(11 - x).min(11 - z);
+                if x < 5 && z < 5 {
+                    rise = rise.min((4 - x).max(4 - z));
+                }
+                ((x, z), 2 * (BASE + rise.max(0)) + 1)
+            })
+            .collect();
+        let mode = PitchMode::Stairs;
+        place_roof_surface(
+            &mut editor,
+            &cells,
+            &levels,
+            &config,
+            mode,
+            &|_, _| None,
+            true,
+        );
+        assert_game_shapes(&editor, &cells);
     }
 
     fn rect_cells(w: i32, l: i32) -> Vec<(i32, i32)> {

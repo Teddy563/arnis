@@ -57,6 +57,23 @@ fn only_a_ridge_one_row_wide_is_capped() {
 }
 
 #[test]
+fn no_ridge_cap_floats_over_a_half_block_crest() {
+    let caps = |world: &HashMap<(i32, i32, i32), Block>| {
+        world
+            .iter()
+            .filter(|(&(x, y, z), &b)| {
+                let below = world.get(&(x, y - 1, z));
+                b.name().ends_with("_slab") && below == Some(&b)
+            })
+            .count()
+    };
+    for id in 1..30 {
+        let world = house(&HOUSE, (45.80, 24.15), true, id);
+        assert_eq!(caps(&world), 0, "{id}");
+    }
+}
+
+#[test]
 fn dormers_of_one_house_are_alike_and_mostly_gabled() {
     assert_eq!(dormer_kind(7), dormer_kind(7));
     let gabled = (0..1000)

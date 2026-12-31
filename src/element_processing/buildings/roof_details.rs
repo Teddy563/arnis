@@ -348,6 +348,16 @@ fn ridge_cap(editor: &mut WorldEditor, config: &BuildingConfig, surface: &RoofSu
     };
     let y = ridge + config.abs_terrain_offset + 1;
     for (x, z) in crest {
+        // Over a crest that ends in a bottom slab or a stair the cap would float half a block up.
+        let half = editor.get_block_absolute(x, y - 1, z).is_some_and(|b| {
+            let top = editor
+                .block_properties_absolute(x, y - 1, z)
+                .is_some_and(|p| is_top_slab(&p));
+            b.name().ends_with("_stairs") || (b.name().ends_with("_slab") && !top)
+        });
+        if half {
+            continue;
+        }
         place_props(editor, bottom_slab(slab), x, y, z);
         tally("ridgecap", x, z);
     }

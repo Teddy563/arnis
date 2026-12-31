@@ -230,6 +230,7 @@ const SEARCH_WORDS = {
   'meld-min-y-input': 'height depth bottom',
   'meld-max-y-input': 'height top',
   'meld-road-detail-group': 'markings lines sidewalks footways',
+  'meld-road-edge-group': 'curb kerb edge stairs slabs flat street pavement sidewalk',
   'meld-road-surface-group': 'asphalt concrete powder terracotta street pavement',
   'meld-regional-style-group': 'houses country walls roofs architecture',
   'meld-fit-road-slabs-toggle': 'slope hill step stairs asphalt',

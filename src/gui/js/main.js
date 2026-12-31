@@ -4636,6 +4636,7 @@ function refreshAdvancedRows() {
   row('meld-parked-cars-toggle', !limits.objects, limits.objects);
   for (const id of ['trees-toggle', 'meld-offline-toggle']) row(id, true);
   group('meld-road-surface-group', !limits.objects, limits.objects);
+  group('meld-road-edge-group', !limits.objects, limits.objects);
   group('meld-regional-style-group', true);
   refreshTurnRows();
   // A row's mark and revert are off while it is greyed: redo them when that has changed.
@@ -5770,6 +5771,7 @@ async function startLive(infiniteSeed = null) {
     overtureEnabled: settings.overtureEnabled,
     use3dEnabled: settings.use3dEnabled,
     publishedModelsEnabled: settings.publishedModels,
+    fitRoadSlabs: document.getElementById('meld-fit-road-slabs-toggle')?.checked ?? true,
     awsOnlyElevation: settings.awsOnlyElevation,
     bakeLightingEnabled: settings.bakeLightingEnabled,
     signage: settings.signage,

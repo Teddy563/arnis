@@ -78,6 +78,7 @@ pub const WORLD_OPTIONS: &[&str] = &[
     "regional-style",
     "river-bed",
     "road-detail",
+    "road-edge",
     "road-surface",
     "fit-road-slabs",
     "bike-lanes",

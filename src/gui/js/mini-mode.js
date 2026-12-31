@@ -653,6 +653,7 @@
       // The window's own switches, in Settings.
       liveMap: !state.bedrock && !!document.getElementById('live-map-toggle')?.checked,
       startBook: document.getElementById('start-book-toggle')?.checked !== false,
+      roadEdge: document.querySelector('#meld-road-edge-group .segment.active')?.dataset.v,
       wholeAgreed: askedWhole,
       ...extra,
     };

@@ -785,6 +785,20 @@
                     <input type="checkbox" class="switch" id="lowered-streets-toggle" name="lowered-streets-toggle" checked>
                   </div>
                 </div>
+                <div class="settings-row setting-tile is-wide">
+                  <label class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-kerb"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_road_edge">Road edges</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_road_edge_desc">The edge of a lowered street.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="meld-road-edge-group"><button type="button" class="segment active" data-default data-v="stairs" data-localize="meld_road_edge_stairs">Stairs</button><button type="button" class="segment" data-v="slabs" data-localize="meld_road_edge_slabs">Slabs</button><button type="button" class="segment" data-v="flat" data-localize="meld_road_edge_flat">Flat</button></div>
+                  </div>
+                </div>
 
                 <div class="settings-row setting-tile">
                   <label for="winter-toggle" class="setting-label">
@@ -2747,7 +2761,7 @@
                     </span>
                   </label>
                   <div class="settings-control">
-                    <input type="checkbox" class="switch" id="meld-fit-road-slabs-toggle" name="meld-fit-road-slabs-toggle">
+                    <input type="checkbox" class="switch" id="meld-fit-road-slabs-toggle" name="meld-fit-road-slabs-toggle" checked>
                   </div>
                 </div>
                 <div class="settings-row setting-tile meld-only">
