@@ -1,0 +1,38 @@
+# Ours, for the fork only: an unsigned .ipa for sideloading. Started by hand, uses no secrets.
+# Not tried on a device. No 3D preview (its two files are not in git, src/gui/preview3d/WASM.md).
+name: iOS (unsigned)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    if: github.repository == 'Teddy563/arnis'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios
+      - run: cargo install tauri-cli --version 2.11.4 --locked
+      # The app build needs the library as a static one; only in this checkout.
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("Cargo.toml")
+          name = 'name = "arnis_lib"'
+          text = p.read_text()
+          assert name in text
+          p.write_text(text.replace(name, name + '\ncrate-type = ["staticlib", "cdylib", "rlib"]', 1))
+          PY
+      - run: cargo tauri ios init --ci
+      - run: cargo tauri ios build --no-sign --target aarch64 --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arnis-ios-unsigned
+          path: gen/apple/build/**/*.ipa
+          if-no-files-found: error

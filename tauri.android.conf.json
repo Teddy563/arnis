@@ -1,0 +1,11 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Arnis",
+        "theme": "Dark",
+        "backgroundColor": "#141414"
+      }
+    ]
+  }
+}
