@@ -1293,6 +1293,42 @@ impl<T: Copy> ByIndex<T> {
     }
 }
 
+/// A landmark file of `landmarks::table`, read block for
+/// block: unlike `load_palettized`, no name is stood in for, and the box keeps its empty layers.
+/// `structure_void` is a cell the model leaves alone, `air` one it empties.
+pub(crate) fn load_exact(gz_bytes: &[u8]) -> Result<PalettizedSchematic, String> {
+    load_in_box(gz_bytes, u64::MAX, false, exact_block).map(|(s, _)| s)
+}
+
+/// A state `name[k=v,...]` as the block and states it was written from. `None` is an empty cell.
+pub(crate) fn exact_block(state: &str) -> Result<Option<BlockWithProperties>, String> {
+    let name = state.split('[').next().unwrap_or(state);
+    let name = name.trim_start_matches("minecraft:");
+    if name == "structure_void" {
+        return Ok(None);
+    }
+    let states = parse_state(state);
+    let id = Block::ids_named(name);
+    let carries = |b: &Block| match (b.properties(), &states) {
+        (Some(Value::Compound(own)), Some(Value::Compound(drawn))) => {
+            own.iter().all(|(k, v)| drawn.get(k) == Some(v))
+        }
+        _ => false,
+    };
+    // A model may also name a block beyond the table, as a drawing does.
+    let block = id
+        .iter()
+        .copied()
+        .find(carries)
+        .or_else(|| id.first().copied())
+        .or_else(|| Block::drawn(name))
+        .ok_or_else(|| format!("schem: unknown block {name}"))?;
+    // A chain's axis and a snow cover's depth are their id's own: the file names them so tools
+    // show them, the model carries none.
+    let states = states.filter(|_| !matches!(name, "chain" | "snow"));
+    Ok(Some(BlockWithProperties::new(block, states)))
+}
+
 /// `strict`: the file is from outside the build, and anything amiss in it refuses it whole.
 fn load_in_box(
     gz_bytes: &[u8],
@@ -1316,7 +1352,10 @@ fn load_in_box(
         if strict {
             nbt_within_bounds(&raw)?;
         }
-        fastnbt::from_bytes(&raw).map_err(|e| format!("schem: nbt parse: {e}"))?
+        // A long model turned against the grid has a box of more cells than fastnbt's own limit;
+        // a file from outside has passed `nbt_within_bounds` by here.
+        let opts = fastnbt::DeOpts::new().max_seq_len(i32::MAX as usize);
+        fastnbt::from_bytes_with_opts(&raw, opts).map_err(|e| format!("schem: nbt parse: {e}"))?
     };
     let root_c = as_compound(&root).ok_or("schem: root not a compound")?;
     let scm = root_c

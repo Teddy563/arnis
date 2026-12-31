@@ -14,7 +14,6 @@ pub mod helicopter;
 pub mod hollywood_sign;
 pub mod jetbridge;
 pub mod lighthouse;
-pub mod lm;
 pub mod plane;
 pub mod playground;
 pub mod reichstag;

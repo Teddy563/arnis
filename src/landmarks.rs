@@ -26,6 +26,7 @@ use crate::structures::schematic::{
 use crate::world_editor::WorldEditor;
 
 mod own;
+pub(crate) mod table;
 pub use own::{choose as choose_own_models, leave_out_replaced_tunnels};
 
 /// Where a landmark's blocks come from.
@@ -145,40 +146,6 @@ struct Landmark {
     /// The `--rotation` the model is drawn square to; it goes only into worlds within
     /// `TURN_TOLERANCE_DEG` of it, unresampled. `None` turns with any world.
     turn: Option<f64>,
-}
-
-/// A procedural landmark from `structures::lm::<module>`, which holds its placement constants.
-macro_rules! lm {
-    // `lm!(on_terrain "Name", "Q...", module)`: the model sits in sloping ground (Source::OnTerrain).
-    (on_terrain $name:expr, $qid:expr, $m:ident) => {
-        Landmark {
-            model: Source::OnTerrain(crate::structures::lm::$m::build),
-            ..lm!($name, $qid, $m)
-        }
-    };
-    ($name:expr, $qid:expr, $m:ident) => {
-        Landmark {
-            name: $name,
-            qid: $qid,
-            osm_ids: crate::structures::lm::$m::OSM_IDS,
-            model: Source::Built(crate::structures::lm::$m::build),
-            lat: crate::structures::lm::$m::LAT,
-            lon: crate::structures::lm::$m::LON,
-            anchor_x: crate::structures::lm::$m::ANCHOR_X,
-            anchor_z: crate::structures::lm::$m::ANCHOR_Z,
-            ground_y: crate::structures::lm::$m::GROUND_Y,
-            ground_offset: crate::structures::lm::$m::GROUND_OFFSET,
-            interior_marker: crate::structures::lm::$m::INTERIOR_MARKER,
-            ground_overlap: crate::structures::lm::$m::GROUND_OVERLAP,
-            suppress_half_x: crate::structures::lm::$m::SUPPRESS_HALF_X,
-            suppress_half_z: crate::structures::lm::$m::SUPPRESS_HALF_Z,
-            ground_ring_m: 0.0,
-            reach_m: crate::structures::lm::$m::REACH_M,
-            height: crate::structures::lm::$m::HEIGHT,
-            shared_walls: None,
-            turn: None,
-        }
-    };
 }
 
 /// Ground kept free of planted trees before a front they would hide: item and box in model cells
@@ -536,26 +503,14 @@ const LANDMARKS: &[Landmark] = &[
     Landmark {
         name: "Sydney Opera House",
         qid: "Q45178",
-        // The building and the Monumental Steps, and the pedestrian areas the model paves itself:
-        // the Western and Northern Broadwalks, the east broadwalk, the Upper and Lower Podium and
-        // the podium steps (all inside the model's outline of Bennelong Point).
-        osm_ids: &[
-            ("relation", 9_596_872),
-            ("relation", 4_645_750),
-            ("relation", 9_599_724),
-            ("relation", 9_599_723),
-            ("relation", 19_933_113),
-            ("relation", 9_596_870),
-            ("relation", 9_596_871),
-            ("relation", 9_443_810),
-        ],
+        osm_ids: &[("relation", 9_596_872)],
         model: Source::Built(crate::structures::sydney_opera_house::build),
-        // Built on the mapped point out to its shore, plan metres from OSM; anchored mid-podium.
+        // Built on the mapped outline, shell parts and harbour edge; anchored mid-podium.
         lat: -33.857_024_6,
         lon: 151.215_191_8,
-        anchor_x: crate::structures::sydney_opera_house::ANCHOR_X,
-        anchor_z: crate::structures::sydney_opera_house::ANCHOR_Z,
-        // Layer 0 is the harbour's top water layer, level with the generated quays.
+        anchor_x: 90.0,
+        anchor_z: 105.0,
+        // The broadwalk sits on the ground, the seawall below it.
         ground_y: crate::structures::sydney_opera_house::GROUND,
         ground_offset: -1,
         interior_marker: &[],
@@ -564,8 +519,8 @@ const LANDMARKS: &[Landmark] = &[
         suppress_half_x: 72.0,
         suppress_half_z: 102.0,
         ground_ring_m: 0.0,
-        reach_m: 132,
-        height: 67,
+        reach_m: 155,
+        height: 64,
         shared_walls: None,
         turn: None,
     },
@@ -1469,360 +1424,6 @@ const LANDMARKS: &[Landmark] = &[
         shared_walls: None,
         turn: Some(0.0),
     },
-    lm!("Arcul de Triumf", "Q638278", arcul_de_triumf),
-    lm!("Arc de Triomphe", "Q64436", arc_de_triomphe),
-    lm!("Ateneul Român", "Q755457", ateneul_roman),
-    lm!("St. Peter's Basilica", "Q12512", st_peters),
-    lm!("Sultan Ahmed Mosque", "Q80541", blue_mosque),
-    lm!("Galata Tower", "Q91274", galata_tower),
-    lm!("Burj Al Arab", "Q62939", burj_al_arab),
-    lm!("Tokyo Tower", "Q183536", tokyo_tower),
-    lm!("Tokyo Skytree", "Q57965", tokyo_skytree),
-    lm!("Oriental Pearl Tower", "Q223207", oriental_pearl),
-    lm!("Notre-Dame de Paris", "Q2981", notre_dame),
-    lm!("Atomium", "Q180901", atomium),
-    lm!("Taj Mahal", "Q9141", taj_mahal),
-    lm!("Leaning Tower of Pisa", "Q39054", pisa_tower),
-    lm!("CN Tower", "Q134883", cn_tower),
-    lm!("Sydney Harbour Bridge", "Q54495", sydney_harbour_bridge),
-    lm!("Golden Gate Bridge", "Q44440", golden_gate),
-    lm!("Washington Monument", "Q178114", washington_monument),
-    lm!("United States Capitol", "Q54109", us_capitol),
-    lm!(
-        "Palace of the Parliament (Casa Poporului)",
-        "Q164150",
-        palace_parliament
-    ),
-    lm!(
-        "People's Salvation Cathedral",
-        "Q1428093",
-        salvation_cathedral
-    ),
-    lm!("Palatul CEC", "Q5010221", palatul_cec),
-    lm!("Palatul Victoria", "Q1677897", palatul_victoria),
-    lm!("Palatul Regal / MNAR", "Q3361220", palatul_regal),
-    lm!("Casa Presei Libere", "Q2642991", casa_presei_libere),
-    lm!(
-        "Biblioteca Centrală Universitară (Carol I)",
-        "Q622015",
-        bcu_carol_i
-    ),
-    lm!("Palatul Cotroceni", "Q733838", palatul_cotroceni),
-    lm!(
-        "University of Bucharest main building (Palatul Universitatii)",
-        "Q608338",
-        univ_bucuresti
-    ),
-    lm!("Hanul lui Manuc", "Q1159652", hanul_lui_manuc),
-    lm!("Stavropoleos Monastery / Church", "Q3119683", stavropoleos),
-    lm!("Biserica Neagra (Black Church)", "Q910124", biserica_neagra),
-    lm!(
-        "Catedrala Evanghelica Sf. Maria",
-        "Q1760429",
-        catedrala_evanghelica_sibiu
-    ),
-    lm!(
-        "Podul Minciunilor (Bridge of Lies)",
-        "Q12738249",
-        podul_minciunilor
-    ),
-    lm!(
-        "Catedrala Mitropolitana Timisoara",
-        "Q1261597",
-        catedrala_timisoara
-    ),
-    lm!("Palatul Culturii", "Q2522104", palatul_culturii_iasi),
-    lm!(
-        "Mitropolia Moldovei (Metropolitan Cathedral)",
-        "Q8273856",
-        mitropolia_iasi
-    ),
-    lm!("Biserica Trei Ierarhi", "Q668463", trei_ierarhi),
-    lm!("St Michael's Church", "Q923595", sf_mihail_cluj),
-    lm!(
-        "Lucian Blaga National Theatre",
-        "Q1414007",
-        teatrul_national_cluj
-    ),
-    lm!("Cazinoul din Constanta", "Q12723726", cazinoul_constanta),
-    lm!("Castelul Peles", "Q917702", peles),
-    lm!("Castelul Bran", "Q390275", bran),
-    lm!("Castelul Corvinilor (Hunedoara)", "Q126576", corvin),
-    lm!(
-        "Catedrala Reintregirii (Coronation Cathedral)",
-        "Q1257623",
-        catedrala_reintregirii_alba_iulia
-    ),
-    lm!(
-        "Turnul cu Ceas Sighisoara",
-        "Q1557132",
-        turnul_ceasornic_sighisoara
-    ),
-    lm!("Charles Bridge", "Q204871", charles_bridge),
-    lm!("St Vitus Cathedral", "Q5949", st_vitus),
-    lm!(
-        "Old Town Hall + Astronomical Clock tower",
-        "Q2332231",
-        old_town_hall_prague
-    ),
-    lm!("Church of Our Lady before Tyn", "Q1453427", tyn_church),
-    lm!("Tower Bridge", "Q83125", tower_bridge),
-    lm!("Ponte Vecchio", "Q208633", ponte_vecchio),
-    lm!(
-        "Hungarian Parliament Building",
-        "Q11819",
-        hungarian_parliament
-    ),
-    lm!("Berliner Fernsehturm", "Q151356", fernsehturm_berlin),
-    lm!("Frauenkirche Dresden", "Q157229", frauenkirche_dresden),
-    lm!("London Eye", "Q160659", london_eye),
-    lm!("Saint Basil's Cathedral", "Q129846", st_basil),
-    lm!("St Stephen's Cathedral (Stephansdom)", "Q5943", stephansdom),
-    lm!("Trevi Fountain", "Q185382", trevi_fountain),
-    lm!("Pantheon", "Q99309", pantheon),
-    lm!("Milan Cathedral (Duomo di Milano)", "Q18068", milan_duomo),
-    lm!(
-        "Florence Cathedral (Santa Maria del Fiore)",
-        "Q191739",
-        florence_duomo
-    ),
-    lm!("Giotto's Campanile", "Q1140023", giotto_campanile),
-    lm!("St Mark's Basilica", "Q172988", st_marks),
-    lm!("St Mark's Campanile", "Q754194", st_marks_campanile),
-    lm!("Rialto Bridge", "Q52505", rialto_bridge),
-    lm!("Altare della Patria (Vittoriano)", "Q506234", vittoriano),
-    lm!("Castel Sant'Angelo", "Q486382", castel_santangelo),
-    // Rushmore, Gateway Arch and the Space Needle come in as built-in ports.
-    lm!(on_terrain "Crucea Eroilor Neamului (Heroes' Cross, Caraiman)", "Q3656151", crucea_caraiman),
-    lm!("Sphere (Las Vegas)", "Q60749353", the_sphere),
-    lm!("Barajul Vidraru (Vidraru Dam)", "Q1545678", vidraru_dam),
-    lm!("Széchenyi Chain Bridge", "Q465534", chain_bridge_budapest),
-    lm!("Wiener Riesenrad", "Q697578", wiener_riesenrad),
-    lm!(
-        "Catedrala Episcopală Curtea de Argeș",
-        "Q1151535",
-        curtea_de_arges
-    ),
-    lm!("Tropaeum Traiani (Adamclisi)", "Q932599", tropaeum_traiani),
-    lm!("Moscheea Carol I (Constanța)", "Q1044149", moscheea_carol),
-    lm!(on_terrain "Chipul regelui Decebal (Decebalus rock sculpture)", "Q80374", decebal),
-    lm!("Brooklyn Bridge", "Q125006", brooklyn_bridge),
-    lm!(
-        "Luxor Las Vegas pyramid and sphinx",
-        "Q637389",
-        luxor_las_vegas
-    ),
-    lm!("Lincoln Memorial", "Q213559", lincoln_memorial),
-    lm!("Chrysler Building", "Q11274", chrysler_building),
-    lm!("Empire State Building", "Q9188", empire_state),
-    lm!("Statue of Liberty", "Q9202", statue_of_liberty),
-    lm!("One World Trade Center", "Q11245", one_world_trade),
-    lm!(on_terrain "Cetatea Râșnov", "Q3656045", rasnov_fortress),
-    lm!(on_terrain "Sfinxul și Babele (Bucegi)", "Q3623938", sfinx_babele),
-    lm!("Turnul Chindiei (Târgoviște)", "Q3312702", turnul_chindiei),
-    lm!(
-        "Turnul Sfatului (Sibiu Council Tower)",
-        "Q30675330",
-        turnul_sfatului_sibiu
-    ),
-    lm!(on_terrain "Halászbástya (Fisherman's Bastion)", "Q493117", fishermans_bastion),
-    lm!("Great Pyramid of Giza (Khufu)", "Q37200", giza_khufu),
-    lm!(
-        "Pyramids of Khafre and Menkaure",
-        "Q208358",
-        giza_khafre_menkaure
-    ),
-    lm!("Farul Genovez (Constanța)", "Q12728147", farul_genovez),
-    lm!(
-        "Casa Sfatului + Turnul Trompetului (Brașov)",
-        "Q439345",
-        casa_sfatului_brasov
-    ),
-    lm!("Casa Băniei (Craiova)", "Q18538708", palatul_baniei),
-    lm!(
-        "Palatul Jean Mihail (Muzeul de Artă Craiova)",
-        "Q18545117",
-        palatul_jean_mihail
-    ),
-    lm!(on_terrain "Castelul Pelișor (Sinaia)", "Q2561653", pelisor),
-    lm!("Kölner Dom (Cologne Cathedral)", "Q4176", cologne_cathedral),
-    lm!("Westminster Abbey", "Q5933", westminster_abbey),
-    lm!(on_terrain "Mátyás-templom (Matthias Church)", "Q493133", matthias_church),
-    lm!("Schloss Schönbrunn", "Q131330", schonbrunn),
-    lm!("Gloriette", "Q873139", gloriette),
-    lm!("Karlskirche", "Q408847", karlskirche),
-    lm!(
-        "Hidrocentrala Porțile de Fier I (Iron Gates I)",
-        "Q1289417",
-        iron_gates_1
-    ),
-    lm!(on_terrain "Times Square (screens, One Times Square, TKTS steps)", "Q1139633", times_square),
-    lm!(
-        "Mănăstirea Săpânța-Peri (tallest wooden church)",
-        "Q18549623",
-        sapanta_peri
-    ),
-    lm!(
-        "Podul Anghel Saligny (King Carol I Bridge, Danube spans and viaduct)",
-        "Q3657086",
-        anghel_saligny_bridge
-    ),
-    lm!(
-        "Cetatea Oradea (Oradea Fortress, star fortress and Princely Palace)",
-        "Q12723866",
-        cetatea_oradea
-    ),
-    lm!(
-        "Palatul Culturii (Kultúrpalota), Târgu Mureș",
-        "Q1121823",
-        palatul_culturii_targu_mures
-    ),
-    lm!(on_terrain "Piața Mare (Great Square, Sibiu: Brukenthal Palace, Jesuit church and Primăria)", "Q6675722", piata_mare_sibiu),
-    lm!(
-        "Church of Saint Sava (Belgrade)",
-        "Q330385",
-        church_of_saint_sava
-    ),
-    lm!(
-        "Temple of Heaven, Hall of Prayer for Good Harvests (Beijing)",
-        "Q125445",
-        temple_of_heaven
-    ),
-    lm!("Wat Arun (Bangkok)", "Q724970", wat_arun),
-    lm!(
-        "Pyramid of the Sun (Teotihuacan)",
-        "Q29238",
-        pyramid_of_the_sun
-    ),
-    lm!(
-        "El Castillo (Chichén Itzá, Mexico)",
-        "Q1128327",
-        el_castillo_chichen_itza
-    ),
-    lm!("Cetatea Neamț (Romania)", "Q2388225", neamt_citadel),
-    lm!(
-        "Biertan fortified church (Romania)",
-        "Q16743875",
-        biertan_fortified_church
-    ),
-    lm!(
-        "Prejmer fortified church (Romania)",
-        "Q16745669",
-        prejmer_fortified_church
-    ),
-    lm!(on_terrain "Aqueduct of Segovia (Spain)", "Q244947", segovia_aqueduct),
-    lm!(
-        "Church of the Savior on Blood (Saint Petersburg)",
-        "Q215208",
-        church_savior_on_blood
-    ),
-    lm!(
-        "Supertree Grove (Gardens by the Bay, Singapore)",
-        "Q120450702",
-        supertree_grove
-    ),
-    lm!(
-        "Petrin Lookout Tower (Prague)",
-        "Q12256",
-        petrin_lookout_tower
-    ),
-    lm!(
-        "Mănăstirea Voroneț (blue-fresco church of St George, Suceava)",
-        "Q384463",
-        voronet_monastery
-    ),
-    lm!(
-        "Bârsana Monastery wooden church (Maramureș)",
-        "Q12736183",
-        barsana_wooden_church
-    ),
-    lm!(
-        "Alba Carolina Fortress Third Gate (Alba Iulia, triumphal-arch gate)",
-        "Q999000301",
-        alba_carolina_third_gate
-    ),
-    lm!("Louvre Pyramid (Paris)", "Q13397", louvre_pyramid),
-    lm!("Sagrada Família (Barcelona)", "Q48435", sagrada_familia),
-    lm!(
-        "Suceava Citadel, Cetatea de Scaun a Sucevei (ruined princely fortress)",
-        "Q4463736",
-        suceava_citadel
-    ),
-    lm!(
-        "Viscri fortified church (Saxon church and oval defence wall)",
-        "Q16749640",
-        viscri_fortified_church
-    ),
-    lm!(
-        "Patriarchal Cathedral, Bucharest (Catedrala Patriarhala)",
-        "Q1514860",
-        patriarchal_cathedral_bucharest
-    ),
-    lm!(
-        "Welcome to Fabulous Las Vegas sign",
-        "Q175665",
-        las_vegas_sign
-    ),
-    lm!(
-        "St Mary's Basilica, Krakow",
-        "Q1143171",
-        st_marys_basilica_krakow
-    ),
-    lm!(
-        "Maiden's Tower (Kiz Kulesi), Istanbul",
-        "Q848397",
-        maidens_tower
-    ),
-    lm!(
-        "Itsukushima floating torii (Great Torii)",
-        "Q97940130",
-        itsukushima_torii
-    ),
-    lm!(on_terrain "Poenari Citadel (cliff fortress)", "Q1013551", poenari_citadel),
-    lm!(on_terrain "Merry Cemetery, Sapanta (painted wooden crosses)", "Q965491", merry_cemetery_sapanta),
-    lm!(on_terrain "Neuschwanstein Castle", "Q4152", neuschwanstein),
-    lm!(on_terrain "Mont-Saint-Michel Abbey (tidal island, Normandy)", "Q651388", mont_saint_michel),
-    lm!(
-        "Motherland Monument (Mother Ukraine, Kyiv)",
-        "Q142917",
-        motherland_monument_kyiv
-    ),
-    // Washington, D.C. set.
-    lm!("White House", "Q35525", white_house),
-    lm!("Jefferson Memorial", "Q326183", jefferson_memorial),
-    lm!("Casa Mița Biciclista", "Q26257200", casa_mita_biciclista),
-    lm!("Wiener Rathaus (Vienna City Hall)", "Q686468", rathaus_wien),
-    lm!("30 Rockefeller Plaza", "Q680614", rockefeller_30),
-    lm!(
-        "Rockefeller Center Christmas",
-        "Q61210",
-        rockefeller_christmas
-    ),
-    lm!(
-        "Palatul Vulturul Negru (Black Eagle Palace, Oradea)",
-        "Q12737440",
-        palatul_vulturul_negru
-    ),
-    lm!(on_terrain "BRASOV letters on Tâmpa (Brașov)", "Q999000401", brasov_sign),
-    lm!(
-        "Castelul Sturdza (Miclăușeni, Iași county)",
-        "Q6430845",
-        sturdza_castle
-    ),
-    lm!(
-        "Palatul Administrativ (Satu Mare)",
-        "Q4683475",
-        palatul_administrativ_satu_mare
-    ),
-    lm!("Gara Fetești (Fetești-Gară)", "Q999000402", gara_fetesti),
-    lm!("Reök Palace (Szeged)", "Q1248789", reok_palace),
-    lm!("Cifrapalota (Kecskemét)", "Q735822", cifrapalota),
-    lm!(on_terrain "Castillo Monumento Colomares", "Q4141464", colomares),
-];
-
-/// Upstream v3.6.0's schematics of two landmarks we model in code. Built only where
-/// `ARNIS_LANDMARK_PLAIN` names the QID, in place of our model (see `chosen`).
-const UPSTREAM: &[Landmark] = &[
     Landmark {
         name: "Taj Mahal",
         qid: "Q9141",
@@ -1886,19 +1487,11 @@ fn qids_of(name: &str) -> Vec<String> {
         .collect()
 }
 
-/// QIDs from `ARNIS_LANDMARK_PLAIN`: built without our model. Where upstream ships a
-/// schematic (`UPSTREAM`) that stands instead, else the OSM building the generator builds
-/// on its own.
+/// QIDs from `ARNIS_LANDMARK_PLAIN`: built without a bundled model.
 fn plain_qids() -> &'static [String] {
     static PLAIN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     PLAIN.get_or_init(|| qids_of("ARNIS_LANDMARK_PLAIN"))
 }
-
-/// Built without our model unless `ARNIS_LANDMARK_ON` names them, as upstream's is in the code:
-/// the Taj Mahal and the Arc de Triomphe stand as upstream's schematics. Upstream's Tokyo Tower
-/// and white Palace of the Parliament are published building entries under the project's own
-/// terms, not a free licence, so ours stay.
-const PLAIN_BY_DEFAULT: &[&str] = &["Q9141", "Q64436"];
 
 /// Models of ours that are off until `ARNIS_LANDMARK_ON` names them: they are not reviewed
 /// yet. Times Square hangs a large slab over the street.
@@ -1909,20 +1502,18 @@ fn switched_on() -> &'static [String] {
     ON.get_or_init(|| qids_of("ARNIS_LANDMARK_ON"))
 }
 
-/// The landmarks a run may place, given the QIDs taken off our model and those switched on.
+/// Every bundled model, the registry's then the files'.
+fn all() -> impl Iterator<Item = &'static Landmark> {
+    LANDMARKS.iter().chain(table::rows())
+}
+
+/// The landmarks a run may place, given the QIDs taken off their model and those switched on.
 fn chosen<'a>(
     plain: &'a [String],
     on: &'a [String],
 ) -> impl Iterator<Item = &'static Landmark> + 'a {
-    let named = |l: &Landmark| {
-        plain.iter().any(|q| q == l.qid)
-            || (PLAIN_BY_DEFAULT.contains(&l.qid) && !on.iter().any(|q| q == l.qid))
-    };
     let off = |l: &Landmark| OFF_BY_DEFAULT.contains(&l.qid) && !on.iter().any(|q| q == l.qid);
-    LANDMARKS
-        .iter()
-        .filter(move |l| !named(l) && !off(l))
-        .chain(UPSTREAM.iter().filter(move |l| named(l)))
+    all().filter(move |l| !plain.iter().any(|q| q == l.qid) && !off(l))
 }
 
 /// `chosen` by this run's `ARNIS_LANDMARK_PLAIN`.
@@ -2103,17 +1694,41 @@ pub fn tall_models_in(
 /// Whether this run places a bundled landmark that builds this OSM element itself: landmarks
 /// are placed and one of its drawings suits the world's rotation.
 pub fn builds(args: &Args, kind: &str, id: u64) -> bool {
-    placed(args) && active().any(|l| l.fits(args.rotation) && l.lists(kind, id))
+    placed(args)
+        && active().any(|l| {
+            l.fits(args.rotation)
+                && l.lists(kind, id)
+                && !(table::is_ours(l) && crate::models_3d::entries::stands_for(args, kind, id))
+        })
 }
 
-/// Whether a bundled landmark model stands for this Wikidata QID.
+/// Whether a landmark of the registry stands for this Wikidata QID. A file of `table` does not:
+/// it gives way to the 3D model index (`gives_way`), which keeps its mesh.
 pub fn has_landmark(qid: &str) -> bool {
-    active().any(|l| l.is_qid(qid))
+    active().any(|l| !table::is_ours(l) && l.is_qid(qid))
 }
 
 /// Whether a bundled landmark model lists this element among those it replaces.
 pub(crate) fn lists(kind: &str, id: u64) -> bool {
     active().any(|l| l.lists(kind, id))
+}
+
+/// Whether the model of a file steps back: a published building entry, or a 3D model of the
+/// app's index, stands for its Wikidata item or for a building it would replace (`taken`).
+fn gives_way(
+    landmark: &Landmark,
+    taken: &HashSet<(&'static str, u64)>,
+    elements: &[ProcessedElement],
+    entry: impl Fn(&str, u64) -> bool,
+    mesh: impl Fn(&str) -> bool,
+) -> bool {
+    elements.iter().any(|e| {
+        let qid = e.tags().get("wikidata").map(|q| q.trim());
+        let same = taken.contains(&(e.kind(), e.id()))
+            || landmark.lists(e.kind(), e.id())
+            || qid.is_some_and(|q| landmark.is_qid(q));
+        same && (entry(e.kind(), e.id()) || qid.is_some_and(&mesh))
+    })
 }
 
 impl Landmark {
@@ -2198,7 +1813,7 @@ fn is_bridge_model(name: &str) -> bool {
 fn near(xzbbox: &XZBBox, llbbox: LLBBox, args: &Args) -> Vec<(&'static Landmark, i32, i32, f64)> {
     // The Rockefeller tree and rink stand only in the season (`--christmas`).
     let season = crate::element_processing::christmas::active(args);
-    crate::structures::lm::empire_state::SEASON.store(season, std::sync::atomic::Ordering::Relaxed);
+    table::SEASON.store(season, std::sync::atomic::Ordering::Relaxed);
     active()
         .filter(|l| l.fits(args.rotation) && (season || l.qid != "Q61210"))
         .filter_map(|landmark| {
@@ -2305,13 +1920,33 @@ pub fn prescan(
             },
             base_y: None,
         };
-        suppressed.extend(match &landmark.model {
+        let taken = match &landmark.model {
             Source::Drawing { run, .. } => own::suppressed_by(&placement, run, elements, args),
             _ => {
                 let footprint = Footprint::of(&model, landmark, suppress_margin(landmark) / hscale);
                 suppressed_by(&placement, &footprint, elements, args)
             }
-        });
+        };
+        if table::is_ours(landmark)
+            && gives_way(
+                landmark,
+                &taken,
+                elements,
+                |kind, id| crate::models_3d::entries::stands_for(args, kind, id),
+                |qid| {
+                    args.use_3d
+                        && !args.skip_objects()
+                        && crate::models_3d::wikidata::has_model(qid)
+                },
+            )
+        {
+            println!(
+                "  Left {} out: a published building or 3D model has it",
+                landmark.name
+            );
+            continue;
+        }
+        suppressed.extend(taken);
         models.insert(key_of(landmark), Arc::new(model));
         placements.push(placement);
     }
@@ -2328,7 +1963,6 @@ pub fn prescan(
 /// while the ground is compressed, which in a One World far south of its origin makes low, wide
 /// buildings read up to 1.5x too tall (Sydney 0.70, Agra 0.65). Towers keep their true height.
 const UNIFORM_SCALE: &[&str] = &[
-    "Q45178", // Sydney Opera House
     "Q9141",  // Taj Mahal
     "Q54109", // United States Capitol
     "Q12512", // St. Peter's Basilica
@@ -2572,7 +2206,9 @@ const OLDER_SCHEMS: &[&str] = &[
 /// buildings that stay, and take a building by its centre alone, as upstream does.
 fn takes_by_outline(landmark: &Landmark) -> bool {
     // The memorial pools are upstream's too (built in code, but not in our registry before).
-    (!matches!(landmark.model, Source::Schem(_) | Source::Drawing { .. }) && !landmark.name.starts_with("9/11 Memorial")
+    ((table::is_ours(landmark)
+        || !matches!(landmark.model, Source::Schem(_) | Source::Drawing { .. }))
+        && !landmark.name.starts_with("9/11 Memorial")
         // The houses of Sibiu stand wall to wall with these two.
         && !matches!(landmark.qid, "Q6675722" | "Q30675330"))
         || OLDER_SCHEMS.contains(&landmark.qid)
@@ -3384,6 +3020,13 @@ struct Model {
 impl Model {
     /// The landmark's blocks as drawn, shared walls last, and how many come before those.
     fn parse(landmark: &Landmark) -> Result<(PalettizedSchematic, usize), String> {
+        if let Source::Schem(bytes) | Source::SchemOnTerrain(bytes) = landmark.model {
+            if let Some(ours) = table::load(bytes) {
+                let parsed = ours?;
+                let own = parsed.voxels.len();
+                return Ok((parsed, own));
+            }
+        }
         Ok(match (&landmark.model, landmark.shared_walls) {
             (&Source::Schem(bytes), Some(walls)) => with_shared_walls(bytes, walls)?,
             (Source::Schem(bytes) | Source::SchemOnTerrain(bytes) | Source::Terrain(bytes), _) => {
@@ -3424,7 +3067,15 @@ impl Model {
     }
 
     fn load(landmark: &Landmark) -> Result<Self, String> {
-        let (mut parsed, own) = Self::parse(landmark)?;
+        let (parsed, own) = Self::parse(landmark)?;
+        Self::lay_out(landmark, parsed, own)
+    }
+
+    fn lay_out(
+        landmark: &Landmark,
+        mut parsed: PalettizedSchematic,
+        own: usize,
+    ) -> Result<Self, String> {
         join_connectables(&mut parsed);
         let mut voxels = parsed.voxels;
         let mut shared = voxels.split_off(own);
@@ -5971,13 +5622,7 @@ fn ground_samples<'a>(
     const SAMPLES: i32 = 16;
     let landmark = placement.landmark;
     let ring = landmark.ground_ring_m.max(0.0);
-    let (base_x, base_z) = BASE_SAMPLE_HALF
-        .iter()
-        .find(|(q, ..)| *q == landmark.qid)
-        .map_or(
-            (landmark.suppress_half_x, landmark.suppress_half_z),
-            |&(_, x, z)| (x, z),
-        );
+    let (base_x, base_z) = (landmark.suppress_half_x, landmark.suppress_half_z);
     let (half_x, half_z) = (base_x + ring, base_z + ring);
     // A drawing stands on the ground under its own footing.
     let (footing, grid) = match landmark.model {
@@ -6009,12 +5654,6 @@ const MAX_FOUNDATION_DEPTH: i32 = 64;
 
 /// Median terrain over the replaced area plus the offset, so a slope cannot drag
 /// the build. Only the ground layer is held above bedrock; buried courses drop.
-/// Half extents (model metres around the anchor) of the box whose median ground sets the base, for
-/// landmarks whose suppress box reaches over water.
-const BASE_SAMPLE_HALF: &[(&str, f64, f64)] = &[
-    ("Q45178", 40.0, 60.0), // Sydney Opera House: the podium on Bennelong Point
-];
-
 fn base_ground_y(editor: &WorldEditor, args: &Args, placement: &LandmarkPlacement) -> i32 {
     let levels = ground_samples(placement, args)
         .map(|(x, z)| editor.get_ground_level(x, z))
@@ -6044,8 +5683,7 @@ mod tests {
 
     /// Looked up by identity so adding a landmark cannot repoint a test.
     fn landmark(qid: &str) -> &'static Landmark {
-        LANDMARKS
-            .iter()
+        all()
             .find(|l| l.qid == qid)
             .unwrap_or_else(|| panic!("no landmark {qid}"))
     }
@@ -6063,7 +5701,7 @@ mod tests {
         let dir = std::env::var("LANDMARK_DUMP_DIR").unwrap_or_else(|_| "landmark-dump".into());
         let only = std::env::var("LANDMARK_DUMP_ONLY").unwrap_or_default();
         std::fs::create_dir_all(&dir).unwrap();
-        for l in LANDMARKS {
+        for l in all() {
             if !only.is_empty() && !only.split(',').any(|q| q == l.qid) {
                 continue;
             }
@@ -6116,8 +5754,9 @@ mod tests {
                 .map(|v| (v.0, v.1, v.2, names[usize::from(v.3)].clone()))
                 .collect()
         };
-        let differ: Vec<&str> = LANDMARKS
-            .par_iter()
+        let differ: Vec<&str> = all()
+            .collect::<Vec<_>>()
+            .into_par_iter()
             .filter(|l| built(l) != built(l))
             .map(|l| l.name)
             .collect();
@@ -6131,7 +5770,7 @@ mod tests {
         let same = |a: &Landmark, b: &Landmark| {
             (a.name, a.reach_m, a.height) == (b.name, b.reach_m, b.height)
         };
-        for l in LANDMARKS.iter().chain(UPSTREAM) {
+        for l in all() {
             let on = active().any(|a| same(a, l)) && l.fits(0.0) && l.qid != "Q61210";
             let (a, o) = (l.lat, l.lon);
             let area = format!(
@@ -6154,24 +5793,30 @@ mod tests {
     }
 
     #[test]
-    fn theirs_stand_for_ours_only_where_named() {
-        let none: [String; 0] = [];
-        let count = |plain: &[String], on: &[String], q: &str| {
-            let found: Vec<_> = chosen(plain, on).filter(|l| l.qid == q).collect();
-            (
-                found.len(),
-                found.first().map(|l| matches!(l.model, Source::Schem(_))),
-            )
+    fn a_file_model_gives_way_to_an_entry_or_a_mesh_of_the_same_building() {
+        let ours = table::rows()
+            .find(|l| l.qid == "Q30675330")
+            .expect("the Sibiu council tower");
+        assert!(table::is_ours(ours) && !table::is_ours(landmark(STADIUM)));
+        let elements = [
+            way(1, &[("building", "yes")], &[(0, 0), (4, 0), (4, 4)]),
+            way(2, &[("wikidata", "Q30675330")], &[(0, 0), (4, 0), (4, 4)]),
+            way(3, &[("wikidata", "Q1")], &[(9, 9), (12, 9), (12, 12)]),
+        ];
+        let taken = HashSet::from([("way", 1)]);
+        let gives = |entry: u64, mesh: &str| {
+            gives_way(ours, &taken, &elements, |_, id| id == entry, |q| q == mesh)
         };
-        let q = |q: &str| [q.to_string()];
-        // No model of his in the code: ours goes where it is named, and stands where not.
-        assert_eq!(count(&none, &none, "Q2981"), (1, Some(false)));
-        assert_eq!(count(&q("Q2981"), &none, "Q2981"), (0, None));
-        // His is a schematic in the code: it stands for ours, unless ours is switched on.
-        assert_eq!(count(&none, &none, "Q64436"), (1, Some(true)));
-        assert_eq!(count(&none, &q("Q64436"), "Q64436"), (1, Some(false)));
-        // His is a building entry, which is not pinned: ours stands.
-        assert_eq!(count(&none, &none, "Q183536"), (1, Some(false)));
+        // Neither stands: ours does. Nor does one of another building take it off.
+        assert!(!gives(0, ""));
+        assert!(!gives(3, "Q1"));
+        // An entry on a building it would take, or on its own item; a mesh of its item.
+        assert!(gives(1, ""));
+        assert!(gives(2, ""));
+        assert!(gives(0, "Q30675330"));
+        // The app's index keeps the meshes of the files' items.
+        assert!(!has_landmark("Q30675330"));
+        assert!(has_landmark(STADIUM));
     }
 
     #[test]
@@ -6230,7 +5875,7 @@ mod tests {
 
     #[test]
     fn every_landmark_height_is_its_models() {
-        for l in LANDMARKS {
+        for l in all() {
             let top = Model::load(l).unwrap().max_y + 1;
             assert_eq!(
                 l.height,
@@ -6243,7 +5888,7 @@ mod tests {
 
     #[test]
     fn every_landmark_asset_parses() {
-        for landmark in LANDMARKS {
+        for landmark in all() {
             let model = Model::load(landmark)
                 .unwrap_or_else(|e| panic!("{} failed to load: {e}", landmark.name));
             assert!(!model.voxels.is_empty(), "{} has no blocks", landmark.name);
@@ -6341,57 +5986,22 @@ mod tests {
     }
 
     #[test]
-    fn plain_qids_take_a_landmark_off_our_model() {
-        let ids = |plain: &[&str]| -> Vec<(&'static str, bool)> {
-            let plain: Vec<String> = plain.iter().map(|q| q.to_string()).collect();
-            chosen(&plain, &[])
-                .filter(|l| matches!(l.qid, "Q9141" | "Q64436" | "Q164150" | "Q37200"))
-                .map(|l| (l.qid, matches!(l.model, Source::Schem(_))))
-                .collect()
+    fn plain_qids_take_a_landmark_off_its_model() {
+        let count = |plain: &[String], on: &[String], q: &str| {
+            chosen(plain, on).filter(|l| l.qid == q).count()
         };
-        // Times Square is off until named in ARNIS_LANDMARK_ON.
-        assert_eq!(chosen(&[], &[]).filter(|l| l.qid == "Q1139633").count(), 0);
-        assert_eq!(
-            chosen(&[], &["Q1139633".to_string()])
-                .filter(|l| l.qid == "Q1139633")
-                .count(),
-            1
-        );
-        // Default: the Taj Mahal and the Arc de Triomphe are upstream's schematics; the Palace
-        // (whose v3.6.0 look is an online building entry, off here) and Giza (no pins here) ours.
-        let mut def = ids(&[]);
-        def.sort();
-        assert_eq!(
-            def,
-            [
-                ("Q164150", false),
-                ("Q37200", false),
-                ("Q64436", true),
-                ("Q9141", true)
-            ]
-        );
-        // ARNIS_LANDMARK_ON gives the Taj Mahal back to our model.
-        let on: Vec<String> = ["Q9141"].map(String::from).to_vec();
-        let ours: Vec<_> = chosen(&[], &on).filter(|l| l.qid == "Q9141").collect();
-        assert_eq!(ours.len(), 1);
-        assert!(ours.iter().all(|l| !matches!(l.model, Source::Schem(_))));
-        // Named plain too: upstream's schematic where there is one, else none.
-        let mut plain = ids(&["Q9141", "Q64436", "Q164150", "Q37200"]);
-        plain.sort();
-        assert_eq!(plain, [("Q64436", true), ("Q9141", true)]);
-        // The upstream entries are sound models.
-        for l in UPSTREAM {
-            let model = Model::load(l).expect("upstream schematic parses");
-            assert_eq!(l.height, model.max_y + 1 - l.ground_y, "{}", l.name);
-            assert!(LANDMARKS.iter().any(|ours| ours.qid == l.qid));
-        }
+        let q = |q: &str| [q.to_string()];
+        assert_eq!(count(&[], &[], "Q9141"), 1);
+        assert_eq!(count(&q("Q9141"), &[], "Q9141"), 0);
+        // Times Square's ID has a published entry, so no file of it is bundled, on or off.
+        assert_eq!(count(&[], &[], "Q1139633"), 0);
+        assert_eq!(count(&[], &q("Q1139633"), "Q1139633"), 0);
     }
 
     #[test]
     fn only_our_older_models_take_a_neighbour_by_its_outline() {
         let by = |qid: &str| {
-            LANDMARKS
-                .iter()
+            all()
                 .filter(|l| l.qid == qid)
                 .map(takes_by_outline)
                 .collect::<Vec<_>>()
@@ -6399,9 +6009,10 @@ mod tests {
         // Upstream's wall-to-wall ones: Neues Rathaus, Hotel Chelsea.
         assert_eq!(by("Q152979"), [false, false]);
         assert!(by("Q11290").iter().all(|&b| !b));
-        // Ours: Rushmore (a schematic live had), the Palace of the Parliament (built in code).
-        assert_eq!(by("Q83497"), [true]);
-        assert_eq!(by("Q164150"), [true]);
+        // Ours: every model of a file, but the two the houses of Sibiu stand wall to wall with.
+        let sibiu = |l: &Landmark| matches!(l.qid, "Q6675722" | "Q30675330");
+        assert_eq!(table::rows().filter(|l| sibiu(l)).count(), 2);
+        assert!(table::rows().all(|l| takes_by_outline(l) != sibiu(l)));
         // The audit's cases by name: the buildings beside Grand Central (MetLife, Graybar, Grand
         // Hyatt), the Stock Exchange and the 9/11 memorial are upstream's wall-to-wall models.
         for name in [
@@ -6409,15 +6020,14 @@ mod tests {
             "New York Stock Exchange",
             "9/11 Memorial North Pool",
         ] {
-            let named: Vec<_> = LANDMARKS.iter().filter(|l| l.name == name).collect();
+            let named: Vec<_> = all().filter(|l| l.name == name).collect();
             assert!(
                 !named.is_empty() && named.iter().all(|l| !takes_by_outline(l)),
                 "{name}"
             );
         }
         // The row-house entries have no QID and no outline rule.
-        assert!(LANDMARKS
-            .iter()
+        assert!(all()
             .filter(|l| l.qid.is_empty() && matches!(l.model, Source::Schem(_)))
             .all(|l| !takes_by_outline(l)));
     }
@@ -6425,8 +6035,9 @@ mod tests {
     #[test]
     fn landmark_identities_are_unique() {
         // A building drawn more than once has turns no world can fit two of.
-        for (i, a) in LANDMARKS.iter().enumerate() {
-            for b in &LANDMARKS[i + 1..] {
+        let rows: Vec<&Landmark> = all().collect();
+        for (i, a) in rows.iter().enumerate() {
+            for b in &rows[i + 1..] {
                 if a.qid != b.qid || a.name != b.name {
                     assert!(
                         a.qid.is_empty() || a.qid != b.qid,
@@ -6471,7 +6082,7 @@ mod tests {
     #[test]
     fn landmark_models_stay_compact() {
         assert_eq!(std::mem::size_of::<(i16, i16, i16, u8)>(), 8);
-        for landmark in LANDMARKS {
+        for landmark in all() {
             let model = Model::load(landmark).expect("parses");
             let bytes = model.voxels.len() * std::mem::size_of::<(i16, i16, i16, u8)>()
                 + model.columns.len() * std::mem::size_of::<(u32, u32)>();
@@ -6660,13 +6271,10 @@ mod tests {
     #[test]
     fn a_mini_earth_landmark_stands_where_the_list_puts_it() {
         use clap::Parser;
-        let row = LANDMARKS
-            .iter()
+        let row = all()
             .find(|l| !l.qid.is_empty() && !l.osm_ids.is_empty())
             .unwrap();
-        let out = moved(LANDMARKS.iter(), |q| {
-            (q == row.qid).then_some((0.123, -0.456))
-        });
+        let out = moved(all(), |q| (q == row.qid).then_some((0.123, -0.456)));
         let first = out[0];
         assert_eq!((first.lat, first.lon), (0.123, -0.456));
         assert!(first.osm_ids.is_empty() && first.is_qid(row.qid));
@@ -6891,8 +6499,7 @@ mod tests {
     #[test]
     fn a_pit_reads_its_ground_from_the_ring_past_it() {
         let args = world_turned(MEMORIAL_BBOX, -29.1);
-        let pool = LANDMARKS
-            .iter()
+        let pool = all()
             .find(|l| l.name == "9/11 Memorial North Pool" && l.turn == Some(-29.1))
             .unwrap();
         let placement = LandmarkPlacement {
@@ -6915,7 +6522,7 @@ mod tests {
             );
         }
         // Without a ring the box itself is read.
-        let plain = LANDMARKS.iter().find(|l| l.ground_ring_m == 0.0).unwrap();
+        let plain = all().find(|l| l.ground_ring_m == 0.0).unwrap();
         let placement = LandmarkPlacement {
             landmark: plain,
             world_x: 0,
@@ -6929,8 +6536,7 @@ mod tests {
     }
 
     fn drawing(qid: &str, turn: f64) -> &'static Landmark {
-        LANDMARKS
-            .iter()
+        all()
             .find(|l| l.qid == qid && l.turn == Some(turn))
             .unwrap_or_else(|| panic!("no drawing of {qid} at {turn}"))
     }
@@ -6944,7 +6550,7 @@ mod tests {
     // Within the tolerance every block lands on its own cell, as at the drawing's own turn.
     #[test]
     fn a_drawing_lands_block_for_block_in_a_world_turned_near_it() {
-        let drawn: Vec<&Landmark> = LANDMARKS.iter().filter(|l| l.turn.is_some()).collect();
+        let drawn: Vec<&Landmark> = all().filter(|l| l.turn.is_some()).collect();
         assert!(!drawn.is_empty());
         for l in drawn {
             let placement = LandmarkPlacement {
@@ -7146,11 +6752,10 @@ mod tests {
                 5,
             ),
         ];
-        let drawn = LANDMARKS.iter().filter(|l| l.turn.is_some()).count();
+        let drawn = all().filter(|l| l.turn.is_some()).count();
         assert_eq!(corners.len(), drawn);
         for (name, turn, bbox, lat, lon, mx, mz) in corners {
-            let l = LANDMARKS
-                .iter()
+            let l = all()
                 .find(|l| l.name == name && l.turn == Some(turn))
                 .unwrap_or_else(|| panic!("no drawing of {name} at {turn}"));
             let b: Vec<f64> = bbox.split(',').map(|v| v.parse().unwrap()).collect();
@@ -7412,7 +7017,7 @@ mod tests {
     fn a_landmark_holds_the_regions_it_stamps_and_reads() {
         use clap::Parser;
         use rayon::prelude::*;
-        LANDMARKS.par_iter().for_each(|l| {
+        all().collect::<Vec<_>>().into_par_iter().for_each(|l| {
             let model = Model::load(l).unwrap_or_else(|e| panic!("{}: {e}", l.name));
             let extent = Model::extent(l).unwrap();
             let laid_out = [model.min_x, model.max_x, model.min_z, model.max_z];
@@ -7465,7 +7070,7 @@ mod tests {
     // A drawn anchor sits on a whole cell: at a half cell a model cell's middle is a world cell's edge.
     #[test]
     fn drawn_anchors_sit_on_whole_cells() {
-        for l in LANDMARKS.iter().filter(|l| l.turn.is_some()) {
+        for l in all().filter(|l| l.turn.is_some()) {
             assert_eq!(l.anchor_x, l.anchor_x.trunc(), "{} at {:?}", l.name, l.turn);
             assert_eq!(l.anchor_z, l.anchor_z.trunc(), "{} at {:?}", l.name, l.turn);
         }
@@ -7521,7 +7126,7 @@ mod tests {
 
     #[test]
     fn models_without_a_drawn_turn_follow_every_world_turn() {
-        for l in LANDMARKS.iter().filter(|l| l.turn.is_none()) {
+        for l in all().filter(|l| l.turn.is_none()) {
             for rotation in [0.0, -29.0, 17.5, 90.0] {
                 let args = world_turned("48.17,11.54,48.18,11.56", rotation);
                 assert!(l.fits(rotation), "{}", l.name);
@@ -7619,7 +7224,7 @@ mod tests {
         use clap::Parser;
         let bbox = XZBBox::rect_from_min_max(-600, -600, 600, 600).unwrap();
         let llbbox = LLBBox::new(48.17, 11.54, 48.18, 11.56).unwrap();
-        for l in LANDMARKS {
+        for l in all() {
             let model = Model::load(l).unwrap();
             if model.parts.is_some() {
                 continue;
@@ -7681,7 +7286,7 @@ mod tests {
         let bbox = XZBBox::rect_from_min_max(-600, -600, 600, 600).unwrap();
         let llbbox = LLBBox::new(48.17, 11.54, 48.18, 11.56).unwrap();
         let mut checked = 0usize;
-        for l in LANDMARKS.iter().filter(|l| l.shared_walls.is_some()) {
+        for l in all().filter(|l| l.shared_walls.is_some()) {
             let model = Model::load(l).unwrap();
             let args = Args::parse_from([
                 "arnis".to_string(),
@@ -7745,7 +7350,7 @@ mod tests {
     // Every block of a drawing hangs on its ground layer through faces, not edges.
     #[test]
     fn drawings_have_no_loose_pieces() {
-        for l in LANDMARKS.iter().filter(|l| l.turn.is_some()) {
+        for l in all().filter(|l| l.turn.is_some()) {
             let model = Model::load(l).unwrap();
             let cells: HashSet<(i16, i16, i16)> = model
                 .voxels
@@ -7782,7 +7387,7 @@ mod tests {
     #[test]
     fn full_and_double_scale_lay_out_each_column_alone() {
         use clap::Parser;
-        for l in LANDMARKS {
+        for l in all() {
             let model = Model::load(l).unwrap();
             let placement = LandmarkPlacement {
                 landmark: l,
@@ -8038,11 +7643,47 @@ mod tests {
         assert!(layers[3..].iter().all(|s| matches!(s, None | Some(0))));
     }
 
+    /// The rows taken from entry drawings: the drawing's origin cell stands on the anchor's cell,
+    /// as the entry client lays it, whether the size is even or odd.
+    #[test]
+    fn the_rows_from_entry_drawings_stand_where_the_client_puts_them() {
+        use clap::Parser;
+        let args = Args::parse_from(["arnis", "--bbox", "1,2,3,4", "--output-dir", "."]);
+        for (qid, ox, oy, oz) in [
+            ("Q30675330", 8, 1, 7),
+            ("Q1121823", 33, 3, 41),
+            ("Q1088525", 79, 5, 116),
+            ("Q1075172", 43, 7, 41),
+            ("Q733069", 44, 7, 40),
+            ("Q1002426", 94, 3, 74),
+            ("Q16746430", 17, 3, 35),
+            ("Q3845208", 27, 2, 28),
+        ] {
+            let landmark = table::rows().find(|l| l.qid == qid).expect(qid);
+            assert_eq!(landmark.ground_y, oy, "{qid}");
+            for hscale in [1.0, 1.001] {
+                let placement = LandmarkPlacement {
+                    landmark,
+                    world_x: 0,
+                    world_z: 0,
+                    relief: 1.0,
+                    hscale,
+                    vscale: 1.0,
+                    base_y: None,
+                };
+                for (x, z) in [(0, 0), (5, -3)] {
+                    let spots = model_spots(&placement, &args, x, z);
+                    assert_eq!(spots, [(ox + x, oz + z)], "{qid} at {hscale}");
+                }
+            }
+        }
+    }
+
     // The loader drops a block name it does not know, which would leave a hole in the model.
     #[test]
     fn every_landmark_block_is_known() {
         use std::io::Read;
-        let files = LANDMARKS.iter().flat_map(|l| {
+        let files = all().flat_map(|l| {
             let model = match l.model {
                 Source::Schem(b) | Source::SchemOnTerrain(b) | Source::Terrain(b) => Some(b),
                 Source::Built(_) | Source::OnTerrain(_) | Source::Drawing { .. } => None,
@@ -8060,7 +7701,9 @@ mod tests {
             // The bounds a drawing's file is held to suit every bundled model.
             let bounded = crate::structures::schematic::nbt_within_bounds(&raw);
             assert!(bounded.is_ok(), "{} is out of a drawing's bounds", l.name);
-            let root: Value = fastnbt::from_bytes(&raw).unwrap();
+            // As the loader reads it: the longest bridge's box is past fastnbt's own limit.
+            let opts = fastnbt::DeOpts::new().max_seq_len(i32::MAX as usize);
+            let root: Value = fastnbt::from_bytes_with_opts(&raw, opts).unwrap();
             let child = |v: &Value, key: &str| match v {
                 Value::Compound(c) => c.get(key).cloned(),
                 _ => None,
@@ -8072,15 +7715,21 @@ mod tests {
             let Some(Value::Compound(palette)) = palette else {
                 panic!("{} has no palette", l.name);
             };
-            let named = palette.keys().filter(|k| *k != "minecraft:air").count();
-            let loaded = load_palettized(bytes).unwrap().palette.len();
+            // A file of `table` is read as the run reads it: `air` empties its cell and
+            // `structure_void` draws nothing. Upstream's loader draws neither.
+            let (loaded, empty) = match table::load(bytes) {
+                Some(model) => (model.unwrap(), "minecraft:structure_void"),
+                None => (load_palettized(bytes).unwrap(), "minecraft:air"),
+            };
+            let loaded = loaded.palette.len();
+            let named = palette.keys().filter(|k| *k != empty).count();
             assert_eq!(loaded, named, "{} drops block names", l.name);
         }
     }
 
     #[test]
     fn a_landmark_without_a_qid_matches_by_its_ids_only() {
-        let row = LANDMARKS.iter().find(|l| l.qid.is_empty()).unwrap();
+        let row = all().find(|l| l.qid.is_empty()).unwrap();
         assert!(!has_landmark(""));
         let tagged: crate::osm_parser::OsmData = serde_json::from_str(
             r#"{"elements": [

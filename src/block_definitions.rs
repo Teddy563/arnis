@@ -123,6 +123,26 @@ impl Block {
         drawn.contains(&name)
     }
 
+    /// The table's blocks of one name, lowest id first; several differ in a state they bring.
+    pub(crate) fn ids_named(name: &str) -> &'static [Block] {
+        static NAMED: once_cell::sync::Lazy<std::collections::HashMap<String, Vec<Block>>> =
+            once_cell::sync::Lazy::new(|| {
+                let mut named = std::collections::HashMap::<String, Vec<Block>>::new();
+                for block in (0..FIRST_DRAWN_ID).map(Block::from_raw_id) {
+                    if let Some(name) = block.try_name() {
+                        named.entry(name.to_string()).or_default().push(block);
+                    }
+                }
+                named
+            });
+        NAMED.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    /// The table's first block of this name.
+    pub(crate) fn named(name: &str) -> Option<Block> {
+        Self::ids_named(name).first().copied()
+    }
+
     /// Whether the block is one a drawing named beyond the table.
     pub(crate) fn beyond_table(&self) -> bool {
         self.id >= FIRST_DRAWN_ID

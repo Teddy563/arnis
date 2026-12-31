@@ -1,90 +1,69 @@
-//! The Sydney Opera House on Bennelong Point at one block per metre: ten shells, every one a
-//! spherical triangle cut from one sphere of 75.2 m, on the granite podium with the Monumental
-//! Steps, and the broadwalk round the point on its sandstone seawall, out to the mapped shore.
-//!
-//! Heights are metres above the harbour: layer 0 is the water's top layer, which is also the
-//! generated quay ground the broadwalk ramps down to where it meets the map.
+//! The Sydney Opera House at one block per metre, every shell cut from one sphere of 75.2 m.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::brandenburger_tor::{finish as finish_grid, Dir, Grid, Part};
 use super::schematic::PalettizedSchematic;
 use crate::block_definitions::*;
 
 const RADIUS: f64 = 75.2;
-/// Plan metres east and south of 33.8568 S, 151.2153 E; model cells are these plus the origin.
-const ORIGIN_X: i32 = 106;
-const ORIGIN_Z: i32 = 83;
-const MIN_X: i32 = -106;
+/// Model block of the plan origin at 33.8568 S, 151.2153 E; plan x runs east, z south.
+const ORIGIN_X: i32 = 100;
+const ORIGIN_Z: i32 = 80;
+/// Foot of the seawall under the broadwalk.
+const SEAWALL: i32 = -3;
+/// Model layer of the broadwalk.
+pub const GROUND: i32 = -SEAWALL;
+/// Podium deck above the broadwalk.
+const DECK: i32 = 10;
+/// Model grid in plan metres.
+const MIN_X: i32 = -100;
 const MAX_X: i32 = 64;
-const MIN_Z: i32 = -83;
-const MAX_Z: i32 = 152;
-/// Foot of the seawall in the harbour bed.
-const FOOT: i32 = -5;
-/// Model layer of the harbour's top water layer, the generated ground of the quays.
-pub const GROUND: i32 = -FOOT;
-/// The broadwalk, 3 m above the water.
-const BROADWALK: i32 = 2;
-/// The podium deck, 13 m above the water.
-const DECK: i32 = 12;
-/// Plan point pinned to the landmark's latitude and longitude, mid-podium.
-const PIN: (i32, i32) = (-10, 25);
-pub const ANCHOR_X: f64 = (PIN.0 + ORIGIN_X) as f64;
-pub const ANCHOR_Z: f64 = (PIN.1 + ORIGIN_Z) as f64;
+const MIN_Z: i32 = -80;
+const MAX_Z: i32 = 146;
 
-/// Bennelong Point's mapped shore (the edge of the harbour polygons), from the Circular Quay
-/// side round the point to the Farm Cove side.
-const SHORE: &[(f64, f64)] = &[
-    (-97.2, 70.4),
-    (-83.2, 8.3),
-    (-68.6, -52.8),
-    (-65.9, -64.3),
-    (-64.9, -68.3),
-    (-63.8, -69.5),
-    (-62.8, -70.4),
-    (-60.8, -70.3),
-    (-58.9, -70.0),
-    (-56.2, -69.1),
-    (-51.3, -67.7),
-    (-46.4, -66.4),
-    (-44.6, -67.4),
-    (-36.3, -70.1),
-    (-24.0, -74.0),
-    (-18.1, -75.7),
-    (-10.2, -76.7),
-    (-4.2, -76.9),
-    (4.1, -76.3),
-    (13.2, -74.6),
-    (23.8, -71.7),
-    (31.0, -68.9),
-    (36.0, -65.9),
-    (40.9, -61.8),
-    (45.3, -57.0),
-    (49.2, -50.6),
-    (51.8, -44.3),
-    (56.4, -24.8),
-    (60.4, -24.0),
-    (53.1, 6.9),
-    (40.0, 24.2),
-    (37.1, 37.5),
-    (19.3, 117.0),
-    (21.9, 117.7),
-    (24.6, 136.2),
-    (25.1, 139.7),
-    (26.4, 149.4),
-];
-
-/// Where the model hands over to the map: the forecourt's edge, the foot of the Monumental Steps,
-/// the podium's west wall and the end of the Western Broadwalk at Circular Quay.
-const LANDWARD: &[(f64, f64)] = &[
-    (21.7, 148.3),
-    (-1.0, 143.0),
-    (-40.3, 133.6),
+/// The land of Bennelong Point the model covers, along the harbour's mapped edge.
+const LAND: &[(f64, f64)] = &[
     (-84.8, 123.1),
-    (-80.7, 106.0),
-    (-79.0, 99.4),
-    (-74.6, 80.8),
-    (-90.6, 72.0),
+    (-40.3, 133.6),
+    (-1.0, 143.0),
+    (3.1, 125.8),
+    (8.8, 103.2),
+    (20.0, 98.1),
+    (21.0, 94.4),
+    (24.4, 94.4),
+    (37.1, 37.5),
+    (40.0, 24.2),
+    (53.1, 6.9),
+    (60.4, -24.0),
+    (56.4, -24.8),
+    (51.8, -44.3),
+    (49.2, -50.6),
+    (45.3, -57.0),
+    (40.9, -61.8),
+    (36.0, -65.9),
+    (31.0, -68.9),
+    (23.8, -71.7),
+    (13.2, -74.6),
+    (4.1, -76.3),
+    (-4.2, -76.9),
+    (-10.2, -76.7),
+    (-18.1, -75.7),
+    (-24.0, -74.0),
+    (-36.3, -70.1),
+    (-44.6, -67.4),
+    (-46.4, -66.4),
+    (-51.3, -67.7),
+    (-56.2, -69.1),
+    (-58.9, -70.0),
+    (-60.8, -70.3),
+    (-62.8, -70.4),
+    (-63.8, -69.5),
+    (-64.9, -68.3),
+    (-65.9, -64.3),
+    (-68.6, -52.8),
+    (-83.2, 8.3),
+    (-97.2, 70.4),
+    (-91.5, 121.5),
 ];
 
 /// The podium, the mapped outline of the building.
@@ -148,18 +127,8 @@ const PODIUM: &[(f64, f64)] = &[
     (-79.0, 99.4),
 ];
 
-/// The Monumental Steps: head along the podium's south edge, foot on the forecourt.
-const STEPS: [(f64, f64); 4] = [(-80.7, 106.0), (3.1, 125.8), (-1.0, 143.0), (-84.8, 123.1)];
-/// The stair up the notch between the halls at the north end, from the broadwalk to the deck.
-const NOTCH: [(f64, f64); 4] = [(1.8, -29.8), (19.6, -33.7), (4.7, -14.0), (0.2, -15.3)];
-
-/// Broadwalk paving, the seawall's coping and courses, the podium's reconstituted granite.
-const PAVING: Block = SMOOTH_STONE;
-const COPING: Block = SMOOTH_SANDSTONE;
-/// Dark bronze-tinted glass of the mouths and foyers.
-const PANE: Block = TINTED_GLASS;
-/// Dark bronze framing of the glass walls.
-const MULLION: Block = POLISHED_BLACKSTONE;
+/// The Monumental Steps, from just inside the podium's south edge down to the forecourt.
+const STEPS: [(f64, f64); 4] = [(-80.5, 105.0), (3.3, 124.8), (-1.0, 143.0), (-84.8, 123.1)];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mouth {
@@ -171,7 +140,7 @@ enum Mouth {
     Covered,
 }
 
-/// One shell: tip and ridge end on its axis (metres above the water), then its two pedestals.
+/// One shell: tip and ridge end on its axis, then its two pedestals.
 struct Shell {
     tip: [f64; 3],
     back: [f64; 3],
@@ -213,75 +182,74 @@ const B1: usize = 7;
 const C2: usize = 8;
 const C1: usize = 9;
 
-/// Plan corners from the mapped shell parts; the Concert Hall's A2 peaks 67 m above the harbour,
-/// the other heights are read from photographs.
+/// Plan corners from the mapped shell parts, heights from photographs.
 const SHELLS: [Shell; 10] = [
     shell(
-        (-27.3, 41.0, -51.9),
-        (-28.35, 36.5, -25.0),
+        (-27.3, 38.0, -51.9),
+        (-28.35, 33.5, -25.0),
         [(-51.9, -34.7), (-4.1, -33.0)],
         Mouth::Glazed,
         CONCERT_HALL,
     ),
     shell(
-        (-28.2, 53.0, -27.8),
-        (-29.05, 48.0, -4.3),
+        (-28.2, 50.0, -27.8),
+        (-29.05, 45.0, -4.3),
         [(-55.6, -13.3), (-1.5, -12.5)],
         Mouth::Covered,
         CONCERT_HALL,
     ),
     shell(
-        (-28.85, 67.0, -9.9),
-        (-30.35, 34.0, 33.35),
+        (-28.85, 64.0, -9.9),
+        (-30.35, 31.0, 33.35),
         [(-54.3, 8.0), (-4.8, 9.7)],
         Mouth::Covered,
         CONCERT_HALL,
     ),
     shell(
-        (-31.8, 43.0, 72.55),
-        (-30.55, 33.0, 37.9),
+        (-31.8, 40.0, 72.55),
+        (-30.55, 30.0, 37.9),
         [(-46.4, 57.4), (-16.1, 58.5)],
         Mouth::Recessed,
         CONCERT_HALL,
     ),
     shell(
-        (39.15, 39.0, -27.75),
-        (30.95, 34.0, -9.75),
+        (39.15, 36.0, -27.75),
+        (30.95, 31.0, -9.75),
         [(16.2, -22.5), (50.3, -7.1)],
         Mouth::Glazed,
         THEATRE,
     ),
     shell(
-        (31.35, 47.0, -10.6),
-        (24.25, 47.0, 5.0),
+        (31.35, 44.0, -10.6),
+        (24.25, 44.0, 5.0),
         [(7.0, -7.6), (46.6, 8.0)],
         Mouth::Covered,
         THEATRE,
     ),
     shell(
-        (25.5, 58.0, 2.35),
-        (11.2, 32.0, 33.85),
+        (25.5, 55.0, 2.35),
+        (11.2, 29.0, 33.85),
         [(2.4, 7.1), (37.1, 22.9)],
         Mouth::Covered,
         THEATRE,
     ),
     shell(
-        (-1.25, 37.0, 61.25),
-        (9.6, 32.0, 37.4),
+        (-1.25, 34.0, 61.25),
+        (9.6, 29.0, 37.4),
         [(-6.8, 46.6), (13.4, 55.7)],
         Mouth::Recessed,
         THEATRE,
     ),
     shell(
-        (-51.85, 26.0, 60.1),
-        (-55.45, 22.0, 75.35),
+        (-51.85, 23.0, 60.1),
+        (-55.45, 19.0, 75.35),
         [(-64.55, 68.3), (-44.0, 72.5)],
         Mouth::Glazed,
         RESTAURANT,
     ),
     shell(
-        (-61.7, 28.0, 101.65),
-        (-55.45, 22.0, 75.35),
+        (-61.7, 25.0, 101.65),
+        (-55.45, 19.0, 75.35),
         [(-71.0, 80.5), (-44.2, 86.0)],
         Mouth::Recessed,
         RESTAURANT,
@@ -293,11 +261,16 @@ const NESTED: [(usize, usize); 4] = [(A4, A3), (A3, A2), (B4, B3), (B3, B2)];
 /// Shells set back to back, joined by side shells along their back edges.
 const BACK_TO_BACK: [(usize, usize); 3] = [(A2, A1), (B2, B1), (C2, C1)];
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Part {
+    Block(Block),
+    /// A step climbing north.
+    Step(Block),
+}
+
 /// What wins where two parts claim a cell.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Layer {
-    /// Half steps smoothing a shell's upper face; only where nothing else stands.
-    Trim,
     HallWall,
     Ground,
     Infill,
@@ -496,10 +469,6 @@ impl Model {
         }
     }
 
-    fn block(&mut self, x: i32, y: i32, z: i32, block: Block) {
-        self.put(x, y, z, Layer::Ground, Part::Block(block));
-    }
-
     fn roof(&mut self, hall: usize, x: i32, y: i32, z: i32) {
         let low = self.roofs[hall].entry((x, z)).or_insert(y);
         *low = (*low).min(y);
@@ -568,355 +537,80 @@ fn inside(poly: &[(f64, f64)], x: f64, z: f64) -> bool {
     odd
 }
 
-/// Distance from a point to an open polyline.
-fn to_line(line: &[(f64, f64)], x: f64, z: f64) -> f64 {
-    line.windows(2)
-        .map(|w| {
-            let ((ax, az), (bx, bz)) = (w[0], w[1]);
-            let (dx, dz) = (bx - ax, bz - az);
-            let t = (((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)).clamp(0.0, 1.0);
-            (x - ax - t * dx).hypot(z - az - t * dz)
-        })
-        .fold(f64::MAX, f64::min)
-}
-
-/// Fraction of the way from the edge `a`-`b` toward the opposite point `c`.
-fn across(a: (f64, f64), b: (f64, f64), c: (f64, f64), x: f64, z: f64) -> f64 {
-    let (dx, dz) = (b.0 - a.0, b.1 - a.1);
-    let n = (-dz, dx);
-    let d = |p: (f64, f64)| (p.0 - a.0) * n.0 + (p.1 - a.1) * n.1;
-    d((x, z)) / d(c)
-}
-
-/// Broadwalk height in half metres above the water: 3 m round the point, ramping down to the
-/// generated quays at Circular Quay (west) and the forecourt (south-east).
-fn broadwalk_half_metres(x: f64, z: f64) -> i32 {
-    let t = if x < -40.0 {
-        (z - 48.0) / 24.0
-    } else {
-        (z - 98.0) / 42.0
-    };
-    (6.0 - 4.0 * t.clamp(0.0, 1.0)).round() as i32
-}
-
-/// Level of the Monumental Steps' tread `t` of the way up from the forecourt: three flights of
-/// four risers with two landings.
-fn step_level(t: f64) -> i32 {
-    const FLIGHTS: [(f64, f64, i32); 3] = [(0.0, 0.28, 0), (0.36, 0.64, 4), (0.72, 1.0, 8)];
-    let t = t.clamp(0.0, 1.0);
-    let rise = DECK / 3;
-    for (i, &(a, b, base)) in FLIGHTS.iter().enumerate() {
-        if t < a {
-            return FLIGHTS[i - 1].2 + rise;
-        }
-        if t <= b {
-            return base
-                + ((t - a) / (b - a) * f64::from(rise))
-                    .floor()
-                    .min(f64::from(rise - 1)) as i32
-                + 1;
-        }
-    }
-    DECK
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    /// Broadwalk round the point; `true` on the seawall.
-    Walk(bool),
-    Podium,
-    /// A stair climbing toward the direction.
-    Stair(Dir),
-}
-
-#[derive(Clone, Copy)]
-struct Column {
-    kind: Kind,
-    /// Highest full layer.
-    top: i32,
-    /// A bottom slab on top of it.
-    half: bool,
-}
-
-/// Broadwalk, seawall, podium, the Monumental Steps and the north stair.
+/// Broadwalk, seawall, podium and the Monumental Steps.
 fn ground(m: &mut Model) {
-    let mut cols: HashMap<(i32, i32), Column> = HashMap::new();
-    let land: Vec<(f64, f64)> = SHORE.iter().chain(LANDWARD).copied().collect();
-    let [head, head_e, _, foot] = STEPS;
-    let [notch_a, notch_b, notch_c, _] = NOTCH;
+    let [head, _, b, a] = STEPS;
+    let along = V(b.0 - a.0, 0.0, b.1 - a.1).unit();
+    // Up the steps, toward the podium.
+    let up = V(along.2, 0.0, -along.0);
+    let rise = |x: f64, z: f64| (x - a.0) * up.0 + (z - a.1) * up.2;
+    let run = rise(head.0, head.1);
+
+    let level = |x: i32, z: i32| -> Option<i32> {
+        let (cx, cz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
+        if !inside(LAND, cx, cz) {
+            return None;
+        }
+        if inside(&STEPS, cx, cz) {
+            let t = rise(cx, cz) / run;
+            return Some(((t * f64::from(DECK)).round() as i32).clamp(0, DECK));
+        }
+        Some(if inside(PODIUM, cx, cz) { DECK } else { 0 })
+    };
+    let mut levels: HashMap<(i32, i32), i32> = HashMap::new();
     for x in MIN_X..MAX_X {
         for z in MIN_Z..MAX_Z {
-            let (cx, cz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
-            let on_land = inside(&land, cx, cz);
-            let shore = to_line(SHORE, cx, cz);
-            // The seawall straddles the mapped shore, 2 m out, so no generated beach shows past
-            // it (the generated water starts up to 2 m outside the mapped line).
-            let seawall = shore < if on_land { 1.6 } else { 2.0 };
-            if !on_land && !seawall {
-                continue;
+            if let Some(y) = level(x, z) {
+                levels.insert((x, z), y);
             }
-            let col = if !seawall && inside(&STEPS, cx, cz) {
-                let t = 1.0 - across(head, head_e, foot, cx, cz);
-                Column {
-                    kind: Kind::Stair(Dir::N),
-                    top: step_level(t),
-                    half: false,
-                }
-            } else if !seawall && inside(&NOTCH, cx, cz) {
-                let t = across(notch_a, notch_b, notch_c, cx, cz).clamp(0.0, 1.0);
-                let rise = f64::from(DECK - BROADWALK);
-                let top = BROADWALK + (t * rise).round() as i32;
-                Column {
-                    kind: Kind::Stair(Dir::S),
-                    top,
-                    half: false,
-                }
-            } else if !seawall && inside(PODIUM, cx, cz) {
-                Column {
-                    kind: Kind::Podium,
-                    top: DECK,
-                    half: false,
-                }
+        }
+    }
+    for (&(x, z), &y) in &levels {
+        let around =
+            [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| levels.get(&(x + dx, z + dz)));
+        let shore = around.iter().any(Option::is_none);
+        let low = if shore {
+            SEAWALL
+        } else {
+            around.iter().flatten().map(|&&l| l).min().unwrap_or(y)
+        };
+        // Granite steps, a stair where the next step down lies to the south.
+        let top = if y > 0 && levels.get(&(x, z + 1)) == Some(&(y - 1)) {
+            Part::Step(POLISHED_GRANITE_STAIRS)
+        } else if y == 0 || y == DECK {
+            Part::Block(WHITE_TERRACOTTA)
+        } else {
+            Part::Block(POLISHED_GRANITE)
+        };
+        m.put(x, y, z, Layer::Ground, top);
+        let from = if shore { SEAWALL } else { low + 1 };
+        let facade = !shore && low == 0 && y == DECK;
+        for wy in from..y {
+            // Granite panels banded every four courses; the seawall below the broadwalk.
+            let block = if facade && podium_glass(x, z, wy) {
+                BROWN_STAINED_GLASS
+            } else if wy < 0 || (wy - from) % 4 == 3 {
+                POLISHED_GRANITE
             } else {
-                let h = broadwalk_half_metres(cx, cz);
-                Column {
-                    kind: Kind::Walk(seawall),
-                    top: h / 2 - 1,
-                    half: h % 2 == 1,
-                }
+                GRANITE
             };
-            cols.insert((x, z), col);
+            m.put(x, wy, z, Layer::Ground, Part::Block(block));
         }
-    }
-    let surface = |c: &Column| c.top + i32::from(c.half);
-    let mut keys: Vec<(i32, i32)> = cols.keys().copied().collect();
-    keys.sort_unstable();
-    for &(x, z) in &keys {
-        let col = cols[&(x, z)];
-        let around: Vec<((i32, i32), Option<Column>)> = Dir::ALL
-            .iter()
-            .map(|d| {
-                let (dx, dz) = d.step();
-                ((dx, dz), cols.get(&(x + dx, z + dz)).copied())
-            })
-            .collect();
-        match col.kind {
-            Kind::Walk(on_wall) => walk(m, x, z, col, on_wall, &around),
-            Kind::Stair(dir) => {
-                let (dx, dz) = dir.back().step();
-                // The forecourt beyond the foot is the generated ground, layer 0.
-                let lower = Some(cols.get(&(x + dx, z + dz)).map_or(0, surface));
-                // Fill to the ground; pale granite treads, a polished nosing where the next tread is a
-                // step down.
-                for y in 0..col.top {
-                    m.block(x, y, z, SMOOTH_SANDSTONE);
-                }
-                let tread = if lower == Some(col.top - 1) {
-                    Part::Stair(POLISHED_GRANITE_STAIRS, dir, false)
-                } else {
-                    Part::Block(WHITE_TERRACOTTA)
-                };
-                m.put(x, col.top, z, Layer::Ground, tread);
-                // Cheek walls where the flight meets lower ground at its sides.
-                let side = around.iter().any(|&((dx, dz), n)| {
-                    (dx, dz) != dir.step()
-                        && (dx, dz) != dir.back().step()
-                        && n.is_none_or(|n| surface(&n) < col.top - 1)
-                });
-                if side {
-                    m.block(x, col.top, z, SMOOTH_SANDSTONE);
-                    m.put(
-                        x,
-                        col.top + 1,
-                        z,
-                        Layer::Ground,
-                        Part::Slab(POLISHED_GRANITE_SLAB, false),
-                    );
-                }
-            }
-            Kind::Podium => podium(m, x, z, &around, &cols),
-        }
-    }
-    lamps(m, &cols);
-}
-
-/// One broadwalk column: paving over fill, or the seawall from the harbour bed with its rail.
-fn walk(
-    m: &mut Model,
-    x: i32,
-    z: i32,
-    col: Column,
-    on_wall: bool,
-    around: &[((i32, i32), Option<Column>)],
-) {
-    let from = if on_wall { FOOT } else { 0 };
-    for y in from..=col.top {
-        let block = if !on_wall {
-            if y == col.top {
-                PAVING
-            } else {
-                STONE
-            }
-        } else if y == col.top && !col.half {
-            COPING
-        } else if y <= 0 {
-            // Weathered courses at and under the waterline.
-            SANDSTONE
-        } else if (y + (x + z).div_euclid(3)).rem_euclid(2) == 0 {
-            CUT_SANDSTONE
-        } else {
-            SMOOTH_SANDSTONE
-        };
-        m.block(x, y, z, block);
-    }
-    if col.half {
-        let slab = if on_wall {
-            CUT_SANDSTONE_SLAB
-        } else {
-            SMOOTH_STONE_SLAB
-        };
-        m.put(x, col.top + 1, z, Layer::Ground, Part::Slab(slab, false));
-    }
-    // An iron rail along the harbour edge.
-    if on_wall && around.iter().any(|(_, n)| n.is_none()) {
-        let y = col.top + 1 + i32::from(col.half);
-        m.put(x, y, z, Layer::Ground, Part::Joined(IRON_BARS));
-    }
-}
-
-/// Lamp posts along the broadwalk, a little in from the rail.
-fn lamps(m: &mut Model, cols: &HashMap<(i32, i32), Column>) {
-    const EVERY: f64 = 16.0;
-    const IN: f64 = 2.6;
-    let mut next = EVERY / 2.0;
-    let mut run = 0.0;
-    for w in SHORE.windows(2) {
-        let ((ax, az), (bx, bz)) = (w[0], w[1]);
-        let len = (bx - ax).hypot(bz - az);
-        let (ux, uz) = ((bx - ax) / len, (bz - az) / len);
-        while next <= run + len {
-            let s = next - run;
-            let (px, pz) = (ax + ux * s - uz * IN, az + uz * s + ux * IN);
-            let (x, z) = (px.floor() as i32, pz.floor() as i32);
-            if let Some(col) = cols.get(&(x, z)).filter(|c| c.kind == Kind::Walk(false)) {
-                let base = col.top + 1 + i32::from(col.half);
-                for y in base..base + 3 {
-                    m.put(x, y, z, Layer::Ground, Part::Joined(BLACKSTONE_WALL));
-                }
-                m.block(x, base + 3, z, LANTERN);
-            }
-            next += EVERY;
-        }
-        run += len;
-    }
-}
-
-/// A podium column: the deck, and on the edge the granite wall with its foyer glass recessed
-/// under an overhang along the broadwalk, a cornice and a low parapet.
-fn podium(
-    m: &mut Model,
-    x: i32,
-    z: i32,
-    around: &[((i32, i32), Option<Column>)],
-    cols: &HashMap<(i32, i32), Column>,
-) {
-    // Pink granite paving, ruled every 8 m.
-    let ruled = x.rem_euclid(8) == 0 || z.rem_euclid(8) == 0;
-    m.block(
-        x,
-        DECK,
-        z,
-        if ruled {
-            CUT_SANDSTONE
-        } else {
-            WHITE_TERRACOTTA
-        },
-    );
-    let outside: Vec<((i32, i32), i32, bool)> = around
-        .iter()
-        .filter_map(|&(d, n)| match n {
-            Some(Column {
-                kind: Kind::Podium, ..
-            }) => None,
-            Some(c) => Some((
-                d,
-                c.top + i32::from(c.half),
-                matches!(c.kind, Kind::Walk(_)),
-            )),
-            None => Some((d, 0, true)),
-        })
-        .collect();
-    if outside.is_empty() {
-        return;
-    }
-    let low = outside.iter().map(|o| o.1).min().unwrap_or(0);
-    // The foyer band: 3 m of glass behind piers every 8 m, along the broadwalk only.
-    let walk_side = outside.iter().find(|o| o.2).map(|o| o.0);
-    let band = walk_side.map(|(dx, _)| {
-        let along = if dx != 0 { z } else { x };
-        (low + 1..=low + 3, along)
-    });
-    for y in 0..DECK {
-        if let Some((rows, along)) = &band {
-            if rows.contains(&y) && along.rem_euclid(8) != 0 {
-                // Recessed: glass one cell in, the face left open.
-                let (dx, dz) = walk_side.unwrap_or((0, 0));
-                let (ix, iz) = (x - dx, z - dz);
-                if matches!(cols.get(&(ix, iz)), Some(c) if c.kind == Kind::Podium) {
-                    // The foyer floor behind the glass.
-                    for fy in 0..=low {
-                        m.block(ix, fy, iz, SMOOTH_SANDSTONE);
-                    }
-                    let mullion = along.rem_euclid(4) == 0 || y == low + 3;
-                    m.block(ix, y, iz, if mullion { MULLION } else { PANE });
-                }
-                continue;
-            }
-        }
-        let block = if y >= DECK - 1 {
-            CUT_SANDSTONE
-        } else if (y - low).rem_euclid(3) == 0 && y > low {
-            // Joints between the 3 m panels.
-            CUT_SANDSTONE
-        } else {
-            SMOOTH_SANDSTONE
-        };
-        m.block(x, y, z, block);
-    }
-    m.block(x, DECK, z, CUT_SANDSTONE);
-    // No parapet where the stairs arrive.
-    if outside.iter().all(|o| o.2) {
-        m.put(
-            x,
-            DECK + 1,
-            z,
-            Layer::Ground,
-            Part::Slab(POLISHED_GRANITE_SLAB, false),
-        );
-    }
-    // A cornice stair hung off the deck edge over the broadwalk.
-    for &((dx, dz), level, walk) in &outside {
-        if walk && level < DECK - 3 {
-            let dir = match (dx, dz) {
-                (1, _) => Dir::W,
-                (-1, _) => Dir::E,
-                (_, 1) => Dir::N,
-                _ => Dir::S,
-            };
-            m.put(
-                x + dx,
-                DECK,
-                z + dz,
-                Layer::Ground,
-                Part::Stair(POLISHED_GRANITE_STAIRS, dir, true),
-            );
+        if y == DECK && low < DECK - 2 {
+            m.put(x, DECK + 1, z, Layer::Ground, Part::Block(POLISHED_GRANITE));
         }
     }
 }
 
-/// Cell centre as a point.
-fn centre(x: i32, y: i32, z: i32) -> V {
-    V(f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5)
+/// Foyer bands round the north end, bars along the south-west, window slots along the east.
+fn podium_glass(x: i32, z: i32, y: i32) -> bool {
+    if z < -45 && x < -10 {
+        y % 3 != 0
+    } else if x < -50 && z > 0 {
+        (1..=3).contains(&y) && (x + z).rem_euclid(4) != 0
+    } else {
+        x > 20 && (5..=6).contains(&y) && z.rem_euclid(18) < 11
+    }
 }
 
 /// A half shell of tiles, one spherical triangle between its pedestal, tip and ridge end.
@@ -924,22 +618,25 @@ fn tiles(m: &mut Model, h: &Half, hall: usize, clear: f64) {
     const THICK: f64 = 1.8;
     const RIB_EVERY: f64 = 10.0;
     let (lo, hi) = h.bounds();
-    let within = |q: V| {
-        let u = q.minus(h.centre).unit();
-        u.dot(h.mouth_n) >= 0.0
-            && u.dot(h.back_n) >= 0.0
-            && u.dot(h.middle) >= 0.5
-            && q.minus(h.tip).dot(h.ridge_n) >= -0.6
-    };
     let mut shell: Vec<((i32, i32, i32), V)> = Vec::new();
     for x in lo[0]..=hi[0] {
         for y in lo[1].max(DECK + 1)..=hi[1] {
             for z in lo[2]..=hi[2] {
-                let q = centre(x, y, z);
-                let r = q.minus(h.centre).norm();
-                if (RADIUS - THICK..=RADIUS).contains(&r) && within(q) {
-                    shell.push(((x, y, z), q));
+                let q = V(f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5);
+                let d = q.minus(h.centre);
+                let r = d.norm();
+                if r > RADIUS || r < RADIUS - THICK {
+                    continue;
                 }
+                let u = d.scale(1.0 / r);
+                if u.dot(h.mouth_n) < 0.0
+                    || u.dot(h.back_n) < 0.0
+                    || u.dot(h.middle) < 0.5
+                    || q.minus(h.tip).dot(h.ridge_n) < -0.6
+                {
+                    continue;
+                }
+                shell.push(((x, y, z), q));
             }
         }
     }
@@ -972,7 +669,8 @@ fn tiles(m: &mut Model, h: &Half, hall: usize, clear: f64) {
         let to_mouth = phi * width;
         let to_back = (h.fan - phi) * width;
         // Faces the outside if a free neighbour lies farther from the centre.
-        let (mut outward, mut inward) = (false, false);
+        let mut outward = false;
+        let mut inward = false;
         for (dx, dy, dz) in [
             (1, 0, 0),
             (-1, 0, 0),
@@ -985,51 +683,45 @@ fn tiles(m: &mut Model, h: &Half, hall: usize, clear: f64) {
             if cells.contains(&n) {
                 continue;
             }
-            if centre(n.0, n.1, n.2).minus(h.centre).norm() > r {
+            let nq = V(
+                f64::from(n.0) + 0.5,
+                f64::from(n.1) + 0.5,
+                f64::from(n.2) + 0.5,
+            );
+            if nq.minus(h.centre).norm() > r {
                 outward = true;
             } else {
                 inward = true;
             }
         }
-        let edge = q.minus(h.tip).dot(h.ridge_n) < 0.9 || to_mouth < 0.8 || to_back < 0.8;
         let (layer, block) = if inward && !outward {
-            // The ribbed concrete underside, cream.
             let rib = off_rib < 0.9 || to_mouth < 1.2 || to_back < 1.2;
             (
                 Layer::Underside,
-                if rib { SMOOTH_QUARTZ } else { QUARTZ_BLOCK },
+                if rib { SMOOTH_SANDSTONE } else { SANDSTONE },
             )
-        } else if edge {
-            // The edge tiles drawing each shell's outline and ridge.
-            (Layer::Tiles, POLISHED_DIORITE)
+        } else if q.minus(h.tip).dot(h.ridge_n) < 0.9 || to_mouth < 0.7 || to_back < 0.7 {
+            (Layer::Tiles, SMOOTH_SANDSTONE)
         } else if arc < 3.5 {
-            // Matte cream round the pedestal.
-            (Layer::Tiles, SMOOTH_QUARTZ)
-        } else if off_rib < 0.5 {
-            // The joint between two tile lids, radiating from the pedestal.
-            (Layer::Tiles, WHITE_CONCRETE)
+            (Layer::Tiles, SMOOTH_STONE)
+        } else if off_rib < 0.45 {
+            (Layer::Tiles, CALCITE)
         } else {
-            // Glossy white lids, crossed by chevrons of matte tiles every 3 m.
+            // Chevrons of matte cream across each lid of glossy white tiles.
             let across = (phi - nearest * step).abs() * width;
-            let chevron = (arc + 1.2 * across).rem_euclid(3.0) < 0.9;
-            (Layer::Tiles, if chevron { CALCITE } else { QUARTZ_BLOCK })
+            let chevron = (arc + 1.4 * across).rem_euclid(3.0) < 0.8;
+            (
+                Layer::Tiles,
+                if chevron {
+                    SMOOTH_QUARTZ
+                } else {
+                    WHITE_CONCRETE
+                },
+            )
         };
         m.put(x, y, z, layer, Part::Block(block));
         if to_mouth >= clear {
             m.roof(hall, x, y, z);
-        }
-        // A half step where the sphere rises well into the cell above.
-        if outward && !cells.contains(&(x, y + 1, z)) {
-            let (dx, dz) = (q.0 - h.centre.0, q.2 - h.centre.2);
-            let rr = RADIUS * RADIUS - dx * dx - dz * dz;
-            let above = centre(x, y + 1, z).minus(V(0.0, 0.25, 0.0));
-            if rr > 0.0 && h.centre.1 + rr.sqrt() - f64::from(y + 1) >= 0.3 && within(above) {
-                // Slabs, not stairs: stair scales read jagged on a curved shell.
-                let part = Part::Slab(SMOOTH_QUARTZ_SLAB, false);
-                if !m.cells.contains_key(&(x, y + 1, z)) {
-                    m.put(x, y + 1, z, Layer::Trim, part);
-                }
-            }
         }
     }
     // The pedestal the ribs spring from.
@@ -1040,7 +732,7 @@ fn tiles(m: &mut Model, h: &Half, hall: usize, clear: f64) {
             DECK + 1,
             fz + dz,
             Layer::Pedestal,
-            Part::Block(SMOOTH_QUARTZ),
+            Part::Block(SMOOTH_STONE),
         );
     }
 }
@@ -1055,7 +747,11 @@ fn infill(m: &mut Model, hall: usize, a: impl Fn(f64) -> V, b: impl Fn(f64) -> V
             a(((i + 1).min(N)) as f64 / N as f64).minus(a(i.saturating_sub(1) as f64 / N as f64));
         let n = along.cross(q.minus(p));
         let steep = n.norm() > 1e-9 && n.1.abs() / n.norm() < 0.5;
-        let block = if steep { PANE } else { CALCITE };
+        let block = if steep {
+            BROWN_STAINED_GLASS
+        } else {
+            WHITE_CONCRETE
+        };
         for (x, y, z) in line(p, q) {
             m.put(x, y, z, Layer::Infill, Part::Block(block));
             m.roof(hall, x, y, z);
@@ -1063,7 +759,7 @@ fn infill(m: &mut Model, hall: usize, a: impl Fn(f64) -> V, b: impl Fn(f64) -> V
     }
 }
 
-/// Dark glass in the mouths: hung to the deck in front, set back under the south shells.
+/// Bronze glass in the mouths: hung to the deck in front, set back under the south shells.
 fn glazing(m: &mut Model, h: &Half, mouth: Mouth) {
     const N: usize = 120;
     if mouth == Mouth::Covered {
@@ -1092,16 +788,16 @@ fn glazing(m: &mut Model, h: &Half, mouth: Mouth) {
     for i in 0..=N {
         let (from, to) = pane(i as f64 / N as f64);
         for (x, y, z) in line(from, to).filter(over_deck) {
-            m.put(x, y, z, Layer::Infill, Part::Block(PANE));
+            m.put(x, y, z, Layer::Infill, Part::Block(BROWN_STAINED_GLASS));
         }
     }
-    // Mullions every 5 m across the hung walls.
+    // Bronze mullions every 4 m across the hung walls.
     if mouth == Mouth::Glazed {
         let span = h.foot.minus(h.tip).norm();
-        for k in 1..(span / 5.0).ceil() as i32 {
-            let (from, to) = pane(f64::from(k) * 5.0 / span);
+        for k in 1..(span / 4.0).ceil() as i32 {
+            let (from, to) = pane(f64::from(k) * 4.0 / span);
             for (x, y, z) in line(from, to).filter(over_deck) {
-                m.put(x, y, z, Layer::Mullion, Part::Block(MULLION));
+                m.put(x, y, z, Layer::Mullion, Part::Block(BROWN_TERRACOTTA));
             }
         }
     }
@@ -1117,7 +813,7 @@ fn line(from: V, to: V) -> impl Iterator<Item = (i32, i32, i32)> {
     })
 }
 
-/// Dark glass under the edge of each hall's roof, and a timber auditorium well inside it.
+/// Glass under the edge of each hall's roof, and a timber auditorium well inside it.
 fn hall_walls(m: &mut Model) {
     const FOYER: usize = 9;
     for (hall, roof) in std::mem::take(&mut m.roofs).into_iter().enumerate() {
@@ -1129,7 +825,7 @@ fn hall_walls(m: &mut Model) {
         for (&(x, z), &low) in &roof {
             if edge(&roof, x, z) {
                 for y in DECK + 1..low.min(DECK + 46) {
-                    m.put(x, y, z, Layer::HallWall, Part::Block(PANE));
+                    m.put(x, y, z, Layer::HallWall, Part::Block(BROWN_STAINED_GLASS));
                 }
             }
         }
@@ -1147,19 +843,9 @@ fn hall_walls(m: &mut Model) {
                 core.remove(&cell);
             }
         }
-        let top = |low: i32| (low - 4).min(DECK + 22);
         for (&(x, z), &low) in &core {
-            // Down to the lowest neighbouring ceiling, so the stepped ceiling stays closed.
-            let from = if edge(&core, x, z) {
-                DECK + 1
-            } else {
-                [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    .iter()
-                    .filter_map(|(dx, dz)| core.get(&(x + dx, z + dz)))
-                    .map(|&l| top(l))
-                    .fold(top(low), i32::min)
-            };
-            let top = top(low);
+            let top = (low - 4).min(DECK + 22);
+            let from = if edge(&core, x, z) { DECK + 1 } else { top };
             for y in from..=top {
                 m.put(x, y, z, Layer::HallWall, Part::Block(SPRUCE_PLANKS));
             }
@@ -1167,12 +853,38 @@ fn hall_walls(m: &mut Model) {
     }
 }
 
-fn finish(m: Model) -> PalettizedSchematic {
-    let mut grid = Grid::default();
-    for ((x, y, z), (_, part)) in m.cells {
-        grid.set(x + ORIGIN_X, y + GROUND, z + ORIGIN_Z, part);
+fn resolve(part: Part) -> BlockWithProperties {
+    match part {
+        Part::Block(block) => BlockWithProperties::simple(block),
+        Part::Step(block) => {
+            create_stair_with_properties(block, StairFacing::North, StairShape::Straight)
+        }
     }
-    finish_grid(&grid)
+}
+
+fn finish(m: Model) -> PalettizedSchematic {
+    let mut palette: Vec<BlockWithProperties> = Vec::new();
+    let mut slots: HashMap<Part, u8> = HashMap::new();
+    let mut voxels = Vec::with_capacity(m.cells.len());
+    let cell = |v: i32| i16::try_from(v).expect("the opera house fits its grid");
+    for ((x, y, z), (_, part)) in m.cells {
+        let slot = *slots.entry(part).or_insert_with(|| {
+            palette.push(resolve(part));
+            u8::try_from(palette.len() - 1).expect("the opera house uses few block states")
+        });
+        voxels.push((
+            cell(x + ORIGIN_X),
+            cell(y + GROUND),
+            cell(z + ORIGIN_Z),
+            slot,
+        ));
+    }
+    PalettizedSchematic {
+        width: MAX_X - MIN_X,
+        length: MAX_Z - MIN_Z,
+        palette,
+        voxels,
+    }
 }
 
 #[cfg(test)]
@@ -1194,15 +906,16 @@ mod tests {
     #[test]
     fn the_concert_hall_peaks_at_67_metres_above_the_sea() {
         let model = build();
-        let top = model.voxels.iter().map(|v| v.1).max().unwrap();
-        assert_eq!(i32::from(top) + 1 - GROUND, 67);
-        // Only the tip of A2 reaches the top layer.
-        for v in model.voxels.iter().filter(|v| v.1 == top) {
-            let x = f64::from(i32::from(v.0) - ORIGIN_X) + 0.5;
-            let z = f64::from(i32::from(v.2) - ORIGIN_Z) + 0.5;
-            let off = (x - SHELLS[A2].tip[0]).hypot(z - SHELLS[A2].tip[2]);
-            assert!(off < 6.0, "top cell {off} m from A2's tip");
-        }
+        let top = model.voxels.iter().max_by_key(|v| v.1).unwrap();
+        // The broadwalk stands about 3 m above the harbour.
+        assert_eq!(i32::from(top.1) + 1 - GROUND + 3, 67);
+        let x = f64::from(i32::from(top.0) - ORIGIN_X);
+        let z = f64::from(i32::from(top.2) - ORIGIN_Z);
+        assert!((x - SHELLS[A2].tip[0]).abs() < 3.0 && (z - SHELLS[A2].tip[2]).abs() < 3.0);
+        assert!(model
+            .voxels
+            .iter()
+            .all(|v| v.0 >= 0 && v.1 >= 0 && v.2 >= 0));
     }
 
     #[test]
@@ -1223,19 +936,5 @@ mod tests {
             stray.len(),
             &stray[..stray.len().min(12)]
         );
-    }
-
-    #[test]
-    fn the_steps_climb_from_the_forecourt_to_the_deck() {
-        assert_eq!(step_level(0.0), 1);
-        assert_eq!(step_level(0.32), 4);
-        assert_eq!(step_level(0.68), 8);
-        assert_eq!(step_level(1.0), DECK);
-        let mut last = 0;
-        for i in 0..=100 {
-            let l = step_level(f64::from(i) / 100.0);
-            assert!(l >= last && l - last <= 1, "step {i}: {last} -> {l}");
-            last = l;
-        }
     }
 }

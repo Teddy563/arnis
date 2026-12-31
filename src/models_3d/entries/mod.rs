@@ -30,6 +30,11 @@ pub fn active(args: &Args) -> bool {
         && args.body.is_earth()
 }
 
+/// Whether this run reads an entry that replaces this element.
+pub(crate) fn stands_for(args: &Args, kind: &str, id: u64) -> bool {
+    active(args) && list::snapshot().entry_for(kind, id).is_some()
+}
+
 /// The entries that replace an element of `data`, in the list's order.
 fn present(list: &list::Entries, data: &OsmData) -> BTreeSet<usize> {
     let elements = data.elements().iter();

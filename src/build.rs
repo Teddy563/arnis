@@ -3,6 +3,8 @@ use std::path::Path;
 use std::process::Command;
 
 fn main() {
+    // The landmark files are read into the program by include_dir!, which cargo does not watch.
+    println!("cargo:rerun-if-changed=assets/structures/landmarks/models");
     emit_build_hash();
     pack_assets();
 
