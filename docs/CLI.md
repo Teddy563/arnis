@@ -4,16 +4,16 @@ Every option in `arnis --help` of this build that upstream main (6343e5f29) does
 
 ## Defaults that differ from main
 
-A plain run differs from main in these three points. Each has a switch.
+A plain run differs from main in these two points. Each has a switch.
 
 | Option | Here | Main | To get the other |
 | --- | --- | --- | --- |
-| `--christmas` (in main too) | off | auto | `--christmas=auto` |
 | `--start-book` (new) | on: one book per player on first join | no such book | `--start-book=false` |
 | `--mineplus-heights` (new) | on: asks tiles.mineplus.net for the height of buildings the map gives none | no such request | `--mineplus-heights=false`, or `ARNIS_MINEPLUS_HEIGHTS=false` |
 
 ## Notes
 
+- `--christmas` is as in main: `auto` (the default, 20 November to 6 January by the date of the run in UTC), `on`, `off`. New here: a One World keeps the season it began in when the choice is `auto`.
 - `--live` builds with the standard settings only; `--threads` and other build settings are refused.
 - `--stronghold-places` needs `--strongholds` (`list` for those places alone).
 - `--structures`: without Minecraft's own files (`--structure-data`) the kinds that need them are left out and the run says which.

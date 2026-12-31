@@ -875,7 +875,14 @@ pub fn run_with(
         .exists();
     // A resumed job keeps the season it started in, unless on or off is asked for.
     let started = started_options(&world_dir.join(one_world::JOBS_DIR).join(&plan.name));
-    let argv = settled_season(argv, args.christmas, started.as_deref());
+    // Where the choice is auto, a world keeps the season it began in.
+    let kept = one_world::Manifest::load(&world_dir)?.and_then(|m| m.christmas);
+    let today = match kept {
+        Some(true) if args.season_auto => ChristmasMode::On,
+        Some(false) if args.season_auto => ChristmasMode::Off,
+        _ => args.christmas,
+    };
+    let argv = settled_season(argv, today, started.as_deref());
     // A prewarm writes no world: no ids reserved, no job state.
     let mut job = Job::open(
         world_dir,

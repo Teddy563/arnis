@@ -6205,7 +6205,7 @@ function readGenerationSettings(oneWorld) {
     groundLevel: groundLevel,
     generationMode: selectedCelestialBody === 'earth' ? document.getElementById("generation-mode-select").value : 'terrain-only',
     winterEnabled: enabledToggle("winter-toggle"),
-    christmas: segment("christmas-group", "christmas", "off"),
+    christmas: segment("christmas-group", "christmas", "auto"),
     postApocalypticEnabled: enabledToggle("post-apocalyptic-toggle"),
     interiorEnabled: enabledToggle("interior-toggle"),
     fillgroundEnabled: checked("fillground-toggle"),

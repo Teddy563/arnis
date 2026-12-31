@@ -8,6 +8,7 @@
 use crate::args::Args;
 use crate::coordinate_system::cartesian::XZBBox;
 use crate::coordinate_system::geographic::LLBBox;
+use crate::element_processing::christmas::season::ChristmasMode;
 use crate::elevation::ElevationAffine;
 use crate::projection::{snap_bbox_to_chunks, WebMercatorProjection};
 use crate::world_utils::{world_is_locked, SessionLock};
@@ -147,6 +148,9 @@ pub struct Manifest {
     pub preset_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storey: Option<i32>,
+    /// Whether the first area stood in Christmas dress: `--christmas auto` keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub christmas: Option<bool>,
     /// `--seed` of the first area; later areas and pieces build with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
@@ -268,6 +272,7 @@ impl Manifest {
             cave_seed: args.cave_seed,
             cave_datum_y: args.cave_datum_y,
             stronghold_one: None,
+            christmas: Some(args.christmas.is_on()),
             // One section up, so water carved at the lowest level stays above the floor.
             elevation: args.terrain().then(|| {
                 if let Some(run) = &args.cell_run {
@@ -681,6 +686,23 @@ fn keep_seed(manifest: &Manifest, args: &mut Args) {
     args.seed_version = Some(version);
 }
 
+/// A world keeps the season it began in, so that the date of a later run does not dress only
+/// part of it. `--christmas on` or `off` still decides for the area it is given for.
+fn keep_season(manifest: &mut Manifest, args: &mut Args) {
+    let on = *manifest.christmas.get_or_insert(args.christmas.is_on());
+    if args.season_auto && on != args.christmas.is_on() {
+        println!(
+            "Note: One World keeps Christmas {} as it began (--christmas on or off changes that).",
+            if on { "on" } else { "off" }
+        );
+        args.christmas = if on {
+            ChristmasMode::On
+        } else {
+            ChristmasMode::Off
+        };
+    }
+}
+
 /// Opens or creates the One World at `world_dir`, locks it, and points `args`
 /// at the world's frame.
 pub fn prepare(world_dir: &Path, requested: &LLBBox, args: &mut Args) -> Result<Session, String> {
@@ -936,6 +958,7 @@ fn resolve(
 
     args.scale = manifest.scale;
     keep_seed(&manifest, args);
+    keep_season(&mut manifest, args);
     // Live tiles leave the border to the live session.
     if manifest.world_border && !args.world_border && !args.live.tile {
         println!("Note: One World keeps its world border around all its areas.");
@@ -2285,6 +2308,21 @@ mod tests {
         let mut args = args_for(MUNICH, &["--world-type", "flat"]);
         drop(prepare(&world, &req, &mut args).unwrap());
         assert_eq!(args.world_type, crate::args::WorldType::Void);
+    }
+
+    #[test]
+    fn a_world_keeps_the_season_it_began_in() {
+        let mut args = Args::parse_from(["arnis", "--bbox", "1,2,3,4"]);
+        args.christmas = ChristmasMode::On;
+        let mut manifest = Manifest::new(&args, 1.0, 2.0);
+        // A later run in January: auto follows the world, off is off.
+        for (auto, kept) in [(true, ChristmasMode::On), (false, ChristmasMode::Off)] {
+            args.christmas = ChristmasMode::Off;
+            args.season_auto = auto;
+            keep_season(&mut manifest, &mut args);
+            assert_eq!(args.christmas, kept);
+        }
+        assert_eq!(manifest.christmas, Some(true));
     }
 
     #[test]

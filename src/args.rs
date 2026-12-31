@@ -235,10 +235,14 @@ pub struct Args {
 
     /// Christmas markets with their huts, trees, pyramids, candle arches, cribs and lights
     /// where OpenStreetMap maps them (xmas:feature), and a tree on the main square and lights
-    /// over old-town streets where it maps none. off by default in this fork; auto: on from 20
+    /// over old-town streets where it maps none. auto: on from 20
     /// November to 6 January, by the date of the run, so it is not repeatable
-    #[arg(long, value_enum, default_value_t = ChristmasMode::Off)]
+    #[arg(long, value_enum, default_value_t = ChristmasMode::Auto)]
     pub christmas: ChristmasMode,
+
+    /// `--christmas auto` was asked for: a One World then keeps the season it began in.
+    #[arg(skip)]
+    pub season_auto: bool,
 
     /// Deprecated: terrain is on by default, use --mode geo-only for flat ground.
     /// Accepted as a no-op so existing scripts keep working.
@@ -2359,6 +2363,7 @@ pub fn apply_feature_needs(args: &mut Args) {
 
 /// Settles `--christmas auto` by today's date, once, for every piece and tile of the run.
 pub fn apply_season(args: &mut Args) {
+    args.season_auto |= args.christmas == ChristmasMode::Auto;
     args.christmas = args
         .christmas
         .resolved(crate::element_processing::christmas::season::today());
@@ -4761,11 +4766,11 @@ mod tests {
     }
 
     #[test]
-    fn this_fork_pins_christmas_and_published_models_off() {
+    fn christmas_is_automatic_and_published_models_are_off() {
         let parse =
             |extra: &[&str]| Args::parse_from(["arnis", "--bbox", "1,2,3,4"].iter().chain(extra));
         let args = parse(&[]);
-        assert_eq!(args.christmas, ChristmasMode::Off);
+        assert_eq!(args.christmas, ChristmasMode::Auto);
         assert!(
             !args.published_models
                 && args.use_3d
