@@ -1,0 +1,646 @@
+{
+ "catalogue": {
+  "00533b872ba7a959df96bc5244f8bebaf7e646f8f69db611f565d6dd329e52f9": 957648,
+  "00c105c35bda0a155ce133ac09b8207412fea8026fbd92265ed4143eea7ff0a4": 8093308,
+  "0131d43b7f5ded6a5eb13a7f62b8b966d6fb7fd8c7124df87c0c936fd338b06f": 183128,
+  "06aee4677bfaeacc09f82cb177f16c59e410cd4c0f6c4bed1f4e3845c4553cf8": 58412,
+  "0aeb6e61839d4325de02ddc3a093424e032216793e06e59ef6eef6bb8500a1d6": 738732,
+  "0c47775d84dbe58a1572461a0820de4eeab349ae2516d340a3a770e7c82db778": 3048920,
+  "1733232f6d74c322dc167f119ec00024d308578255f096481244a7fe894be5f7": 301960,
+  "18a2a2e36e027065d105e55c100e03e1018376f9cf671d54cb03a51d2884e679": 899812,
+  "1af9f2754e509f58edbb03bb638edf53c22b63a751a9c2aa618c243ee665681a": 150112,
+  "1f1c38b513a5e88a92c0fb2ab131a80caa6796d835bb3ddabad54ec4f5faead3": 1988660,
+  "225449c9573e64bbd7c9029505797eb55f37b621b9f4c39a3fa7b774d18c4353": 1036052,
+  "2857ab79f11b9b36da295ea9c0d0e9a543eb0584a4cc072aaccad105f4ec50c0": 189628,
+  "2e3c85020154fce70b6f16b74a947e4b36bb587137e6a1e4931e5e515c1f525b": 787436,
+  "3a1e183d272e1993f9f91ff002bdd93683d257abf7bcc311f20b06261dcc401b": 874540,
+  "3d14182fee6da55295c1165955f68ea74bf0f8822265a7d0eb8995681369fa02": 423164,
+  "3d30f56b65556e2aa941066c39666f5c7eb87e96573a59592be0fb4244df75d3": 1105600,
+  "4297acbc004da4eb0054394c8eac87a1e5f6953e9810eeacdda8fde9fb226882": 2588656,
+  "43d7c638a1f3083dbac7448030315c8522c436dd23bca3085e5e389d9a44e302": 4206224,
+  "46ec2a59ff0d5ba95d8088bca1a3f134a0fd7a6a486b55e52685544463207391": 1773872,
+  "4834a98559b65c12bd87272af466a0af56ee9c9c135e20eafc865d907a99733f": 2009360,
+  "487eab07a8a0fce7b7352e13d76c1302b53da7721a7fb7a8c9bfceb2ec1730bf": 546692,
+  "48f96cf21df549142044f05b94f657b7055bc052b3d59453a148e24a8b36d302": 1180948,
+  "4ad0514fae2b725ecab3f2700c556755883d497b2c3e7787b22f5beb10636a19": 650428,
+  "4c7966b853a1dbc707d80bd17d24e30ba0c8aeb28120bf2a26b2c328f591f280": 1576780,
+  "4d6db08bad5d536fab9db45f7d0515f9bec551b53fbc22b0dcaf379ca75a9bd2": 136892,
+  "509386abda9c13667af2bd0f01f6198f9d4c2dc51d8e12fec7fdc9dc9a2ff680": 1254248,
+  "52a3db08a40adf153487f9e8fb16f4367aaae0ebddec56bfae24c70821ee86f1": 229356,
+  "541b3a951f76414be6ceddccb44ee78a4ef11d960a588cdc382fcd47970bf469": 354776,
+  "597a89e89e44af3aa066c87b98e0b15d1d2a1cb280160e2d8b8f8f065b384e18": 2331056,
+  "6026bcee13966c17e8aade83e2a790461313f11d8655e2ddf630fe6f49ed09e0": 101292,
+  "60878e656fd95e406648927317f2028ab73c156621106423ea286d2d19015e40": 458336,
+  "616485c90c14444afcbfb8645a7159e00836d4881cd1627c7f3c4fb3bbbbfd50": 1119860,
+  "62c85f5539495c26c53387050f5e4b8613ca74756151c950916ed0dbedc20f15": 168760,
+  "66918e265c525409a5abe46f9cb94f173921c46e2216e2e7e37863a3bdfcd5b7": 934608,
+  "67bee5c55d1f19cb85b01627cb58926a1b6a6d5b23e70a44088a346855d6e8db": 1137232,
+  "67d615180cd7c7371397be862a21abb4c737838a1dcd7cfabad58a77f45f6845": 2177184,
+  "6a7c4b80ae8e43759a5e758796d5ac42ec9742bca8f9d68fe73d7b899540249f": 399000,
+  "6c379e4e7ca4f6869ea0748cda2e622c63a81d480eca1f6f19886e9311511a3b": 1260384,
+  "6f398a8ee1e9201658c1660713d6eb9c5ec2ec9537d0386730ae5e61c47474b0": 555208,
+  "706affd056c9ec87b43ceef532c0d233b5053d541f5acd5a9d752a2fea8537cd": 191324,
+  "71f78f4749b069bf469b97e29b2dcae117f6aa148ee8ec54a7a97c99214c992e": 1828208,
+  "81b11ed2f5f8ed64a7d4ef16986aafa4756d410126dc771f3e57145befbfda2f": 502512,
+  "837340da320f28d2d6a8f0c8baff8cf10d80cd1caa2aab0ae8921a6227144af7": 262892,
+  "874b3b6c75a8c3d38b0649eb6f8aac3fc277b3ea77ed1b0c8fea699b74e6f8d4": 527876,
+  "93af4a796e885f6adceef24857decf1d4e3870cf6abe6404539655eda2bed5bd": 621612,
+  "9403c951090a664bf26664eccd9a6d0873c42a1050664ca9aabc992488697f17": 175508,
+  "9ba167e088f44821a3377c6becebf8dcbf962cd38ef923fdaf653e90c350d2f2": 1315472,
+  "a23977a13dbe1f3060d159d54df822b543ce058457337ddbd9857fa78742fe53": 711156,
+  "a83fa3d9521dd721f218ce59a88336fbed059c17f4a79499332bcbe544763bee": 2074948,
+  "a8729ae6d732a6de28600d5cd239db3c3d75401b1e3891cd347574085bb514e3": 4900828,
+  "ab14a2ba0b7122e37a8e2518dd3ef0bf3b7ca6c5ce87aba89c27e19442f4414a": 453452,
+  "ad2f6400a066e59e43a8149b862dab4ec71a2db66904b3691aad3c214a6750d1": 4861308,
+  "b1b615e34fc88db3135eb7444c71ba2cfd36dda8d388891a8d16af6efddf2e2c": 830376,
+  "b696a55418d5f3b3fe67c90e4807f5e7faf954814af17c9314d0780514092776": 919156,
+  "bad51f8990575f255f91193d9b24dae23c6bc25903fbd305d3697cd4bba7aa0c": 483552,
+  "c58aebdb703e86d27e568bebc95540d3682f9ed3a8be54ecf045d5857a017747": 3707364,
+  "c7558df1353bf1df2b41dd818762a63d9549cba24a786eeb66088f02659a579b": 2200912,
+  "cca5044872cef6b6326ff28830f54235bb64baa7c20d5dd1e99e302bf297e2b0": 1146680,
+  "cd6fac5d383375e8d7ae97085eb9a729e0b632f16cf78462ef325052c26eb801": 205376,
+  "cf3b389886f332d03ba65e79875d6eab97d5df058a0de93d58ea2910fc1e7762": 650464,
+  "d0d9512e20dbcb5d87d4852c2e3988b60eff388b37fa4970eb02115342edd171": 2684892,
+  "d114004bf61d2f9927bc06750453b7d566ac50855670643e6ac4683e07182b95": 603188,
+  "d20b31a1da90150ba449fafc67b376cd96572178f994d2d52b8db0ff3f0ef6b6": 770072,
+  "d8c78fef79079eefc39766387d85f903006450e8f29c4e18b678aeac3021335d": 557972,
+  "de887b8de336d46f632a3b30f4c87b983b986a17f76f1332b3cd31b8d0e2623f": 285948,
+  "deea75b7de48707ef7d062e499a5219702d1dc9b0c86ab7c3be5e90b7547a882": 4980476,
+  "df86e129d5011682e749aa40e22730cc0717aae9a6377d153d87641a92ed24e8": 3861676,
+  "e0cf2c9129a26540a6b5b5e1b02bf4ecfffddd2b4af5a77750a5ca4301f1fa9f": 83452,
+  "e1b7d3f8ac6995cd088ae4f87b3d1cc0650f75c60f60c247ae098428b2afdb10": 4579796,
+  "e79ebabbd4f4686ecf60f183fe922fade45904ce55a608080e0d183aec1f0930": 587712,
+  "e91fa6eebd3268e2a94de8bb07c5c1051b0d64e2beb703c0f8181c760ad47b4d": 918524,
+  "efe78e2b4ad3d7c14b903d93d1232a67bb053cac7dc441084fe882c8268d4053": 628308,
+  "eff270b39ae5093d5610d084f70798d76c1cc2db1a72cc79144e90f740b1ac53": 522352,
+  "f09175b2fbb315801792094edcd9c8070a514de7bc078a3230a8e89395aa10ff": 141800,
+  "f095c85304f3a4702b0841014ef5b5b33f600b47911beb1e73144fedaa1e2e65": 834748,
+  "f3a2ab90776d38641137ec0db5085e01fcb540ea00402f6417b49be6f55f8ead": 152928,
+  "f5b8d9227a4c55aa40f261b8b646dcd3e6bca36c48e1cfdf0816ae70e07e1e8a": 167124,
+  "f60ed25f26b4df75f02d933c0b6d85dff989157d6b96eeb9514d359b1a6631c5": 183012,
+  "f6a7a9532a61e715c0b1a3a0b971c46640e155aae00cb0cc3fda06a3ab643f85": 713512,
+  "fb3e3bfb2310d89f963d7bfc207848c58706a5bf024e2dd5b859e2c79f787c81": 743788
+ },
+ "wikidata": {
+  "https://arnismc.com/assets/3dmodels/statue_of_liberty.stl": {
+   "bytes": 3888684,
+   "qid": "Q9202",
+   "sha256": "7cbeb37560f3d1f515b1756550d79c58637f28799bf73adf4052d16c6bf3ede9"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E4%B8%83%E5%A4%9C%E5%BE%85%E5%A1%94%EF%BC%88%E8%8B%A6%E6%9E%97%E5%8F%A4%E5%A2%B3%EF%BC%89.stl": {
+   "bytes": 87176134,
+   "qid": "Q81015075",
+   "sha256": "9b76b65b8853e98d6e94fe331893152ea4bb5c031b92cab9260895fb7554097c"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E4%BA%8C%E5%8D%81%E4%B8%89%E5%A4%9C%E5%A1%94%EF%BC%88%E5%8D%81%E4%BA%8C%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 74717584,
+   "qid": "Q89525226",
+   "sha256": "f87fd7a760c646f7f950060a60f7f8b2a73930319370aef44ca4e8297caba822"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E4%BA%8C%E5%8D%81%E4%B8%89%E5%A4%9C%E5%A1%94%EF%BC%88%E5%8D%B0%E8%A5%BF%E5%B8%82%E5%A4%A7%E6%A3%AE%EF%BC%89.stl": {
+   "bytes": 62325084,
+   "qid": "Q80546213",
+   "sha256": "d2c873d3c61f1b69dd3736656748324bdb5ab93906199ac3028949288258bd9c"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E4%BA%8C%E5%8D%81%E4%B8%89%E5%A4%9C%E5%A1%94%EF%BC%88%E5%B7%9D%E5%92%8C%E5%85%AB%E5%9D%82%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 89296484,
+   "qid": "Q98564294",
+   "sha256": "ef8cd21dfc59c09ea8a5cee7e845671947f9bed93fe36ede6279f9ef1b9fd6c4"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E4%BA%8C%E5%8D%81%E4%B8%89%E5%A4%9C%E5%A1%94%EF%BC%88%E8%80%95%E9%9B%B2%E5%BA%B5%EF%BC%89.stl": {
+   "bytes": 49304034,
+   "qid": "Q80520857",
+   "sha256": "d44112ac78d9dddff6c12efcee442fece1e6e7491109806f9b85aae4f0e40fe3"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E4%BA%94%E7%A5%9E%E5%90%8D%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%97%AD%E5%8C%BA%EF%BC%89.stl": {
+   "bytes": 73657984,
+   "qid": "Q80524913",
+   "sha256": "edf884b262ea8c7309d4faca57d96574398cd64bb9dc01e36c01513dae7021a1"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%85%AB%E7%8E%8B%E5%AD%90%E9%81%93%E9%81%93%E6%A8%99%EF%BC%88%E5%85%AB%E7%8E%8B%E5%AD%90%E5%B8%82%E9%91%93%E6%B0%B4%EF%BC%89.stl": {
+   "bytes": 75000084,
+   "qid": "Q80534557",
+   "sha256": "ffb4035b924df5cbd1acd0554a6f6b0039e8221ec6a14b2bc0dc8dcbdfe50e20"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%87%BA%E7%BE%BD%E4%B8%89%E5%B1%B1%E5%A1%94%EF%BC%88%E8%8F%85%E7%94%B0%E6%9D%89%E5%B1%B1%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 88509584,
+   "qid": "Q93165054",
+   "sha256": "95178428b6563da2c70e912903946231fcb337418dbcb06e05b7712042f23da1"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%88%BB%E5%83%8F%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E4%BF%9D%E5%9C%9F%E3%82%B1%E8%B0%B7%E5%8C%BA%EF%BC%89.stl": {
+   "bytes": 74987684,
+   "qid": "Q80526099",
+   "sha256": "b48b9b5a9b4a190d13c9206abaccc8a14c5275b508ed45510fc9dfecf1d43b6e"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%88%BB%E5%83%8F%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%AD%A3%E8%A6%9A%E5%AF%BA%EF%BC%89.stl": {
+   "bytes": 49939484,
+   "qid": "Q80532728",
+   "sha256": "36da4eedf8d714dea85d3323b2c3d504bfde3a8e291bee3422b755157abe6a3e"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%8D%81%E4%B9%9D%E5%A4%9C%E5%A1%94%EF%BC%88%E5%8F%A4%E6%B2%B3%E5%B8%82%E6%96%B0%E4%B9%85%E7%94%B0%EF%BC%89.stl": {
+   "bytes": 49998984,
+   "qid": "Q80515752",
+   "sha256": "f3748c5876ac98b7329a176e23e5e703b9202696c013aed75c3e3d646733ef59"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%8D%81%E4%B9%9D%E5%A4%9C%E5%A1%94%EF%BC%88%E9%87%8E%E6%9C%A8%E7%94%BA%E5%8F%8B%E6%B2%BC%EF%BC%89.stl": {
+   "bytes": 62468984,
+   "qid": "Q80547599",
+   "sha256": "61b9e0a0eafbae2456de5ec6941cb0f7c7af2e12c663507fa31fc4277d9b7cd9"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%8F%8C%E4%BD%93%E9%81%93%E7%A5%96%E7%A5%9E%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%E4%BA%95%E6%88%B8%E4%B9%85%E4%BF%9D%EF%BC%89.stl": {
+   "bytes": 74908784,
+   "qid": "Q96694315",
+   "sha256": "5c7469e84aaf0004bb1be8685f216fd3508b6f0f414bb9b455fa8a22113c3d83"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E4%B8%8A%E7%99%BD%E6%A0%B9%E5%A4%A7%E6%B1%A0%E5%85%AC%E5%9C%92%EF%BC%89.stl": {
+   "bytes": 60000084,
+   "qid": "Q85873517",
+   "sha256": "6ebce30c319316a74d167f3ff8559cbb9b7008e1e58d603aebe749b89f23edd4"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%97%AD%E5%8C%BA%E9%B6%B4%E3%83%B6%E5%B3%B0%EF%BC%89.stl": {
+   "bytes": 73957184,
+   "qid": "Q93910517",
+   "sha256": "c330b38f90c85c8a6bcc188fd2c10a21a7d6c1c3d5618f02af10a32f959bb64d"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%E4%B8%AD%E6%81%A9%E7%94%B0%EF%BC%89.stl": {
+   "bytes": 88872284,
+   "qid": "Q96095614",
+   "sha256": "660f0bbf5003acfbfc81be5b6a45929ead5f1c1ef1a516360f019a1b298e7467"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%E4%BA%95%E6%88%B8%E4%B9%85%E4%BF%9D%EF%BC%89.stl": {
+   "bytes": 73816384,
+   "qid": "Q96095600",
+   "sha256": "883be25bd5f8aa0d2c88dbd9f22e16a467b941e986be201515bf9885fb3e08fb"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%E5%A0%80%E4%B9%8B%E5%86%85%EF%BC%89.stl": {
+   "bytes": 74926284,
+   "qid": "Q96095584",
+   "sha256": "af5da844ab54632bebc4f49153086533b2df7bfbcde05166c275d99f0a5fc577"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%9C%B0%E7%A5%9E%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E8%8D%8F%E7%94%B0%E7%94%BA%EF%BC%89.stl": {
+   "bytes": 61993484,
+   "qid": "Q88328048",
+   "sha256": "a04cee0d659b2331cebc10f9bc32510fb039471e5675640076feee9362920be4"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%9C%B0%E8%94%B5%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E9%95%B7%E6%B4%A5%E7%94%B0%E7%94%BA%EF%BC%89.stl": {
+   "bytes": 88552784,
+   "qid": "Q98456114",
+   "sha256": "9a9cbe2727549dfcde8ac81825663c713a9900feacf7ffb5ea9b66c8ea22d674"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%A4%A7%E5%B1%B1%E9%81%93%E9%81%93%E6%A8%99%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%88%B8%E5%A1%9A%E5%8C%BA%E6%9F%8F%E5%B0%BE%E7%94%BA%EF%BC%89.stl": {
+   "bytes": 65000084,
+   "qid": "Q84938244",
+   "sha256": "15d847ffa26ff852147d0f69b75dc719cc3c252da1785528b1e204c86cc44b2b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%A4%A7%E6%97%A5%E5%A6%82%E6%9D%A5%E5%A1%94%EF%BC%88%E5%8D%81%E4%BA%8C%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 62486884,
+   "qid": "Q90056785",
+   "sha256": "4df74fc23c926db090022b1f4104102322c94b95713d25a7f6a835ed79d5d9d8"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%A4%A9%E7%8B%97%E9%81%93%E7%A5%96%E7%A5%9E%EF%BC%88%E7%94%BA%E7%94%B0%E5%B8%82%E5%8D%97%E6%88%90%E7%80%AC%EF%BC%89.stl": {
+   "bytes": 78469484,
+   "qid": "Q80541061",
+   "sha256": "38afeae74c721dd89534f95509b0ef629bf0816bd808f6b9dc5850fcb7d1a2b5"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%A6%BB%E9%87%8E%E7%A5%9E%EF%BC%88%E7%94%BA%E7%94%B0%E5%B8%82%E9%AB%98%E3%83%B6%E5%9D%82%EF%BC%89.stl": {
+   "bytes": 62323784,
+   "qid": "Q80545657",
+   "sha256": "4146e9a8ac59a3b0b8e119d85f5d2cc8fe7cef491e9375f3c23de0cfc55e5ad5"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%AF%8C%E5%A3%AB%E8%AC%9B%E7%A2%91%EF%BC%88%E5%B0%8F%E6%9C%BA%E5%AF%8C%E5%A3%AB%EF%BC%89.stl": {
+   "bytes": 88784234,
+   "qid": "Q98138783",
+   "sha256": "45cfd500ada303fdd0abc9346c651d132d941a14dafd551cdf305ff34d61fe1d"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%B0%8F%E5%B1%B1%E8%A5%BF%E5%85%AB%E6%9C%94%E5%A0%B0%E7%A2%91.stl": {
+   "bytes": 99536384,
+   "qid": "Q96572839",
+   "sha256": "f854a4d61939c77c19927395ad31e0dc583d81e26878f3cd9f77826736a6e288"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%E9%81%93%E6%A8%99%EF%BC%88%E5%B7%A6%E9%A6%AC%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 74890934,
+   "qid": "Q85175736",
+   "sha256": "ccf6ba267bc3d5d80f741b463f695b8bba400aaa4f9e20bf00fc9aeef5bf2a49"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%E9%81%93%E6%A8%99%EF%BC%88%E5%BA%A7%E9%96%93%E5%B8%82%E5%85%A5%E8%B0%B7%E6%9D%B1%EF%BC%89.stl": {
+   "bytes": 62379484,
+   "qid": "Q83267754",
+   "sha256": "dcb39c53e34a543b790f6b1168a663c4ac86fd4d826f1664a85775c5a03752a2"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%E9%81%93%E6%A8%99%EF%BC%88%E5%BE%A1%E9%9C%8A%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 62083734,
+   "qid": "Q83460278",
+   "sha256": "ddb842fd94ea230574651659a99d391c33d50ae7291793a21c79e68717dad06c"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%E9%81%93%E6%A8%99%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%97%AD%E5%8C%BA%E4%B8%87%E9%A8%8E%E3%81%8C%E5%8E%9F%EF%BC%89.stl": {
+   "bytes": 79972984,
+   "qid": "Q104774507",
+   "sha256": "811961a16fdd651a37a5d65f19fb7144ea5b18cbd88e490bd0360ef8e0965e53"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%E9%81%93%E6%A8%99%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%97%AD%E5%8C%BA%E4%BB%8A%E5%AE%BF%E5%8D%97%E7%94%BA%EF%BC%89.stl": {
+   "bytes": 87500084,
+   "qid": "Q91968249",
+   "sha256": "776b7e3a6f888eeba8d0630679ae11fa53d8c2388fb8f6c1dc45878f547321b8"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%E9%81%93%E6%A8%99%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%A0%84%E5%8C%BA%E5%B0%8F%E8%8F%85%E3%82%B1%E8%B0%B7%EF%BC%89.stl": {
+   "bytes": 62277134,
+   "qid": "Q81947026",
+   "sha256": "d7daff0ffefb3e43675a7dc78f654e67e194df9e8abf29f21f02e02cfe577f9f"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E5%8D%81%E4%BA%8C%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 62287984,
+   "qid": "Q80530871",
+   "sha256": "c18c38c0cc5e91689c23a2455c6157d56814d6e4ca146bb3be1cdf9a64493f10"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E5%AF%BA%E5%B1%B1%E6%9D%89%E5%B1%B1%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 60000084,
+   "qid": "Q80523498",
+   "sha256": "e208100ad9cb401cc81c606cc942f8d3c356fa65fa89934d68985ffeda4bdb0c"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E6%9D%B1%E6%96%B9%E5%A4%A9%E6%BA%80%E5%AE%AE%EF%BC%89.stl": {
+   "bytes": 98880034,
+   "qid": "Q98280284",
+   "sha256": "30a2a9c4cd1cdbd76cd8d5a50eab08b224e5f7b08d5e6133fa53beaa2fa47e03"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%83%BD%E7%AD%91%E5%8C%BA%E5%B7%9D%E5%92%8C%E7%94%BA%EF%BC%89.stl": {
+   "bytes": 87249084,
+   "qid": "Q89475372",
+   "sha256": "2e0be20a05d0bc4e1bf2badc7142cc5322daeb9d63beb2e17a2c62d895c737d7"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%EF%BC%891.stl": {
+   "bytes": 74760534,
+   "qid": "Q80548164",
+   "sha256": "81c1625f29b2b6f693fd1692f07c4a067c5917b13e399351eb4fb11b65059c46"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%EF%BC%892.stl": {
+   "bytes": 74989784,
+   "qid": "Q80548742",
+   "sha256": "a46d6fef657b99f8635a010b545755effda4c78298bb6f44969b340de52b8489"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%EF%BC%893.stl": {
+   "bytes": 87390884,
+   "qid": "Q80549244",
+   "sha256": "e8cba22e871a47159590363255a0d2f9d14f2fdd2734e03bbf812ec789fedafe"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E7%9B%B8%E6%A8%A1%E5%8E%9F%E5%B8%82%E5%8D%97%E5%8C%BA%E7%A3%AF%E9%83%A8%EF%BC%89.stl": {
+   "bytes": 88876334,
+   "qid": "Q102683292",
+   "sha256": "f4fb61159b639bd3e556a1b1c17200a52e7fbbd61f61bc7ec70942da11438e14"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E8%A5%BF%E5%85%AB%E6%9C%94%E6%9D%89%E5%B1%B1%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 88885434,
+   "qid": "Q98396978",
+   "sha256": "f1f640a83c68d543d5b20fbfe198b78712aeeefe981cb6bf9625076417299551"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E9%87%8E%E6%9C%A8%E7%94%BA%E5%8F%8B%E6%B2%BC%EF%BC%89.stl": {
+   "bytes": 87500084,
+   "qid": "Q80547057",
+   "sha256": "9731ddecd14b5b52cfce1c4cfb27458e0d22dab6e6c84127c20aa94a901e7ec7"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BA%9A%E7%94%B3%E5%A1%94%EF%BC%88%E9%A0%88%E8%B3%80%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 50000084,
+   "qid": "Q80529304",
+   "sha256": "64851e1c9a7429c7b1cb849895ed099a40a90da6d1704905505d7e840e5570d1"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BB%BF%E4%B8%89%E5%A4%9C%E5%A1%94%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%83%BD%E7%AD%91%E5%8C%BA%EF%BC%89.stl": {
+   "bytes": 59647634,
+   "qid": "Q80546637",
+   "sha256": "faac13f49593380b54fb669f355c2e61b6fcde2346e6fdab05867f922f0cb87b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BE%A1%E5%B6%BD%E5%A1%94%EF%BC%88%E5%A4%A9%E7%8E%8B%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 73706484,
+   "qid": "Q96043190",
+   "sha256": "bceac35e340e43601f1b559dda5c2f08de00aaf23e378dd0e73c6ae3b39db675"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E5%BF%B5%E4%BB%8F%E5%9C%B0%E8%94%B5%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%97%AD%E5%8C%BA%E4%B8%8A%E7%99%BD%E6%A0%B9%E7%94%BA%EF%BC%89.stl": {
+   "bytes": 87500084,
+   "qid": "Q90858440",
+   "sha256": "e87b6078eebc1bac6be5b5f41d441b7748937abd06e083da99e6b5262f21aac5"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E6%99%AE%E9%96%80%E5%93%81%E4%BE%9B%E9%A4%8A%E5%A1%94%EF%BC%88%E6%97%A5%E6%9E%9D%E7%A5%9E%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 74154234,
+   "qid": "Q102678907",
+   "sha256": "b1740fe2ce767f74ebbd9eddce70973adce2d7ba57eb1580a1d6577befb9e069"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E7%96%B1%E7%98%A1%E7%A5%9E%E5%A1%94%EF%BC%88%E6%85%88%E7%9C%BC%E5%AF%BA%EF%BC%89.stl": {
+   "bytes": 87223884,
+   "qid": "Q88325579",
+   "sha256": "25cdeb4f08db1efd6f80c82f6c8580957f3c5397b92890173f2140c22c72149e"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E7%9F%B3%E6%A9%8B%E4%BE%9B%E9%A4%8A%E5%A1%94%EF%BC%88%E6%AD%A6%E8%94%B5%E6%9D%91%E5%B1%B1%E5%B8%82%E5%B2%B8%EF%BC%89.stl": {
+   "bytes": 50000084,
+   "qid": "Q80528591",
+   "sha256": "804ca831e73290938e68e2a63f6e79d5b8aecf43cc99e4aba0972b9c9eefd151"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E8%81%96%E5%BE%B3%E5%A4%AA%E5%AD%90%E5%A1%94%EF%BC%88%E4%B8%89%E5%8F%8D%E7%94%B0%E7%A8%B2%E8%8D%B7%E7%A4%BE%EF%BC%89.stl": {
+   "bytes": 88891034,
+   "qid": "Q93913008",
+   "sha256": "e00589477768f1cc402c8ad24bbda0b8fb3588c0c66960d06764c03078743c1b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E9%81%93%E7%A5%96%E7%A5%9E%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E9%9D%92%E8%91%89%E5%8C%BA%E6%81%A9%E7%94%B0%E7%94%BA%E4%BA%95%E6%88%B8%E4%B9%85%E4%BF%9D%EF%BC%89.stl": {
+   "bytes": 62096734,
+   "qid": "Q96694309",
+   "sha256": "482e7a631a7f0ec547d4ae3415d80db517b178e94920ca0d0efb6c6a885cc737"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E9%A6%AC%E9%A0%AD%E8%A6%B3%E9%9F%B3%EF%BC%88%E3%81%94%E3%81%AF%E3%82%93%E5%A1%9A%EF%BC%89.stl": {
+   "bytes": 75000084,
+   "qid": "Q86694275",
+   "sha256": "b0861328d692306580ea7ea8622e39e826001264436ff4972864a80065726bb2"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/%E9%A6%AC%E9%A0%AD%E8%A6%B3%E9%9F%B3%EF%BC%88%E6%A8%AA%E6%B5%9C%E5%B8%82%E6%97%AD%E5%8C%BA%E7%99%BD%E6%A0%B9%E7%94%BA%EF%BC%89.stl": {
+   "bytes": 49783734,
+   "qid": "Q87423645",
+   "sha256": "e3695cb8fee26543780b9ab135a933d881c598a6247fde6fb2e265a73d4d5659"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/3D-Modell%20der%20Altstadt%20in%20Hof%20%28Saale%29.stl": {
+   "bytes": 489684,
+   "qid": "Q108296769",
+   "sha256": "8af5648b34777fcf6c3fc20b2a99a53a8844067692896dc3310cf0c430539168"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/3D-Modell%20der%20Stadt%20Hof%20%28Saale%29.stl": {
+   "bytes": 7754084,
+   "qid": "Q6938",
+   "sha256": "66bd1bb7d1a2aac9d3a489c87db2d2ad20d6bf501f5d10a5e2e511ae13a3b572"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/3D-Modell%20des%20Rathaus%20Hof%2020250702.stl": {
+   "bytes": 21226434,
+   "qid": "Q41312515",
+   "sha256": "ab9bf66a14d8957f8a6c8fe9b56c40b0b82df3088ef2ddc03f0868a88038aeac"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Altenberger%20Pinge.stl": {
+   "bytes": 36402384,
+   "qid": "Q19305575",
+   "sha256": "fc92b1eb68b57ffea31f038204eff507c7f7ff92829e8eb39c0021c420562d21"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Anta%20do%20Pa%C3%A7o%201%20-%203D%20model%20by%20Morbase%20-%20Museu%20Virtual%20-%20Sketchfab.stl": {
+   "bytes": 31913884,
+   "qid": "Q570531",
+   "sha256": "f5524ed2d5bacbdbaa45e89abfd6ed15b8ecc404c812be9779525c0260d0b83d"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Apollo%2011%20landing%20site%203D.stl": {
+   "bytes": 7138484,
+   "qid": "Q732758",
+   "sha256": "72eae5e493d3966dae392ce7563d66676e5a0b72d9753609d39723c8e84b1c72"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Asad%20Al-Lat.stl": {
+   "bytes": 1470284,
+   "qid": "Q20640455",
+   "sha256": "5748e4d150a370f34328ea768ced85ccafcaae6dd3c3891f2c0e80fb0a7a4ac8"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Aufspringendes%20Pferd%20-%203D%20model%20by%20noe-3d.at%20-%20Sketchfab.stl": {
+   "bytes": 27292684,
+   "qid": "Q137972636",
+   "sha256": "dda1b2145e1d9fbe16688678279037d142a8a3dea7be2e8eec85fd4fc393e0a1"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Best%20Friends%20Forever.stl": {
+   "bytes": 115958684,
+   "qid": "Q136396319",
+   "sha256": "28729b606ec0240ad782613ebcfe904d2dde973468f1dfe1da06d81cd1ba2542"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Bismarckturm%20Hof%2020220422%20001%20-%20Kopie.stl": {
+   "bytes": 44027834,
+   "qid": "Q866533",
+   "sha256": "f0b133e84d30fe15a075ef5e4718e26d418475e4bdd7424597f54d0df70f0ddd"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Bismarckturm%20Jena%20-%203D%20model%20by%20Jena%20-%20Lichtstadt%20-%20Sketchfab.stl": {
+   "bytes": 75000034,
+   "qid": "Q866535",
+   "sha256": "723c07e35b5593589b0bfd7ababf90a6d01d27df20fae917554da0941ca3bfad"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Block%20Island%20meteorite%203D%20model.stl": {
+   "bytes": 7186984,
+   "qid": "Q4035204",
+   "sha256": "40719cf906a522506e9b2118a6193e8cb7b6284f6cbbf0f9a68db1ba1228f0fb"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/CC%20Ciudad%20Altavista%20I.stl": {
+   "bytes": 27584,
+   "qid": "Q137183701",
+   "sha256": "012751bd52a169f58e23929ffe8bb2baf00b6bd2ac44a786f5cee1e21e9abae6"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/CC%20Ciudad%20Altavista%20II.stl": {
+   "bytes": 17584,
+   "qid": "Q137183756",
+   "sha256": "5f470e107cca86dbe818c3e4e09b0309c600ba2236cca2bb6ea0412d79d4ebdd"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Castlestrange%20Stone%20-%203D%20model%20by%20roscommon3d%20-%20Sketchfab.stl": {
+   "bytes": 3382684,
+   "qid": "Q1049676",
+   "sha256": "c49ddccd090fe0ff9657bfa653823dfd13e4112b08c0afbe35790a4cae1ee4e1"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Ch%C3%A2teau%20de%20Bonaguil.stl": {
+   "bytes": 933484,
+   "qid": "Q2206135",
+   "sha256": "649dd228df232dd9b32bf77bd4102bb647e47cbc4184f6d279436bd34c43e1ba"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Charlie%20Chaplin%20-%20Waterville%20-%203D%20model%20by%20Kerry3D%20%40DH%20Age%20-%20Sketchfab.stl": {
+   "bytes": 12295434,
+   "qid": "Q100725003",
+   "sha256": "0a6a1931cb00b4340a219c346d1307ed4db3d28b72cb8115fe6d3c7ab53292ad"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Church%20of%20Ch%C3%A2tel-Montagne.stl": {
+   "bytes": 352884,
+   "qid": "Q2002391",
+   "sha256": "6f5e11d554ebe8488ad24c81742f0b429bbd95ad0fd0e61595b57f9d8827774d"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Colossal%20sculpture%20of%20Ramesses%20II.stl": {
+   "bytes": 25029384,
+   "qid": "Q5715",
+   "sha256": "5b90fd731fe8bddf47700361e25b72be513d30d93c56aef5fbbe56606c2d6baa"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Copernicus%20Crater%203D.stl": {
+   "bytes": 27775884,
+   "qid": "Q1131154",
+   "sha256": "1b05177e95660d3f4a7f5fcad2451b6d3940ed897bc5b76a13df63ecc16d936b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/DSN%2034%20m%203D%20model.stl": {
+   "bytes": 1592184,
+   "qid": "Q41804273",
+   "sha256": "d260c3b3e8146fb72c69f0bf94bd5ce47774de9d08cc8c4dd2a528f9f45ae4ae"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/DSN%2070%20m%203D%20model.stl": {
+   "bytes": 1656884,
+   "qid": "Q42297008",
+   "sha256": "76d20c4214b2bdb6f8b1b08b7b825ea3fb63ace9da5411f1e0f97a17c41e01ba"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Delicate%20Arch.stl": {
+   "bytes": 3289684,
+   "qid": "Q2300616",
+   "sha256": "a1d0ef3a14cd93f35abbcdcbc74a2d666e94232d143469d93a026d55e36eb11b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Dragon%20Bridge%20in%20Da%20Nang.stl": {
+   "bytes": 3812384,
+   "qid": "Q5305270",
+   "sha256": "d83ba14c0620d583c523402778b8cb3d24a711eb2e4e6663d556e47884ea26e7"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Ernesto%20%27Che%27%20Guevara%20-%203D%20model%20by%20noe-3d.at%20-%20Sketchfab.stl": {
+   "bytes": 28354084,
+   "qid": "Q100725569",
+   "sha256": "830a7978138ada7e8c6d9e0452de82d299367e0839d52a3036c47ef28fda48bc"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Fontainebleau%20-%20Monument%20%C3%A0%20Alexandre-Gabriel%20Decamps.stl": {
+   "bytes": 10643384,
+   "qid": "Q96312764",
+   "sha256": "99089bafe81bc967deba4728036143ad6fc0d5345f8326156b238e12baa13eb6"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Fontainebleau%20-%20Monument%20aux%20morts.stl": {
+   "bytes": 8299734,
+   "qid": "Q94999919",
+   "sha256": "f8b4dfc8cc4cca6bd38f4e9bae58525f494f8f4b9fa373207e0ff862f6ea1f8d"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Fuchsturm%20Jena%20-%203D%20model%20by%20Jena%20-%20Lichtstadt%20-%20Sketchfab.stl": {
+   "bytes": 44991934,
+   "qid": "Q1472679",
+   "sha256": "61815fc8b1cb352367138688a32dbb2527f2e7b880ed8265ec9ca776cbb78b6b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Gassendicrater3Xv.stl": {
+   "bytes": 29735884,
+   "qid": "Q631753",
+   "sha256": "cd33f19797dcca7eeb025c0cdc43664ee62812989c77bd31b3c97f9d5601c5e5"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Glimmingehus.stl": {
+   "bytes": 44535584,
+   "qid": "Q1531449",
+   "sha256": "48c30943d273283ba56c3636aace430ab35974ca6b4c9f12b10e974284c4500b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Greek-slave-plaster-cast-150k%20%28Smithsonian%20Institution%29.stl": {
+   "bytes": 7500034,
+   "qid": "Q3203228",
+   "sha256": "6057e7ac013894f5cff80f6faf4290c8356e6de0b1d6f227f0c38f3e74989f90"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Karl-Volkmar-Stoy-Schule%20Jena%20%28HQ%29%20-%203D%20model%20by%20Jena%20-%20Lichtstadt%20-%20Sketchfab.stl": {
+   "bytes": 97946784,
+   "qid": "Q1454685",
+   "sha256": "9ce6c0fb961dbd6dc7810590b09e2edc458a01e8f554434606273f58831f4bc6"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Leopold%20Figl%20-%203D%20model%20by%20noe-3d.at%20-%20Sketchfab.stl": {
+   "bytes": 34693884,
+   "qid": "Q21163326",
+   "sha256": "b1537d754adfae98211a0f26d00c6a952d3a765c5bd36ea83966c59f0d720e2e"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Leyre%20-%20Capitel.stl": {
+   "bytes": 66167134,
+   "qid": "Q669194",
+   "sha256": "dd759b445f83fa549063b7ed6ad94c2698c797f4e490a9cc910a5303f2b7d9f6"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Lobdeburg%20Jena%20-%203D%20model%20by%20Jena%20-%20Lichtstadt%20-%20Sketchfab.stl": {
+   "bytes": 130524334,
+   "qid": "Q1867057",
+   "sha256": "b6d076f46dcaf431aef7187fb16a1f8510f201dda62fc4b26357daa9aa0f65d6"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Ludwig%20van%20Beethoven%20-%203D%20model%20by%20noe-3d.at%20-%20Sketchfab.stl": {
+   "bytes": 25849484,
+   "qid": "Q37787303",
+   "sha256": "bfafdc452266b42bebce2c37161a29c0cf29aef942114f61c800ff52cd774b61"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/MSR-Tete-de-Satyre-Ra131.stl": {
+   "bytes": 2499984,
+   "qid": "Q28946109",
+   "sha256": "aa1f754044f155469211b8383074433ffcd64cefcd013211026bbc55a9a4ac56"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/MV%20Spartan%20-%203D%20model%20by%20Scottish%20Maritime%20Museum%20-%20Sketchfab.stl": {
+   "bytes": 25578834,
+   "qid": "Q30765833",
+   "sha256": "21f3af238800e330df7dd4a04f51abad0c1f417f6353ad333a8359af7fd1fbdc"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Mick%20O%27Dwyer%20-%203D%20model%20by%20Kerry3D%20%40DH%20Age%20-%20Sketchfab.stl": {
+   "bytes": 20000084,
+   "qid": "Q100715861",
+   "sha256": "3b72aa06f2458a69c232eaa8883bbff0aa7bbb089b82bb9f7986b2e0bb006c8a"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Nagasaki%20torii%20shrine.stl": {
+   "bytes": 395584,
+   "qid": "Q211522",
+   "sha256": "ef0edc11be765a542e7c36f3277cf23540db732745a132e67d54da9f8e5be06e"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Ostrov%20russkiy%20srtm.stl": {
+   "bytes": 61369584,
+   "qid": "Q494924",
+   "sha256": "fc1fd2fbdd131122d7950939e7545baf6247a173a4c7236c2c5a538c21112f62"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Perseverance.stl": {
+   "bytes": 9965434,
+   "qid": "Q87749354",
+   "sha256": "9964179e07740ee65527bf479aedc97c9f283ebf214b5ee1213ba60deccbc60b"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Residencias%20Atl%C3%A1ntico%20-%20Tipo%201.stl": {
+   "bytes": 12684,
+   "qid": "Q137169957",
+   "sha256": "87eef182135fa0d1f3bba597a2ea018800080bd354d0c331a21b8b646d043b64"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Residencias%20Kamarata%20-%20Tipo%201.stl": {
+   "bytes": 5884,
+   "qid": "Q137169740",
+   "sha256": "cfb111a8ce87adc41784df7945b48c73b4b68ab941fbefd2c2e05b26435a4104"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Residencias%20Karim%C3%A1n%20Par%C3%BA%20-%20Tipo%201.stl": {
+   "bytes": 4284,
+   "qid": "Q137169689",
+   "sha256": "9b66f99b1e03c1dc8c5e7da771def299005af73d685e533b2926bd86cc39a3a0"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Residencias%20La%20Churuata%20-%20Tipo%201.stl": {
+   "bytes": 4684,
+   "qid": "Q137169888",
+   "sha256": "e29c5fb389f1ef316cdebe71d43acb6b48559db5b9198e6a35cf868c9281a928"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Residencias%20La%20Churuata%20-%20Tipo%202.stl": {
+   "bytes": 1484,
+   "qid": "Q137169754",
+   "sha256": "40aeaa3105239b9be47b611765e63223c4684c7ec841259236d6a5f66685a99f"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Residencias%20Vista%20Hermosa%20-%20Tipo%201.stl": {
+   "bytes": 4284,
+   "qid": "Q137169621",
+   "sha256": "4299c89c4ae401b05d177b7eb6f082c37f86ff0c3c98e0aaa034ad3b66545785"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/SShuttle%20Exterior-Medium%20resolution%20%28Space%20Shuttle%20Discovery%29%2002.stl": {
+   "bytes": 49850434,
+   "qid": "Q54384",
+   "sha256": "2c5958b3cf476f8bbdcbde688cca8f42a5fb4ae68dd007e98e48f10bbb4d927a"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/SchillerGym%20Hof%2020240620%20001.stl": {
+   "bytes": 36784,
+   "qid": "Q1000623",
+   "sha256": "ab1703c05fde55602fd1c5ea58228ffbaab626af72dfc17ab4dc09d39e493779"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Shanghai%20Tower.stl": {
+   "bytes": 1344884,
+   "qid": "Q18547",
+   "sha256": "365dce6a13d7a5034472e1598546ea229525d7cc108a9d59bc919bb88b7de1b0"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Topographic%20model%20of%20Gale%20crater.stl": {
+   "bytes": 26317184,
+   "qid": "Q622221",
+   "sha256": "35acd7fa8365746c781166d15e1d0d51becb4a1af815ec470971a63f52a01ba6"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Torre%20A%20de%20Karuay.stl": {
+   "bytes": 3084,
+   "qid": "Q137130414",
+   "sha256": "da61ad3c2dc554af21000e9b09dcfbe0d0edc7e1ac5e59aea14216163e758bdf"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Torres%20C%20y%20D%20de%20Karuay.stl": {
+   "bytes": 8684,
+   "qid": "Q137130746",
+   "sha256": "ec56035389fd54a4c9e17cd296d5d9ebe5843e41fe5f73d43a6a30e2ef70d9db"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Vercelli-torre-civica.stl": {
+   "bytes": 1084,
+   "qid": "Q27994067",
+   "sha256": "0ada98564b8f1f619bc3524e3f54c84038438272cb74b482e792cf81e33431a0"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Wartturm%20Hof%20%28Saale%29%2020220509.stl": {
+   "bytes": 64357484,
+   "qid": "Q2550025",
+   "sha256": "f820cbd6476739caf71216ee3b8a45d0fbd96631d216a8a323ab8b836b190fb3"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Wasserb%C3%BCffel%20und%20Knabe%20-%203D%20model%20by%20noe-3d.at%20-%20Sketchfab.stl": {
+   "bytes": 33074684,
+   "qid": "Q100750720",
+   "sha256": "6c08876527bf8d725224a85fce42048671e8ab67d9e5ca42cbd92a77b250951f"
+  },
+  "https://commons.wikimedia.org/wiki/Special:FilePath/White%20House.stl": {
+   "bytes": 148084,
+   "qid": "Q35525",
+   "sha256": "a68e8998d2134a34ba2a0e491ee75a33a3450ec2e8ea862f76ebdcdbec745fe3"
+  }
+ }
+}

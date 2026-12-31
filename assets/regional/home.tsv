@@ -1,0 +1,93 @@
+# What grows in the gardens of houses, in the form of nature.tsv. Shares are estimates from what is usually planted;
+# the Americas north of Mexico, Australia and New Zealand have no row: their gardens keep tall shade trees.
+home	RO MD BG RS BA HR SI MK XK UA				Malus:58 Prunus:12 Juglans:16 Morus:8 Corylus:6
+home	RU BY KZ				Malus:55 Prunus:12 Sorbus:14 Betula:12 Corylus:7
+home	FI SE NO IS				Malus:46 Prunus:10 Sorbus:20 Betula:18 Corylus:6
+home	AT CH DE LI LU BE NL DK				Malus:46 Prunus:14 Juglans:10 Corylus:8 Betula:7 Acer:7 Magnolia:4 Taxus:4
+home	GB IE				Malus:36 Prunus:14 Crataegus:14 Sorbus:12 Betula:12 Ilex:6 Taxus:6
+home	FR		42.3 -1.8 44.6 7.7		Olea:24 Prunus:14 Malus:16 Laurus:12 Cupressus:12 Citrus:6 Pinus:8 Ceratonia:8
+home	FR				Malus:46 Prunus:16 Juglans:12 Corylus:8 Betula:7 Laurus:6 Magnolia:5
+home	IT SM VA		44 6.6 47.1 13.9		Malus:34 Prunus:18 Juglans:12 Morus:12 Magnolia:8 Laurus:8 Olea:8
+home	ES PT IT SM VA GR CY MT AL ME AD MC IL PS LB SY JO				Citrus:28 Olea:28 Prunus:12 Laurus:8 Ceratonia:7 Cupressus:7 Morus:6 Phoenix:4
+home	TR AM AZ GE				Malus:26 Prunus:18 Juglans:18 Morus:16 Olea:10 Citrus:6 Populus:6
+home	MA DZ TN LY				Olea:34 Citrus:24 Phoenix:18 Prunus:12 Morus:12
+home	EG SD SA AE QA BH KW OM YE IQ IR				Phoenix:46 Citrus:16 Ziziphus:14 Mangifera:12 Ficus:6 Olea:6
+home	AF UZ TM TJ KG				Morus:28 Malus:26 Juglans:14 Prunus:16 Populus:16
+home	IN PK BD NP LK MV		5 72 20 93		Cocos:26 Mangifera:24 Musa:18 Artocarpus:12 Azadirachta:12 Areca:8
+home	IN PK BD NP LK MV BT				Mangifera:32 Azadirachta:24 Musa:12 Ziziphus:10 Citrus:12 Artocarpus:10
+home	MM TH LA KH VN MY SG BN ID PH TL				Mangifera:28 Cocos:22 Musa:22 Artocarpus:12 Citrus:10 Areca:6
+home	JP				Acer:28 Pinus:20 Prunus:14 Podocarpus:14 Citrus:12 Diospyros:12
+home	KR KP				Diospyros:34 Prunus:14 Pinus:20 Acer:16 Malus:16
+home	CN TW		18 97 30 123		Citrus:26 Musa:14 Litchi:18 Camphora:12 Eriobotrya:16 Magnolia:14
+home	CN MN				Diospyros:22 Prunus:3 Juglans:19 Ziziphus:22 Malus:20 Populus:14
+home	MX GT HN SV	1500			Prunus:8 Citrus:18 Fraxinus:20 Jacaranda:12 Schinus:12 Cupressus:10 Ficus:14 Eriobotrya:6
+home	CO EC VE PE BO	1800			Prunus:8 Schinus:16 Cupressus:18 Citrus:14 Eucalyptus:10 Ficus:14 Acacia:12 Malus:8
+home	ET ER KE UG RW BI TZ	1400			Grevillea:22 Citrus:16 Jacaranda:14 Mangifera:12 Musa:12 Cupressus:12 Olea:6 Ficus:6
+home	MX GT BZ SV HN NI CR PA				Citrus:26 Mangifera:20 Musa:12 Jacaranda:12 Ficus:12 Cocos:8 Schinus:10
+home	CU DO HT JM PR BS BB TT				Mangifera:32 Cocos:24 Citrus:16 Musa:16 Roystonea:12
+home	BR CO EC VE GY SR GF PE BO PY				Mangifera:30 Citrus:22 Musa:18 Cocos:10 Anacardium:10 Ficus:10
+home	AR CL UY				Citrus:22 Prunus:16 Malus:20 Olea:14 Juglans:12 Schinus:16
+home	SN GM ML BF NE TD MR				Mangifera:34 Azadirachta:34 Ziziphus:14 Balanites:8 Phoenix:10
+home	NG GH TG BJ CI GN GW SL LR CM CF CG GA GQ CD ST				Mangifera:36 Musa:28 Cocos:12 Citrus:14 Azadirachta:10
+home	ET ER KE UG RW BI TZ MW ZM ZW MZ AO MG KM SC MU RE YT CV SO DJ SS				Mangifera:28 Musa:24 Grevillea:16 Citrus:16 Jacaranda:8 Azadirachta:8
+home	ZA LS SZ NA BW				Citrus:26 Prunus:16 Jacaranda:14 Olea:12 Vachellia:16 Mangifera:16
+# Trees of a town: Street = percent of the places of a street's row that hold one, Yards = percent of the 8-block cells
+# between the houses, Grown = metres of a grown street tree. Read off the canopy map in the towns named beside; the rest are estimates.
+# Berlin
+crowns	DE PL CZ SK				Street:24 Yards:11 Grown:16
+# Vienna
+crowns	AT CH LI HU SI				Street:18 Yards:7 Grown:12
+# Paris
+crowns	FR BE NL LU GB IE DK				Street:30 Yards:8 Grown:15
+# estimate
+crowns	SE NO FI IS EE LV LT RU BY UA KZ				Street:20 Yards:10 Grown:12
+# Madrid
+crowns	ES AD				Street:22 Yards:5 Grown:10
+# Lisbon
+crowns	PT IT SM VA GR MT CY AL ME				Street:12 Yards:4 Grown:10
+# Cluj, Sibiu, Iasi, Bucharest
+crowns	RO MD BG RS BA HR MK XK				Street:18 Yards:9 Grown:12
+# estimate
+crowns	TR AM AZ GE IL LB PS				Street:14 Yards:6 Grown:10
+# Houston
+crowns	US CA AU NZ				Street:44 Yards:10 Grown:12
+# Mexico
+crowns	MX GT HN SV BZ NI CR PA CU DO HT JM PR BS BB TT				Street:56 Yards:6 Grown:11
+# estimate
+crowns	BR CO EC VE GY SR GF PE BO PY AR CL UY				Street:44 Yards:8 Grown:12
+# Cairo
+crowns	EG				Street:34 Yards:8 Grown:12
+# estimate
+crowns	MA DZ TN LY JO SY IQ IR SA AE QA BH KW OM YE SD AF UZ TM TJ KG				Street:12 Yards:3 Grown:8
+# estimate
+crowns	MR ML NE TD BF SN GM ER DJ SO				Street:10 Yards:5 Grown:7
+# Accra
+crowns	GH CI NG TG BJ LR SL GN GW CM				Street:20 Yards:6 Grown:8
+# Nairobi
+crowns	KE UG RW BI TZ ET CD CG GA GQ CF SS				Street:62 Yards:19 Grown:12
+# estimate
+crowns	ZA ZW ZM MW MZ BW NA AO LS SZ MG				Street:36 Yards:10 Grown:11
+# Mumbai
+crowns	IN LK BD NP BT MV				Street:88 Yards:26 Grown:14
+# estimate
+crowns	PK				Street:50 Yards:14 Grown:12
+# Singapore
+crowns	SG MY ID TH VN PH MM LA KH BN TL PG				Street:44 Yards:10 Grown:10
+# Kyoto
+crowns	JP KR KP TW				Street:12 Yards:4 Grown:11
+# estimate
+crowns	CN MN HK MO				Street:44 Yards:8 Grown:11
+# What stands between graves; shares are estimates. Everywhere else the trees of the streets do.
+grave	ES PT IT SM VA GR CY MT AL ME AD MC HR MK XK TR IL PS LB SY JO MA DZ TN LY				Cupressus:66 Pinus:14 Olea:12 Laurus:8
+grave	FR		42.3 -1.8 44.6 7.7		Cupressus:70 Pinus:16 Olea:14
+grave	RO MD BG RS BA SI HU SK				Thuja:26 Picea:12 Tilia:18 Betula:12 Juglans:8 Pinus:10 Prunus:8 Salix:6
+grave	PL CZ LT LV EE				Thuja:20 Betula:20 Tilia:20 Acer:16 Pinus:10 Picea:8 Quercus:6
+grave	RU BY UA KZ				Betula:40 Pinus:20 Picea:12 Tilia:12 Sorbus:10 Populus:6
+grave	SE FI NO IS DK				Betula:30 Pinus:18 Tilia:14 Acer:10 Thuja:12 Sorbus:8 Picea:8
+grave	GB IE				Taxus:42 Tilia:12 Acer:12 Fraxinus:8 Betula:8 Ilex:8 Prunus:10
+grave	FR AT CH DE LI LU BE NL				Thuja:18 Taxus:16 Betula:16 Tilia:16 Acer:12 Picea:8 Prunus:8 Quercus:6
+grave	US CA				Acer:26 Quercus:22 Thuja:10 Picea:12 Juniperus:12 Pinus:10 Cornus:8
+grave	MX GT HN SV NI CR CO EC VE PE BO AR CL UY				Cupressus:56 Pinus:14 Ficus:14 Schinus:10 Eucalyptus:6
+grave	AU NZ ZA				Cupressus:38 Pinus:18 Eucalyptus:32 Ficus:12
+grave	JP KR CN TW				Pinus:34 Prunus:18 Cryptomeria:12 Ginkgo:14 Cupressus:12 Acer:10
+grave	IR AF UZ TM TJ KG AM AZ GE				Cupressus:36 Pinus:24 Morus:14 Populus:14 Ulmus:12

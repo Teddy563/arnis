@@ -1,0 +1,852 @@
+# What wild forests are made of, by height above the sea. Written by hand; read by src/nature_region/forests.rs.
+# =stand  kind:share:usual height in metres ...  where the shares are from    A kind is a model of assets/tree-packs. Shares need not add up to 100.
+# +ecoregions  countries  boxes (south west north east;...)  site (any, wet, river)  shade  stand limit stand limit stand ...
+# A limit is in metres above the sea; T-200 is 200 m below the climatic tree line of the place. Shade: metres the belts lie
+# higher on steep slopes facing the noon sun, lower on those facing away. The first line that matches counts.
+# The last field of a stand: a source in brackets where its shares were read from the numbers of that source, "est." for an
+# estimate: the source gives the kinds and the limits, not the shares. Usual heights are all estimates for grown stands.
+# Look-alikes for kinds without a model: Alnus incana = A. glutinosa, Pinus uncinata = P. sylvestris, Castanea sativa =
+# C. mollissima, Fagus orientalis = F. sylvatica, Quercus cerris/frainetto/pubescens = Q. petraea, Robinia = Gleditsia,
+# Pinus heldreichii/peuce = P. nigra/P. cembra, Fraxinus ornus = F. excelsior.
+# Sources:
+#  [RO] Reif, Schneider, Oprea, Rakosy, Luick 2022, Tuexenia NS 42: 9-34: oak 450-700 m, beech, beech-fir-spruce 700-1300 m in the east and to 1400 m
+#       in the south, spruce to the tree line at 1600 (Maramures) to 1900 m (south), dwarf pine 1700-2000 m, river woods.
+#  [BW] Bundeswaldinventur 3 for Baden-Wuerttemberg (fva-bw.de), species shares 2012 by natural height zone: colline,
+#       submontane, montane, high montane, and the Black Forest growth area. Shares are the tables; the metres are est.
+#  [CH] arXiv 2611.08095, tree species map of Switzerland: beech most at 650 m (32 %), spruce first above 950 m and 70 % at
+#       1550 m, larch with stone pine 66 % at 2150 m, spruce, beech and fir 17-43 % each at 800-1200 m.
+#  [AT] APCC figure 3.3 after the Austrian inventory 2007/09: oak colline, beech submontane, beech-spruce-fir montane,
+#       spruce-larch and stone pine subalpine.
+#  [PY] WWF PA0433, Springer 978-3-319-54784-8 ch. 8: oak to 900-1100 m, beech and fir, Scots pine inland, mountain pine 1700-2300 m.
+#  [BG] oneearth.org Rodope montane, EUNIS G3.623: oak to 700 m, beech 600-1300 m, spruce and Scots pine to 2200 m,
+#       Macedonian pine 1650-2100 m, black pine 400-1800 m.
+
+# Carpathians [RO], shares est.; about half conifers in the mixed belt
+=carp_oak	Quercus_petraea:34:20 Carpinus_betulus:20:14 Fagus_sylvatica:22:23 Tilia_cordata:8:19 Acer_pseudoplatanus:5:18 Fraxinus_excelsior:5:21 Betula_pendula:4:16 Pinus_sylvestris:2:20	est.
+=carp_beech	Fagus_sylvatica:68:24 Abies_alba:10:31 Picea_abies:8:31 Carpinus_betulus:5:13 Acer_pseudoplatanus:5:19 Betula_pendula:4:16	est.
+=carp_mixed	Picea_abies:38:32 Fagus_sylvatica:34:22 Abies_alba:17:31 Acer_pseudoplatanus:6:17 Betula_pendula:3:15 Sorbus_aucuparia:2:9	est.
+=carp_spruce	Picea_abies:88:27 Abies_alba:4:26 Sorbus_aucuparia:4:9 Fagus_sylvatica:2:14 Larix_decidua:2:24	est.
+=carp_upper	Picea_abies:72:16 Pinus_mugo:12:3 Sorbus_aucuparia:7:7 Pinus_cembra:5:12 Larix_decidua:4:14	est.
+=mugo	Pinus_mugo:84:3 Picea_abies:8:6 Sorbus_aucuparia:4:5 Pinus_cembra:4:8	est.
+=carp_wet	Alnus_glutinosa:44:16 Picea_abies:24:20 Salix_alba:12:14 Betula_pubescens:12:14 Fraxinus_excelsior:8:20	est.
+=carp_brook	Alnus_glutinosa:42:15 Salix_alba:14:14 Fraxinus_excelsior:12:21 Acer_pseudoplatanus:12:18 Fagus_sylvatica:10:22 Picea_abies:10:27	est.
+=spruce_brook	Picea_abies:66:25 Alnus_glutinosa:16:9 Sorbus_aucuparia:8:8 Acer_pseudoplatanus:5:14 Salix_alba:5:7	est.
++692	RO	43 20 46 28	any	80	carp_oak 600 carp_beech 900 carp_mixed 1400 carp_spruce T-250 carp_upper T-130 mugo
++692	RO MD	-	any	80	carp_oak 500 carp_beech 750 carp_mixed 1200 carp_spruce T-250 carp_upper T-130 mugo
++692	-	-	any	80	carp_oak 450 carp_beech 650 carp_mixed 1150 carp_spruce T-250 carp_upper T-150 mugo
++692	-	-	wet	0	carp_wet 1100 spruce_brook T-250 mugo
++692	-	-	river	0	carp_brook 1100 spruce_brook T-250 mugo
+
+# Alps [CH] [AT]; the shares of the belts from 600 m up are read from the numbers of [CH], the rest est.
+=alp_foot	Fagus_sylvatica:32:26 Picea_abies:16:31 Fraxinus_excelsior:13:25 Quercus_robur:11:24 Acer_pseudoplatanus:10:21 Abies_alba:6:31 Pinus_sylvestris:5:22 Tilia_cordata:4:22 Betula_pendula:3:17	est.
+=alp_low	Fagus_sylvatica:32:25 Picea_abies:29:32 Abies_alba:14:31 Acer_pseudoplatanus:9:20 Fraxinus_excelsior:8:23 Larix_decidua:4:27 Pinus_sylvestris:4:20	[CH]
+=alp_mixed	Picea_abies:44:32 Fagus_sylvatica:22:21 Abies_alba:19:31 Acer_pseudoplatanus:7:17 Larix_decidua:5:26 Sorbus_aucuparia:3:9	[CH]
+=alp_spruce	Picea_abies:72:28 Larix_decidua:12:25 Abies_alba:6:26 Sorbus_aucuparia:4:9 Pinus_cembra:3:18 Acer_pseudoplatanus:3:13	[CH]
+=alp_larch	Larix_decidua:36:19 Picea_abies:33:18 Pinus_cembra:19:14 Pinus_mugo:8:3 Sorbus_aucuparia:4:6	[CH]
+=alp_mugo	Pinus_mugo:66:3 Larix_decidua:14:9 Pinus_cembra:12:8 Picea_abies:5:6 Sorbus_aucuparia:3:5	est.
+=alp_north_top	Picea_abies:66:16 Pinus_mugo:18:3 Larix_decidua:8:16 Sorbus_aucuparia:5:6 Pinus_cembra:3:12	est.
+=alp_dry	Pinus_sylvestris:42:17 Picea_abies:20:25 Larix_decidua:16:22 Quercus_petraea:9:11 Betula_pendula:6:14 Populus_tremula:4:14 Abies_alba:3:24	est.
+=alp_chestnut	Castanea_mollisima:36:17 Quercus_petraea:18:16 Fagus_sylvatica:12:22 Fraxinus_excelsior:12:18 Betula_pendula:8:16 Tilia_cordata:8:19 Alnus_glutinosa:6:15	est.
+=alp_beech	Fagus_sylvatica:58:23 Picea_abies:14:29 Larix_decidua:9:24 Abies_alba:8:28 Acer_pseudoplatanus:7:18 Betula_pendula:4:15	est.
+# Dry inner valleys: Valais, Aosta, Vinschgau, upper Inn
++689	-	45.6 6.9 46.4 8.1;46.5 10.4 46.8 11.2;47.0 10.4 47.35 11.2	any	120	alp_dry 1050 alp_spruce T-400 alp_larch T-60 alp_mugo
+# Northern front ranges, with little larch and stone pine
++689	-	47.3 9.4 48.2 16.5	any	90	alp_foot 600 alp_low 900 alp_mixed 1300 alp_spruce T-330 alp_north_top T-150 mugo
+# Southern foot, with sweet chestnut
++689	CH IT	45.4 7.6 46.35 11.0	any	90	alp_chestnut 850 alp_beech 1350 alp_spruce T-350 alp_larch T-60 alp_mugo
++689	-	-	any	90	alp_foot 600 alp_low 900 alp_mixed 1300 alp_spruce T-320 alp_larch T-60 alp_mugo
++689	-	-	wet	0	carp_wet 1100 spruce_brook T-250 mugo
++689	-	-	river	0	carp_brook 1100 spruce_brook T-250 mugo
+
+# Western and central European uplands [BW]; Alh is split into sycamore, ash, hornbeam and lime, Aln into birch, alder and rowan (est.)
+=bw_colline	Fagus_sylvatica:28:26 Quercus_robur:19.4:24 Picea_abies:8.7:30 Acer_pseudoplatanus:6:20 Fraxinus_excelsior:7:24 Carpinus_betulus:5:14 Tilia_cordata:2.7:21 Pseudotsuga_menziesii:6.3:34 Pinus_sylvestris:5.2:24 Betula_pendula:3:18 Alnus_glutinosa:2.5:17 Larix_decidua:3.2:28 Abies_alba:3:30	[BW]
+=bw_submontane	Picea_abies:31.9:31 Fagus_sylvatica:23.6:25 Quercus_robur:8.4:23 Abies_alba:7:31 Acer_pseudoplatanus:5:20 Fraxinus_excelsior:5.1:23 Tilia_cordata:2:20 Pinus_sylvestris:5.5:24 Pseudotsuga_menziesii:3.8:34 Betula_pendula:3.5:17 Alnus_glutinosa:2:16 Larix_decidua:2.3:28	[BW]
+=bw_montane	Picea_abies:48.2:31 Fagus_sylvatica:19.4:22 Abies_alba:12.9:31 Acer_pseudoplatanus:4.6:18 Fraxinus_excelsior:2.5:21 Pinus_sylvestris:5:23 Betula_pendula:1.7:16 Sorbus_aucuparia:1.5:9 Pseudotsuga_menziesii:2:33 Quercus_petraea:1.4:18 Larix_decidua:0.8:27	[BW]
+=bw_high	Picea_abies:71.3:25 Fagus_sylvatica:12.7:16 Sorbus_aucuparia:4:8 Abies_alba:3.3:25 Betula_pubescens:2.9:12 Acer_pseudoplatanus:2.7:14 Pinus_sylvestris:2.4:17	[BW]
+# The Black Forest has more fir than the state (18.5 % against 7-13 %)
+=bf_foot	Fagus_sylvatica:25:26 Picea_abies:20:31 Abies_alba:13:32 Quercus_petraea:12:23 Pseudotsuga_menziesii:9:34 Acer_pseudoplatanus:5:20 Fraxinus_excelsior:4:24 Pinus_sylvestris:4:23 Castanea_mollisima:4:17 Betula_pendula:4:17	est.
+=bf_mid	Picea_abies:42.8:32 Abies_alba:18.5:32 Fagus_sylvatica:17:23 Pinus_sylvestris:5:23 Pseudotsuga_menziesii:5.1:34 Acer_pseudoplatanus:4:18 Fraxinus_excelsior:1.2:22 Quercus_petraea:2:19 Betula_pendula:2.4:16 Sorbus_aucuparia:1.5:9 Larix_decidua:1:27	[BW]
+# Vosges, est.: fir, beech and spruce, and low beech woods below the open tops
+=vosges_mid	Abies_alba:32:30 Picea_abies:24:30 Fagus_sylvatica:25:23 Pinus_sylvestris:8:23 Acer_pseudoplatanus:4:18 Quercus_petraea:4:19 Betula_pendula:3:15	est.
+=vosges_top	Fagus_sylvatica:54:11 Picea_abies:18:17 Abies_alba:10:17 Sorbus_aucuparia:9:7 Acer_pseudoplatanus:9:11	est.
+# Bavarian and Bohemian Forest, Ore Mountains, Harz, Sudetes, est.: spruce rules from the middle slopes up
+=hercyn_mid	Picea_abies:58:31 Fagus_sylvatica:22:23 Abies_alba:6:30 Pinus_sylvestris:5:22 Betula_pendula:4:16 Acer_pseudoplatanus:3:18 Sorbus_aucuparia:2:9	est.
+=hercyn_high	Picea_abies:86:21 Sorbus_aucuparia:7:8 Betula_pubescens:3:10 Fagus_sylvatica:4:13	est.
+# Massif Central, est.
+=mc_low	Quercus_petraea:44:18 Castanea_mollisima:12:16 Pinus_sylvestris:11:18 Fagus_sylvatica:10:22 Betula_pendula:7:15 Pseudotsuga_menziesii:7:31 Fraxinus_excelsior:5:19 Picea_abies:4:27	est.
+=mc_mid	Fagus_sylvatica:28:21 Pinus_sylvestris:22:18 Picea_abies:19:28 Abies_alba:14:29 Pseudotsuga_menziesii:6:32 Quercus_petraea:5:16 Betula_pendula:4:14 Sorbus_aucuparia:2:8	est.
+=mc_high	Fagus_sylvatica:42:14 Picea_abies:20:22 Abies_alba:18:23 Pinus_sylvestris:12:13 Sorbus_aucuparia:8:7	est.
+# Jura, est.
+=jura_high	Picea_abies:56:25 Fagus_sylvatica:20:17 Abies_alba:12:25 Acer_pseudoplatanus:8:14 Sorbus_aucuparia:4:7	est.
+=lowland_wet	Alnus_glutinosa:52:18 Salix_alba:16:15 Betula_pubescens:14:15 Fraxinus_excelsior:10:21 Quercus_robur:8:21	est.
+=lowland_river	Salix_alba:26:16 Alnus_glutinosa:26:18 Populus_nigra:16:22 Fraxinus_excelsior:16:23 Quercus_robur:8:23 Ulmus_minor:8:19	est.
++686	DE	47.5 7.6 49.0 8.75	any	70	bw_colline 300 bf_foot 550 bf_mid 1000 bw_high
++686	FR	47.6 6.5 48.8 7.6	any	70	bw_colline 350 bf_foot 550 vosges_mid 1050 vosges_top
++686	FR	43 1.5 46.3 4.9	any	70	mc_low 750 mc_mid 1250 mc_high
++686	FR CH	45.8 5.0 47.6 7.6	any	70	bw_colline 450 bw_submontane 700 bw_montane 1050 jura_high
++686	DE CZ AT PL	48.3 9.5 52 18	any	70	bw_colline 300 bw_submontane 500 hercyn_mid 1000 hercyn_high
++686	-	-	any	70	bw_colline 300 bw_submontane 600 bw_montane 1000 bw_high
++686 654	-	-	wet	0	lowland_wet 600 carp_wet
++686 654	-	-	river	0	lowland_river 450 carp_brook 1000 spruce_brook
+
+# Central European plains, est. after the Polish inventory (pine rules the sands) and, for the south-east, [RO] on oak-hornbeam forests
+=plain_pine	Pinus_sylvestris:55:23 Betula_pendula:11:19 Quercus_robur:11:23 Alnus_glutinosa:6:18 Picea_abies:5:26 Fagus_sylvatica:5:25 Carpinus_betulus:4:14 Larix_decidua:2:26 Populus_tremula:1:19	est.
+=plain_oak	Quercus_robur:38:22 Carpinus_betulus:22:14 Fagus_sylvatica:12:24 Tilia_cordata:9:20 Fraxinus_excelsior:7:21 Acer_pseudoplatanus:5:18 Pinus_sylvestris:4:21 Betula_pendula:3:16	est.
++654	RO MD UA	44 22 50 32	any	60	plain_oak 450 carp_beech 700 carp_mixed 1150 carp_spruce
++654	-	-	any	60	plain_pine 300 bw_submontane 550 hercyn_mid 1000 hercyn_high
+# Pannonian plain and hills, est.
+=pann_low	Quercus_petraea:32:17 Gleditsia_triacanthos:16:13 Populus_nigra:12:18 Carpinus_betulus:10:13 Pinus_nigra:8:16 Fraxinus_excelsior:8:18 Tilia_cordata:5:17 Ulmus_minor:5:15 Acer_pseudoplatanus:4:15	est.
+=pann_hill	Quercus_petraea:46:18 Carpinus_betulus:20:14 Fagus_sylvatica:18:23 Tilia_cordata:6:18 Pinus_nigra:5:17 Fraxinus_excelsior:5:19	est.
++674	-	-	any	100	pann_low 220 pann_hill 550 carp_beech 900 carp_mixed 1400 carp_spruce T-250 carp_upper
++674	-	-	wet	0	lowland_wet
++674	-	-	river	0	lowland_river 500 carp_brook
+# Balkan hills and mountains [BG], shares est.
+=balk_oak	Quercus_petraea:60:15 Carpinus_betulus:12:11 Tilia_cordata:7:16 Fraxinus_excelsior:7:14 Pinus_nigra:6:15 Ulmus_minor:4:13 Acer_pseudoplatanus:4:13	est.
+=balk_mixed	Fagus_sylvatica:38:22 Picea_abies:20:30 Pinus_sylvestris:18:24 Abies_alba:14:30 Pinus_nigra:6:21 Betula_pendula:4:14	est.
+=balk_conifer	Picea_abies:46:27 Pinus_sylvestris:32:22 Abies_alba:8:26 Pinus_cembra:6:20 Fagus_sylvatica:4:14 Sorbus_aucuparia:4:8	est.
+=balk_top	Pinus_cembra:44:14 Picea_abies:26:14 Pinus_mugo:18:3 Pinus_nigra:8:12 Sorbus_aucuparia:4:6	est.
++646	-	-	any	110	balk_oak 650 carp_beech 1200 balk_mixed 1500 balk_conifer T-350 balk_top
++678	-	-	any	110	balk_oak 750 carp_beech 1150 balk_mixed 1450 balk_conifer T-450 balk_top T-150 mugo
+# Dinaric mountains, est. after the beech-fir forests of the range
+=dinar_oak	Quercus_petraea:46:16 Carpinus_betulus:16:12 Fagus_sylvatica:20:21 Pinus_nigra:6:18 Fraxinus_excelsior:7:15 Acer_pseudoplatanus:5:15	est.
+=dinar_mixed	Fagus_sylvatica:42:23 Abies_alba:27:32 Picea_abies:22:32 Acer_pseudoplatanus:6:17 Pinus_nigra:3:20	est.
+=dinar_top	Fagus_sylvatica:38:10 Picea_abies:28:15 Pinus_mugo:20:3 Acer_pseudoplatanus:6:9 Pinus_nigra:8:12	est.
++660	-	-	any	100	dinar_oak 650 carp_beech 900 dinar_mixed 1450 dinar_top T-450 mugo
++646 678 660	-	-	wet	0	lowland_wet 700 carp_wet
++646 678 660	-	-	river	0	lowland_river 500 carp_brook 1200 spruce_brook
+# Pyrenees [PY], shares est.
+=pyr_oak	Quercus_petraea:52:15 Fagus_sylvatica:14:21 Castanea_mollisima:10:15 Fraxinus_excelsior:9:17 Pinus_sylvestris:8:16 Betula_pendula:7:13	est.
+=pyr_beech	Fagus_sylvatica:48:23 Abies_alba:27:29 Pinus_sylvestris:12:19 Quercus_petraea:5:15 Betula_pendula:4:13 Sorbus_aucuparia:4:8	est.
+=pyr_scots	Pinus_sylvestris:62:16 Fagus_sylvatica:10:18 Abies_alba:10:24 Quercus_petraea:10:12 Betula_pendula:5:12 Pinus_nigra:3:17	est.
+=pyr_uncinata	Pinus_sylvestris:82:12 Abies_alba:8:18 Betula_pubescens:5:9 Sorbus_aucuparia:5:6	est.
+=pyr_top	Pinus_mugo:55:4 Pinus_sylvestris:40:7 Sorbus_aucuparia:5:4	est.
++676	FR	-	any	120	pyr_oak 950 pyr_beech 1650 pyr_uncinata T-60 pyr_top
++676	-	-	any	120	pyr_oak 950 pyr_scots 1650 pyr_uncinata T-60 pyr_top
+# Apennines, est.: oak and hop hornbeam, then beech up to the tree line
+=apen_oak	Quercus_petraea:48:14 Carpinus_betulus:17:10 Castanea_mollisima:12:15 Fraxinus_excelsior:9:12 Pinus_nigra:8:16 Acer_pseudoplatanus:6:12	est.
+=apen_beech	Fagus_sylvatica:82:20 Abies_alba:6:27 Pinus_nigra:6:20 Acer_pseudoplatanus:6:15	est.
+=apen_top	Fagus_sylvatica:70:8 Pinus_mugo:20:3 Sorbus_aucuparia:10:5	est.
++644	-	-	any	120	apen_oak 950 apen_beech 1650 apen_top
++676 644	-	-	river	0	lowland_river 700 carp_brook
+
+# Northern Europe. Sources: Swedish inventory (skogsstatistik.slu.se table 3.18a: pine 42, spruce 41, birch 13 % of the volume),
+# Statistics Norway 2024 (spruce 44, pine 31, broadleaf 25 %), Landscape Ecology 2018 s10980-018-0670-8 (forest line to almost
+# 1300 m in south-central Norway, birch above the conifers). Belts and splits by region est. Picea sitchensis stands for British plantings.
+=taiga_south	Pinus_sylvestris:38:21 Picea_abies:38:23 Betula_pendula:15:18 Populus_tremula:4:18 Sorbus_aucuparia:2:8 Alnus_glutinosa:2:14 Quercus_robur:1:15	est.
+=taiga_mid	Pinus_sylvestris:42:18 Picea_abies:38:20 Betula_pubescens:17:13 Populus_tremula:2:16 Sorbus_aucuparia:1:7	est.
+=taiga_north	Pinus_sylvestris:46:13 Picea_abies:22:14 Betula_pubescens:31:9 Populus_tremula:1:11	est.
+=birch_belt	Betula_pubescens:90:5 Sorbus_aucuparia:4:4 Picea_abies:3:7 Pinus_sylvestris:3:6	est.
+=fell_forest	Picea_abies:36:12 Betula_pubescens:40:8 Pinus_sylvestris:22:11 Sorbus_aucuparia:2:6	est.
+=taiga_east	Pinus_sylvestris:34:21 Picea_obovata:33:22 Betula_pendula:25:19 Populus_tremula:6:20 Alnus_glutinosa:2:14	est.
+=coast_norway	Betula_pubescens:32:12 Pinus_sylvestris:27:16 Picea_abies:27:20 Alnus_glutinosa:5:12 Sorbus_aucuparia:4:8 Populus_tremula:3:15 Quercus_robur:2:14	est.
+=mire_wood	Pinus_sylvestris:46:9 Betula_pubescens:36:8 Picea_abies:18:11	est.
+=north_bank	Alnus_glutinosa:30:12 Betula_pubescens:30:12 Picea_abies:22:19 Salix_alba:10:8 Populus_tremula:4:15 Sorbus_aucuparia:4:7	est.
++717	NO SE	57 4 62.3 20	any	40	taiga_south 450 taiga_mid T-330 fell_forest T-230 birch_belt
++717	NO SE	62.3 9 66 20	any	40	taiga_mid 350 fell_forest T-250 birch_belt
++717	FI	59 19 62.5 32	any	40	taiga_south
++717	FI	62.5 19 66.3 32	any	40	taiga_mid 250 fell_forest T-300 birch_belt
++717	NO SE FI	-	any	40	taiga_north 280 fell_forest T-300 birch_belt
++717	RU	-	any	40	taiga_east 400 fell_forest
++708	-	-	any	40	coast_norway 350 fell_forest T-250 birch_belt
++780	-	58 5 63.5 15	any	40	taiga_mid 700 fell_forest T-250 birch_belt
++780	-	-	any	40	taiga_north T-420 fell_forest T-300 birch_belt
++774	-	-	any	40	taiga_north 150 birch_belt
++717 708 780 774	-	-	wet	0	mire_wood
++717 708 780	-	-	river	0	north_bank 500 birch_belt
+# Baltic and Russian mixed forests, est.
+=sarmatic	Pinus_sylvestris:33:23 Picea_abies:25:24 Betula_pendula:20:20 Populus_tremula:6:21 Alnus_glutinosa:6:18 Quercus_robur:5:21 Tilia_cordata:3:20 Fraxinus_excelsior:2:22	est.
+=baltic	Fagus_sylvatica:24:25 Pinus_sylvestris:20:22 Picea_abies:18:25 Quercus_robur:14:22 Betula_pendula:10:18 Alnus_glutinosa:6:17 Fraxinus_excelsior:4:23 Acer_pseudoplatanus:4:19	est.
++679	-	-	any	30	sarmatic 350 taiga_mid 700 fell_forest
++647	-	-	any	30	baltic
++679 647	-	-	wet	0	lowland_wet
++679 647	-	49 5 56 40	river	0	lowland_river
++679 647	-	-	river	0	north_bank
+# Urals, est.: spruce and fir to the crest, birch and larch at the edge
+=ural_low	Picea_obovata:34:22 Betula_pendula:24:19 Pinus_sylvestris:22:21 Abies_sibirica:12:21 Populus_tremula:5:19 Larix_sibirica:3:24	est.
+=ural_high	Picea_obovata:46:16 Abies_sibirica:24:15 Betula_pubescens:20:10 Larix_sibirica:6:15 Pinus_sibirica:4:14	est.
+=ural_top	Betula_pubescens:46:5 Larix_sibirica:26:8 Picea_obovata:22:7 Pinus_sibirica:6:7	est.
++719	-	-	any	50	ural_low 550 ural_high T-250 ural_top
+# British Isles, est.: oak, ash and birch low down, planted spruce on the hills, Scots pine and birch in the Highlands
+=brit_low	Quercus_robur:29:18 Fraxinus_excelsior:18:19 Acer_pseudoplatanus:11:18 Betula_pendula:12:14 Fagus_sylvatica:10:21 Alnus_glutinosa:5:13 Pinus_sylvestris:6:19 Larix_decidua:4:21 Corylus_avellana:3:6 Ilex_aquifolium:2:6	est.
+=brit_beech	Fagus_sylvatica:30:22 Quercus_robur:26:19 Fraxinus_excelsior:17:19 Betula_pendula:8:14 Acer_pseudoplatanus:8:18 Taxus_baccata:3:10 Pinus_sylvestris:5:19 Ilex_aquifolium:3:6	est.
+=brit_upland	Picea_sitchensis:52:19 Betula_pubescens:15:9 Quercus_petraea:9:12 Pinus_sylvestris:9:15 Larix_decidua:8:18 Sorbus_aucuparia:5:6 Alnus_glutinosa:2:9	est.
+=caledon	Pinus_sylvestris:46:15 Betula_pubescens:24:10 Picea_sitchensis:20:18 Sorbus_aucuparia:5:6 Larix_decidua:4:17 Juniperus_communis:1:5	est.
+=caledon_top	Pinus_sylvestris:48:6 Betula_pubescens:40:5 Sorbus_aucuparia:12:4	est.
+# Most Irish woods are planted spruce, also low down; est.
++651 672	IE	-	any	40	brit_low 70 brit_upland
++651	-	-	any	40	brit_low 230 brit_upland
++663	-	-	any	40	brit_beech
++672	-	-	any	40	brit_low 80 brit_upland 500 caledon_top
++691	-	-	any	40	caledon T-360 caledon_top
++651 663 672 691	-	-	wet	0	lowland_wet
++651 663 672 691	-	-	river	0	lowland_river 150 north_bank
+# Atlantic plains of France, the Low Countries and north-west Germany, est.
+=atlantic	Quercus_robur:36:20 Fagus_sylvatica:15:23 Carpinus_betulus:11:14 Betula_pendula:9:16 Fraxinus_excelsior:8:21 Pinus_sylvestris:9:20 Acer_pseudoplatanus:5:18 Populus_nigra:4:21 Castanea_mollisima:3:16	est.
+# The pine woods of the Landes, planted; est.
+=landes	Pinus_pinaster:84:18 Quercus_robur:8:15 Betula_pendula:5:13 Castanea_mollisima:3:14	est.
++664	FR	43.45 -1.6 45.0 -0.1	any	0	landes
++664	-	-	any	40	atlantic 350 bw_submontane
++664	-	-	wet	0	lowland_wet
++664	-	-	river	0	lowland_river
+# Iceland, est.
+=iceland	Betula_pubescens:74:4 Picea_sitchensis:10:9 Larix_sibirica:9:7 Pinus_contorta:4:7 Sorbus_aucuparia:3:4	est.
++711	-	-	any	20	iceland
+# Oak steppe edges of the east, est.
+=forest_steppe	Quercus_robur:40:18 Tilia_cordata:14:18 Fraxinus_excelsior:10:18 Acer_pseudoplatanus:7:14 Betula_pendula:12:17 Pinus_sylvestris:10:19 Populus_tremula:5:16 Ulmus_minor:2:14	est.
+=steppe_belt	Gleditsia_triacanthos:30:9 Quercus_robur:20:12 Fraxinus_excelsior:16:12 Ulmus_minor:14:10 Pinus_sylvestris:8:14 Populus_nigra:6:15 Acer_pseudoplatanus:6:10	est.
++661	-	-	any	60	forest_steppe
++735	-	-	any	60	steppe_belt 300 forest_steppe 700 carp_beech
++661 735	-	-	wet	0	lowland_wet
++661 735	-	-	river	0	lowland_river
+# Caucasus. Source: WWF PA0408 and mobot.org Georgia page: oak and hornbeam 400-1000 m, beech 600-1800 m, most at 1000-1500 m,
+# fir and spruce 1500 (1200) - 1800 (2000) m, birch krummholz 1800-2000 m and up. Shares est.
+=cauc_oak	Quercus_petraea:36:16 Carpinus_betulus:26:14 Castanea_mollisima:10:17 Fagus_sylvatica:12:23 Fraxinus_excelsior:8:18 Alnus_glutinosa:4:15 Acer_pseudoplatanus:4:15	est.
+=cauc_beech	Fagus_sylvatica:62:26 Abies_alba:12:35 Picea_abies:9:33 Carpinus_betulus:8:14 Acer_pseudoplatanus:5:18 Castanea_mollisima:4:18	est.
+=cauc_fir	Abies_alba:40:34 Picea_abies:30:32 Fagus_sylvatica:20:21 Pinus_sylvestris:5:22 Acer_pseudoplatanus:5:14	est.
+=cauc_birch	Betula_pubescens:58:6 Pinus_sylvestris:16:12 Sorbus_aucuparia:12:5 Abies_alba:7:15 Picea_abies:7:15	est.
++650	-	-	any	100	cauc_oak 850 cauc_beech 1500 cauc_fir T-650 cauc_birch
++650	-	-	river	0	carp_brook 1400 spruce_brook
+
+# North America. Sources: NPS Great Smoky Mountains (northern hardwoods 3500-5000 ft, spruce-fir above 4500 ft); Colorado State
+# Forest Service and CPW (ponderosa and Douglas-fir 6000-9300 ft, aspen 7500-10500 ft, lodgepole 8000-10000 ft, spruce-fir
+# 9500-11500 ft); NPS Sequoia, USFS psw_gtr263 and WWF NA0527 (ponderosa from 900 m, mixed conifer 1400-2400 m, red fir above,
+# subalpine 2450-3660 m); USFS media 217984 and NPS North Cascades (western hemlock, silver fir, mountain hemlock from 1370 m).
+# All shares est. Look-alikes: Abies lasiocarpa = A. balsamea, A. concolor and amabilis = A. grandis, Picea engelmannii, pungens and
+# rubens = P. glauca, Tsuga heterophylla and mertensiana = T. canadensis, Betula alleghaniensis = B. papyrifera, Pinus edulis =
+# P. monophylla, P. aristata, albicaulis and flexilis = P. longaeva, Larix occidentalis = L. decidua, Quercus gambelii = Q. kelloggii.
+=app_oak	Quercus_alba:20:21 Quercus_rubra:18:23 Acer_rubrum:14:18 Liriodendron_tulipifera:11:29 Carya_ovata:11:21 Pinus_strobus:6:27 Tsuga_canadensis:5:25 Nyssa_sylvatica:5:16 Fagus_grandifolia:5:18 Cornus_florida:5:8	est.
+=app_north	Fagus_grandifolia:22:18 Acer_saccharum:22:20 Betula_papyrifera:19:18 Quercus_rubra:11:20 Acer_rubrum:10:17 Picea_glauca:8:25 Tsuga_canadensis:8:24	est.
+=app_spruce	Picea_glauca:52:18 Abies_fraseri:28:10 Betula_papyrifera:14:11 Sorbus_aucuparia:6:6	est.
++331	-	30 -86 37.6 -78	any	80	app_oak 1070 app_north 1450 app_spruce
++331	-	-	any	80	app_oak 850 app_north 1200 app_spruce
+=new_eng_low	Acer_saccharum:18:19 Acer_rubrum:15:17 Betula_papyrifera:15:17 Fagus_grandifolia:12:17 Pinus_strobus:14:26 Tsuga_canadensis:9:22 Quercus_rubra:6:19 Abies_balsamea:6:14 Picea_glauca:5:19	est.
+=new_eng_mid	Betula_papyrifera:27:15 Picea_glauca:26:19 Abies_balsamea:22:14 Acer_saccharum:12:15 Fagus_grandifolia:8:13 Sorbus_aucuparia:5:7	est.
+=new_eng_high	Abies_balsamea:56:10 Picea_glauca:24:12 Betula_papyrifera:16:8 Sorbus_aucuparia:4:5	est.
+=fir_scrub	Abies_balsamea:68:3 Picea_mariana:24:3 Betula_papyrifera:8:3	est.
++338	-	-	any	60	new_eng_low 550 new_eng_mid 850 new_eng_high T-400 fir_scrub
+=acadian	Abies_balsamea:24:14 Picea_glauca:22:18 Acer_rubrum:14:15 Betula_papyrifera:16:15 Pinus_strobus:8:23 Acer_saccharum:8:16 Populus_tremuloides:8:15	est.
++335	-	-	any	30	acadian
++333	-	-	any	40	new_eng_low 400 new_eng_mid 750 new_eng_high
+=boreal_east	Picea_mariana:44:11 Abies_balsamea:22:13 Betula_papyrifera:16:14 Pinus_contorta:8:13 Populus_tremuloides:6:14 Larix_laricina:4:12	est.
+=boreal_east_top	Picea_mariana:62:5 Abies_balsamea:28:5 Betula_papyrifera:10:4	est.
++373	-	-	any	30	boreal_east 700 boreal_east_top
++370 377	-	-	any	20	boreal_east
+=boreal_west	Picea_glauca:28:18 Populus_tremuloides:28:16 Picea_mariana:18:10 Pinus_contorta:12:15 Betula_papyrifera:8:14 Larix_laricina:4:12 Abies_balsamea:2:14	est.
++376	-	-	any	30	boreal_west
+=alaska_low	Picea_glauca:38:14 Betula_papyrifera:24:12 Picea_mariana:22:7 Populus_tremuloides:12:11 Larix_laricina:4:9	est.
+=alaska_high	Picea_glauca:58:8 Picea_mariana:28:5 Betula_papyrifera:14:5	est.
++371 372 375 378 383	-	-	any	60	alaska_low 350 alaska_high
+=muskeg	Picea_mariana:66:6 Larix_laricina:18:9 Betula_papyrifera:10:7 Abies_balsamea:6:9	est.
++333 335 338 370 371 372 373 375 376 377 378 383	-	-	wet	0	muskeg
+# Rocky Mountains
+=rock_pondo	Pinus_ponderosa:58:17 Pseudotsuga_menziesii:18:18 Juniperus_virginiana:9:6 Pinus_monophylla:6:6 Populus_tremuloides:5:12 Quercus_kelloggii:4:5	est.
+=rock_mont	Pseudotsuga_menziesii:28:20 Pinus_contorta:24:16 Populus_tremuloides:22:13 Pinus_ponderosa:20:18 Picea_glauca:6:22	est.
+=rock_sub	Pinus_contorta:32:16 Picea_glauca:26:22 Populus_tremuloides:18:13 Abies_balsamea:18:16 Pseudotsuga_menziesii:6:18	est.
+=rock_spruce	Picea_glauca:55:21 Abies_balsamea:36:15 Pinus_contorta:6:13 Populus_tremuloides:3:9	est.
+=rock_top	Picea_glauca:42:6 Abies_balsamea:32:5 Pinus_longaeva:26:6	est.
+=rock_bank	Populus_trichocarpa:34:18 Picea_glauca:26:21 Populus_tremuloides:20:13 Alnus_rubra:12:7 Salix_nigra:8:6	est.
++353	-	-	any	150	rock_pondo 2350 rock_mont 2750 rock_sub 3000 rock_spruce T-120 rock_top
++368 356	-	-	any	150	rock_pondo 2150 rock_mont 2600 rock_sub 2850 rock_spruce T-350 rock_top
+=yell_low	Pseudotsuga_menziesii:44:17 Pinus_contorta:24:15 Populus_tremuloides:16:11 Juniperus_virginiana:8:6 Pinus_longaeva:8:9	est.
+=yell_mid	Pinus_contorta:70:15 Picea_glauca:10:20 Abies_balsamea:10:15 Pseudotsuga_menziesii:6:18 Populus_tremuloides:4:11	est.
++367	-	-	any	120	yell_low 2050 yell_mid 2500 rock_spruce T-150 rock_top
+=inland_low	Pseudotsuga_menziesii:32:24 Larix_decidua:16:27 Pinus_ponderosa:14:22 Pinus_contorta:12:17 Thuja_plicata:10:24 Tsuga_canadensis:6:23 Abies_grandis:6:24 Betula_papyrifera:4:15	est.
+=inland_mid	Picea_glauca:26:24 Pinus_contorta:24:17 Abies_balsamea:20:17 Pseudotsuga_menziesii:16:22 Larix_decidua:14:25	est.
++361 350 345	-	-	any	120	inland_low 1250 inland_mid 1700 rock_spruce T-170 rock_top
+=dry_pine	Pinus_ponderosa:56:21 Pseudotsuga_menziesii:24:20 Larix_decidua:6:23 Abies_grandis:6:20 Pinus_contorta:4:14 Juniperus_virginiana:4:6	est.
++348 354 362	-	-	any	130	dry_pine 1350 inland_mid 1800 rock_spruce T-400 rock_top
++355	-	-	any	80	inland_mid 1350 rock_spruce
+=az_high	Pseudotsuga_menziesii:34:21 Pinus_ponderosa:28:21 Populus_tremuloides:18:14 Abies_grandis:14:20 Picea_glauca:6:22	est.
++346	-	-	any	150	rock_pondo 2450 az_high 2900 rock_spruce T-300 rock_top
++345 346 348 350 353 354 355 356 361 362 367 368	-	-	river	0	rock_bank
+# Pacific slope
+=hemlock_zone	Pseudotsuga_menziesii:48:37 Tsuga_canadensis:22:29 Thuja_plicata:12:30 Alnus_rubra:9:17 Acer_macrophyllum:6:17 Abies_grandis:3:31	est.
+=silver_fir_zone	Abies_grandis:36:28 Tsuga_canadensis:30:27 Pseudotsuga_menziesii:20:34 Thuja_plicata:6:27 Callitropsis_nootkatensis:5:23 Alnus_rubra:3:7	est.
+=mtn_hemlock_zone	Tsuga_canadensis:44:18 Abies_balsamea:28:14 Abies_grandis:14:18 Callitropsis_nootkatensis:10:14 Pinus_longaeva:4:9	est.
+=cascade_top	Abies_balsamea:52:6 Tsuga_canadensis:36:7 Pinus_longaeva:12:6	est.
++352 358 364 403	-	-	any	90	hemlock_zone 950 silver_fir_zone 1300 mtn_hemlock_zone T-60 cascade_top
+=rain_coast	Tsuga_canadensis:34:30 Picea_sitchensis:26:35 Pseudotsuga_menziesii:16:36 Thuja_plicata:14:30 Alnus_rubra:8:16 Acer_macrophyllum:2:16	est.
+=north_coast	Tsuga_canadensis:48:24 Picea_sitchensis:28:29 Thuja_plicata:10:23 Callitropsis_nootkatensis:8:18 Alnus_rubra:6:11	est.
+=north_coast_top	Tsuga_canadensis:72:8 Picea_sitchensis:14:9 Callitropsis_nootkatensis:14:7	est.
++351	-	-	any	60	rain_coast 600 silver_fir_zone 1000 mtn_hemlock_zone
++349 360 365	-	-	any	60	north_coast 500 mtn_hemlock_zone T-150 north_coast_top
+=redwood	Sequoia_sempervirens:44:48 Pseudotsuga_menziesii:28:36 Quercus_agrifolia:9:14 Arbutus_menziesii:7:16 Umbellularia_californica:6:15 Alnus_rubra:4:15 Abies_grandis:2:30	est.
++359	-	-	any	100	redwood 550 klam_low
+=klam_low	Pseudotsuga_menziesii:40:32 Pinus_ponderosa:14:27 Quercus_kelloggii:14:14 Arbutus_menziesii:12:15 Quercus_agrifolia:8:12 Thuja_plicata:7:24 Pinus_jeffreyi:5:20	est.
++357	-	-	any	120	klam_low 1100 sierra_mixed 1700 sierra_fir T-400 sierra_top
+# Sierra Nevada; the giant sequoias stand in groves of their own (OSM maps them), a few among the southern mixed conifers
+=sierra_foot	Quercus_kelloggii:30:12 Quercus_agrifolia:24:9 Pinus_ponderosa:22:21 Pinus_jeffreyi:8:16 Pseudotsuga_menziesii:8:24 Arctostaphylos_manzanita:8:5	est.
+=sierra_pondo	Pinus_ponderosa:44:29 Quercus_kelloggii:18:15 Thuja_plicata:16:23 Pseudotsuga_menziesii:12:30 Abies_grandis:7:25 Pinus_strobus:3:32	est.
+=sierra_mixed	Abies_grandis:36:29 Pinus_ponderosa:16:31 Thuja_plicata:17:25 Pinus_strobus:12:34 Pinus_jeffreyi:8:26 Pseudotsuga_menziesii:7:32 Quercus_kelloggii:4:14	est.
+=sierra_fir	Abies_magnifica:54:29 Pinus_contorta:20:19 Pinus_jeffreyi:12:23 Abies_grandis:10:25 Tsuga_canadensis:4:19	est.
+=sierra_top	Pinus_contorta:44:11 Pinus_longaeva:36:8 Tsuga_canadensis:14:11 Abies_magnifica:6:14	est.
++366	-	-	any	150	sierra_foot 900 sierra_pondo 1500 sierra_mixed 2150 sierra_fir 2700 sierra_top
+
+# Japan, Korea and Manchuria. Sources: Yokohama vegetation papers (ynu.repo.nii.ac.jp 5264, 5465): summergreen forest about
+# 700-1600 m and needle-leaved forest 1600-2500 m in central Honshu, dwarf pine above. Shares est.; planted sugi and hinoki are a large
+# part of the low woods. Look-alikes: Abies veitchii and mariesii = A. sibirica, Abies sachalinensis = A. sibirica, Betula ermanii =
+# B. pubescens, Chamaecyparis obtusa = C. thyoides, Tsuga = T. canadensis, Pinus densiflora = P. thunbergii, Larix kaempferi = L. gmelinii.
+=jp_low	Cryptomeria_japonica:27:23 Chamaecyparis_thyoides:14:18 Castanopsis_sieboldii:13:15 Quercus_glauca:13:14 Quercus_acutissima:11:16 Camphora_officinarium:5:17 Pinus_thunbergii:7:15 Prunus_serrulata:5:12 Castanopsis_cuspidata:5:15	est.
+=jp_hill	Cryptomeria_japonica:30:24 Quercus_acutissima:18:16 Chamaecyparis_thyoides:14:18 Quercus_mongolica:12:16 Carpinus_laxiflora:8:13 Pinus_thunbergii:7:16 Prunus_serrulata:6:12 Acer_palmatum:5:9	est.
+=jp_beech	Fagus_crenata:42:21 Quercus_mongolica:20:18 Larix_gmelinii:9:22 Cryptomeria_japonica:7:25 Betula_pendula:6:17 Cercidophyllum_japonicum:5:20 Acer_palmatum:6:10 Abies_sibirica:5:24	est.
+=jp_fir	Abies_sibirica:44:18 Tsuga_canadensis:22:19 Picea_jezoensis:16:21 Betula_pubescens:15:11 Sorbus_aucuparia:3:6	est.
+=jp_top	Pinus_pumila:72:2 Betula_pubescens:14:5 Abies_sibirica:10:6 Sorbus_aucuparia:4:3	est.
++683 699	-	30 130 37 141.5	any	80	jp_low 350 jp_hill 750 jp_beech 1600 jp_fir T-230 jp_top
++671	-	30 130 37.2 141.5	any	80	jp_hill 600 jp_beech 1500 jp_fir T-300 jp_top
++683 699 671	-	-	any	80	jp_hill 350 jp_beech 1050 jp_fir T-550 jp_top
++682 670	-	-	any	80	jp_low 500 jp_hill 850 jp_beech 1600 jp_fir
+=hok_low	Quercus_mongolica:22:18 Abies_sibirica:22:21 Betula_pendula:12:17 Acer_palmatum:9:12 Tilia_amurensis:9:18 Larix_gmelinii:12:20 Ulmus_davidiana:5:19 Picea_jezoensis:5:23 Fraxinus_excelsior:4:19	est.
+=hok_high	Picea_jezoensis:38:21 Abies_sibirica:36:19 Betula_pubescens:20:11 Quercus_mongolica:4:13 Sorbus_aucuparia:2:7	est.
++666 698	-	-	any	60	hok_low 550 hok_high T-550 jp_top
+=jp_bank	Salix_babylonica:34:11 Ulmus_davidiana:20:17 Alnus_glutinosa:18:14 Fraxinus_excelsior:14:18 Quercus_acutissima:14:16	est.
++666 670 671 682 683 698 699	-	-	river	0	jp_bank 1000 jp_beech
++666 670 671 682 683 698 699	-	-	wet	0	jp_bank
+=kr_low	Pinus_thunbergii:36:13 Quercus_acutissima:24:14 Quercus_mongolica:18:13 Castanea_mollisima:6:12 Larix_gmelinii:7:18 Prunus_serrulata:4:10 Pinus_koraiensis:5:16	est.
+=kr_high	Quercus_mongolica:56:12 Pinus_koraiensis:12:17 Tilia_amurensis:9:14 Acer_palmatum:8:9 Betula_pendula:7:13 Abies_sibirica:8:16	est.
++655 681	-	-	any	70	kr_low 550 kr_high
+=manch_low	Quercus_mongolica:28:16 Pinus_koraiensis:18:24 Tilia_amurensis:14:18 Betula_pendula:14:17 Larix_gmelinii:10:22 Ulmus_davidiana:6:18 Populus_tremula:6:18 Picea_jezoensis:4:24	est.
+=manch_mid	Pinus_koraiensis:22:25 Picea_jezoensis:28:24 Abies_sibirica:20:20 Betula_pendula:14:16 Tilia_amurensis:8:17 Larix_gmelinii:8:23	est.
+=manch_high	Betula_pubescens:56:7 Larix_gmelinii:22:13 Picea_jezoensis:14:13 Pinus_pumila:8:2	est.
++656	-	-	any	70	manch_low 1000 manch_mid 1700 manch_high
++669 685	-	-	any	70	manch_low 550 manch_mid 1150 manch_high
+
+# Mediterranean lands. Sources: Atalay in Grazer Schr. Geogr. Raumforschung 41 and FAO e8705e (Taurus: red pine and maquis to 1000-1200 m,
+# cedar, Taurus fir and black pine 1200-2000 m, juniper at the edge); WWF PA0401 and PMC9523587 (Apennines: beech to a tree line of
+# about 1755 m, dwarf pine above); en.wikipedia Mediterranean conifer and mixed forests, Dendrobiology 54 (Atlas: cedar 1200-2500 m with
+# holm oak, thuriferous juniper 2100-2500 m). Shares est. Look-alikes: Quercus ilex and pubescens = Q. suber and petraea, Quercus cerris =
+# Q. petraea, Pinus halepensis and brutia = P. pinaster, Abies cilicica and pinsapo = A. alba, Juniperus excelsa = J. seravschina.
+=med_low	Quercus_suber:27:9 Pinus_pinaster:20:13 Olea_europaea:14:7 Quercus_petraea:12:12 Quercus_coccifera:6:4 Ceratonia_siliqua:4:7 Pinus_pinea:7:14 Laurus_nobilis:3:7 Arbutus_unedo:4:5 Cupressus_sempervirens:3:14	est.
+=med_dry	Pinus_pinaster:44:11 Quercus_suber:16:7 Olea_europaea:12:6 Ceratonia_siliqua:8:6 Quercus_coccifera:12:3 Juniperus_communis:8:4	est.
+=med_oak	Quercus_petraea:46:15 Quercus_suber:14:10 Fraxinus_excelsior:9:14 Castanea_mollisima:12:16 Carpinus_betulus:9:12 Pinus_nigra:5:18 Acer_pseudoplatanus:5:13	est.
++802	-	-	any	100	med_oak 900 apen_beech 1650 apen_top
++795 806	-	-	any	100	med_low 550 med_oak 1000 apen_beech 1750 apen_top
++794	-	-	any	100	med_low 250 med_oak 800 dinar_mixed 1500 dinar_top
++675	-	-	any	0	lowland_river 60 med_oak 500 alp_chestnut 900 alp_beech
+=laricio	Pinus_nigra:58:26 Pinus_pinaster:18:20 Fagus_sylvatica:14:18 Abies_alba:7:24 Betula_pendula:3:12	est.
++788	-	-	any	100	med_low 450 laricio 1500 apen_beech 1750 apen_top
++799	-	-	any	100	med_low 500 med_oak 1000 apen_beech 1650 apen_top
+# Iberia, est.: Pyrenean oak and Scots pine in the middle ranges, black and maritime pine in the dry east
+=iber_pine	Pinus_sylvestris:46:17 Quercus_petraea:18:12 Pinus_nigra:22:17 Pinus_pinaster:8:16 Juniperus_communis:6:4	est.
+=iber_low	Quercus_suber:62:8 Pinus_pinea:12:12 Pinus_pinaster:10:13 Quercus_petraea:8:10 Olea_europaea:8:6	est.
+=iber_top	Pinus_sylvestris:62:8 Juniperus_communis:26:3 Pinus_nigra:12:9	est.
+=cantab	Quercus_robur:28:17 Fagus_sylvatica:28:20 Castanea_mollisima:15:16 Betula_celtiberica:10:12 Pinus_pinaster:9:18 Fraxinus_excelsior:6:17 Corylus_avellana:4:7	est.
+=cantab_high	Fagus_sylvatica:58:19 Betula_celtiberica:18:9 Quercus_petraea:14:13 Pinus_sylvestris:4:15 Sorbus_aucuparia:6:7	est.
+# Portugal north of the Tagus and the coast of Galicia: planted blue gum and maritime pine, oaks between; est. after the national inventory
+# of Portugal (blue gum about 26 %, cork oak 22 %, maritime pine 22 % of the whole country).
+=luso	Eucalyptus_globulus:42:20 Pinus_pinaster:27:17 Quercus_robur:12:13 Quercus_suber:8:9 Castanea_mollisima:6:13 Betula_celtiberica:5:12	est.
++648 800 805 793 792	PT	39.2 -9.6 42.2 -7.7	any	100	luso 750 med_oak 1100 cantab_high
++648 800	ES	41.8 -9.4 43.9 -3.6	any	100	luso 420 cantab 750 cantab_high T-150 iber_top
++648	-	-	any	100	cantab 750 cantab_high T-150 iber_top
++800	-	-	any	100	med_oak 1100 cantab_high 1650 iber_top
++792	-	-	any	100	iber_low 1000 iber_pine 1850 iber_top
++793 805	-	-	any	100	iber_low 1100 iber_pine 1850 iber_top
++803	-	-	any	100	med_dry 900 iber_pine
+# Greece, Crete, Cyprus, the Aegean, Crimea
+=hel_fir	Abies_alba:52:17 Pinus_nigra:28:18 Fagus_sylvatica:9:17 Quercus_petraea:7:12 Juniperus_seravschina:4:6	est.
+=cretan	Cupressus_sempervirens:42:11 Pinus_pinaster:36:11 Quercus_suber:12:7 Acer_pseudoplatanus:10:6	est.
+=red_pine	Pinus_pinaster:66:15 Quercus_suber:9:7 Quercus_petraea:8:10 Olea_europaea:7:6 Quercus_coccifera:6:4 Ceratonia_siliqua:4:6	est.
++785	-	-	any	100	med_low 350 red_pine 900 hel_fir
++789	-	-	any	100	med_low 400 cretan
++790	-	-	any	100	red_pine 1250 hel_fir
++798	GR AL MK BG TR	-	any	100	med_low 500 med_oak 1000 hel_fir
++658	-	-	any	100	med_low 250 med_oak 700 apen_beech 1200 iber_pine
+# Atlas and the west of the Maghreb
+=atlas_cork	Quercus_suber:62:9 Tetraclinis_articulata:14:6 Pinus_pinaster:10:12 Olea_europaea:10:6 Arbutus_unedo:4:5	est.
+=atlas_cedar	Cedrus_libani:52:21 Quercus_suber:32:9 Pinus_nigra:4:18 Acer_pseudoplatanus:4:9 Juniperus_seravschina:8:6	est.
+=atlas_top	Juniperus_seravschina:78:6 Cedrus_libani:22:9	est.
++701	-	-	any	150	atlas_cork 1350 atlas_cedar 2250 atlas_top
++798	-	-	any	150	atlas_cork 1450 atlas_cedar 2250 atlas_top
++797 758	-	-	any	150	med_dry 1300 atlas_top
+# Anatolia, the Levant and the Caspian. Hyrcanian sources: umweltbundesamt.de Hyrcanian forests brochure, UNESCO 166337 (oak, hornbeam and
+# ironwood below 700 m, beech 700-1500 m, oak above; beech 33 % of the volume). Shares est. Parrotia = Carpinus betulus.
+=taurus	Cedrus_libani:30:18 Abies_alba:22:19 Pinus_nigra:34:19 Juniperus_seravschina:14:7	est.
+=taurus_top	Juniperus_seravschina:64:5 Cedrus_libani:24:8 Pinus_nigra:12:9	est.
++804	-	-	any	150	red_pine 1100 taurus 1950 taurus_top
++791	-	-	any	150	red_pine 1150 taurus 1900 taurus_top
++786	-	-	any	120	red_pine 750 anat_pine 1800 taurus_top
+=anat_pine	Pinus_nigra:58:17 Quercus_petraea:18:9 Juniperus_seravschina:16:5 Pinus_sylvestris:8:17	est.
+=anat_north	Pinus_sylvestris:36:20 Pinus_nigra:22:19 Abies_alba:24:24 Fagus_sylvatica:12:20 Quercus_petraea:6:12	est.
+=anat_oak	Quercus_petraea:74:6 Juniperus_seravschina:18:4 Pistacia_atlantica:8:5	est.
++703	-	-	any	120	anat_pine 1100 anat_north 2000 cauc_birch
++652 725	-	-	any	120	anat_oak 1000 anat_pine 1900 taurus_top
++662 727 688	-	-	any	120	anat_oak 2300 taurus_top
++665	-	-	any	120	cauc_oak 600 cauc_beech 1250 cauc_fir T-300 cauc_birch
+=hyrcan_low	Carpinus_betulus:42:18 Quercus_robur:24:24 Fraxinus_excelsior:8:21 Acer_pseudoplatanus:9:19 Alnus_glutinosa:9:19 Ulmus_minor:4:16 Fagus_sylvatica:4:25	est.
+=hyrcan_beech	Fagus_sylvatica:62:28 Carpinus_betulus:20:18 Acer_pseudoplatanus:9:21 Quercus_petraea:6:17 Tilia_cordata:3:20	est.
+=hyrcan_oak	Quercus_petraea:60:9 Carpinus_betulus:26:7 Acer_pseudoplatanus:8:8 Juniperus_seravschina:6:5	est.
++649	-	-	any	100	hyrcan_low 700 hyrcan_beech 1600 hyrcan_oak
++648 662 665 675 703 785 786 788 791 792 793 794 795 798 799 800 802 804 805 806 652	-	-	river	0	lowland_river 700 carp_brook
+
+# Himalaya. Sources: WWF IM0501, IM0502, IM0401, PA0514; Uttarakhand study s44372-025-00381-3 (sal 300-900, chir pine 900-1500, mixed
+# temperate 1500-2400 m, conifers above; tree line 3300 m in the far west to 4000 m and more in the east); padme.rbge.org.uk East Nepal
+# (Schima and Castanopsis 1000-1900 m, hemlock from 2700 m, fir 3000-3800 m). Shares est. Look-alikes: Cedrus deodara = C. libani, Pinus
+# wallichiana = P. armandii, Picea smithiana = P. jezoensis, Quercus leucotrichophora and semecarpifolia = Q. glauca, Tsuga = T. canadensis,
+# Schima = Castanopsis hystrix.
+=him_sal	Shorea_robusta:58:22 Terminalia_elliptica:12:20 Bombax_ceiba:6:22 Senegalia_catechu:7:10 Toona_ciliata:5:20 Lagerstroemia_parviflora:7:11 Dalbergia_tonkinensis:5:14	est.
+=him_chir	Pinus_roxburghii:78:23 Quercus_glauca:9:12 Toona_ciliata:4:17 Lannea_coromandelica:5:11 Shorea_robusta:4:18	est.
+=him_oak	Quercus_glauca:45:15 Cedrus_libani:16:23 Pinus_armandii:15:22 Rhododendon_spelaea:9:7 Pinus_roxburghii:6:22 Acer_pseudoplatanus:5:16 Aesculus_hippocastanum:4:19	est.
+=him_deodar	Cedrus_libani:32:25 Pinus_armandii:24:24 Picea_jezoensis:17:31 Abies_spectabilis:14:28 Quercus_glauca:13:14	est.
+=him_fir	Abies_spectabilis:50:25 Betula_utilis:20:10 Quercus_glauca:13:11 Pinus_armandii:10:17 Rhododendon_spelaea:7:5	est.
+=him_birch	Betula_utilis:52:6 Rhododendon_spelaea:20:3 Abies_spectabilis:18:9 Juniperus_tibetica:10:5	est.
++302	-	-	any	120	him_sal 850 him_chir 1750 him_oak 2400 him_deodar 3000 him_fir 3500 him_birch
++308 310	-	25 60 40 81	any	150	him_chir 1650 him_oak 2350 him_deodar 3000 him_fir 3450 him_birch
+=neph_wet	Castanopsis_hystrix:42:19 Alnus_glutinosa:12:18 Quercus_glauca:16:16 Magnolia_hodgsonii:7:15 Toona_ciliata:7:19 Pinus_roxburghii:12:24 Camphora_officinarium:4:17	est.
+=neph_oak	Quercus_glauca:46:18 Magnolia_doltsopa:13:19 Castanopsis_hystrix:14:17 Rhododendon_spelaea:11:7 Acer_palmatum:7:11 Tsuga_canadensis:9:26	est.
+=neph_hemlock	Tsuga_canadensis:44:28 Picea_jezoensis:11:29 Abies_spectabilis:17:27 Quercus_glauca:11:14 Betula_utilis:8:12 Rhododendon_spelaea:9:6	est.
+=neph_fir	Abies_spectabilis:62:22 Betula_utilis:18:9 Rhododendon_spelaea:14:5 Juniperus_tibetica:6:7	est.
++308 310	-	-	any	120	him_chir 1250 neph_wet 1950 neph_oak 2700 neph_hemlock 3100 neph_fir 3750 him_birch
++233	-	-	any	80	him_sal 950 neph_wet
++306 309 702	-	-	any	80	neph_wet 1950 neph_oak 2700 neph_hemlock 3150 neph_fir 3850 him_birch
+=afghan	Cedrus_libani:34:20 Pinus_armandii:22:18 Picea_jezoensis:14:24 Quercus_glauca:26:7 Juniperus_seravschina:4:6	est.
++694	-	-	any	150	anat_oak 1400 afghan 3100 taurus_top
++695 757 756	-	-	any	120	anat_oak 1500 taurus_top
+
+# Central Asia and Siberia. Sources: J. For. Res. s11676-023-01629-y and WWF PA0521 (Schrenk spruce 1500-2800 m, apple and walnut below,
+# juniper above); Erdkunde 2513 (upper forest limit under 2200 m in the northern Altai and Sayan, larch on the shaded slopes),
+# Russ. J. Ecol. (larch and stone pine at the edge, 2235-2475 m on the North Chuya ridge). Shares est. Picea schrenkiana = P. obovata.
+=tian_fruit	Malus_sylvestris:34:7 Juglans_regia:24:13 Populus_tremula:14:13 Betula_pendula:12:12 Ulmus_pumila:10:10 Acer_pseudoplatanus:6:7	est.
+=tian_spruce	Picea_obovata:84:23 Betula_pendula:7:12 Populus_tremula:5:14 Sorbus_aucuparia:4:6	est.
+=tian_juniper	Juniperus_seravschina:72:4 Picea_obovata:28:10	est.
++709	-	-	any	250	tian_fruit 1550 tian_spruce 2700 tian_juniper
++767 740 730 721	-	-	any	250	tian_fruit 1550 tian_juniper
+=altai_low	Larix_sibirica:32:20 Betula_pendula:25:16 Pinus_sylvestris:24:19 Populus_tremula:11:16 Pinus_sibirica:5:17 Picea_obovata:3:18	est.
+=altai_dark	Pinus_sibirica:36:19 Abies_sibirica:28:20 Larix_sibirica:14:21 Picea_obovata:12:20 Betula_pendula:10:15	est.
+=altai_top	Pinus_sibirica:46:10 Larix_sibirica:46:10 Abies_sibirica:8:8	est.
++690	-	-	any	200	altai_low 1000 altai_dark 1850 altai_top
++707 764	-	-	any	150	altai_low 700 altai_dark T-300 altai_top
++749	-	-	any	200	altai_low 1200 altai_dark 1900 altai_top
+=mong_larch	Larix_sibirica:78:16 Pinus_sibirica:12:14 Betula_pendula:7:10 Picea_obovata:3:15	est.
++700 755	-	-	any	300	mong_larch T-150 altai_top
++737 726 736	-	-	any	300	altai_low 1200 mong_larch
+=west_sib	Pinus_sibirica:23:18 Pinus_sylvestris:26:18 Betula_pendula:23:17 Picea_obovata:11:18 Abies_sibirica:7:18 Populus_tremula:7:18 Larix_sibirica:3:19	est.
+=west_sib_north	Larix_sibirica:28:11 Pinus_sibirica:24:12 Picea_obovata:22:12 Betula_pubescens:16:8 Pinus_sylvestris:10:12	est.
+# Around Yekaterinburg pine and birch hold most of the forest, stone pine little; est.
+=ural_pine	Pinus_sylvestris:45:20 Betula_pendula:34:18 Populus_tremula:7:18 Picea_obovata:7:18 Larix_sibirica:3:20 Abies_sibirica:2:17 Pinus_sibirica:2:17	est.
++720	-	54 55 60 66	any	0	ural_pine
++720	-	50 55 62.5 95	any	0	west_sib
++720	-	-	any	0	west_sib_north
+=birch_kolki	Betula_pendula:68:15 Populus_tremula:20:15 Pinus_sylvestris:12:19	est.
++687	-	-	any	0	birch_kolki
++738 731 733 732	-	-	any	60	birch_kolki
+=larch_taiga	Larix_gmelinii:74:15 Pinus_sylvestris:9:16 Betula_pendula:8:12 Picea_obovata:5:16 Pinus_sibirica:4:14	est.
+=larch_open	Larix_gmelinii:82:8 Betula_pubescens:8:5 Pinus_pumila:10:2	est.
+=pumila	Pinus_pumila:82:2 Larix_gmelinii:18:4	est.
++710	-	50 85 60 106	any	80	west_sib 300 larch_taiga T-200 larch_open
++710	-	-	any	80	larch_taiga T-250 larch_open T-50 pumila
++714 771	-	-	any	60	larch_open T-150 pumila
++718 782	-	-	any	150	altai_low 700 larch_taiga T-350 larch_open T-150 pumila
++715 693	-	-	any	100	larch_taiga T-350 larch_open T-150 pumila
+=sakhalin	Picea_jezoensis:38:17 Abies_sibirica:28:16 Larix_gmelinii:22:16 Betula_pubescens:12:10	est.
++716	-	-	any	60	sakhalin T-250 kam_birch T-100 pumila
+=kam_birch	Betula_pubescens:88:8 Larix_gmelinii:6:12 Sorbus_aucuparia:6:5	est.
+=kam_low	Larix_gmelinii:42:16 Betula_pendula:26:14 Picea_jezoensis:20:17 Betula_pubescens:12:9	est.
++712	-	-	any	60	kam_low 350 kam_birch 700 pumila
++713 773 779	-	-	any	60	kam_birch 450 pumila
++687 720 710 714 715 718 712 716	-	-	wet	0	sib_mire
+=sib_mire	Larix_gmelinii:36:7 Pinus_sylvestris:30:7 Betula_pubescens:22:7 Pinus_sibirica:12:9	est.
+=sib_bank	Picea_obovata:30:18 Betula_pendula:24:15 Salix_alba:20:9 Populus_nigra:18:19 Larix_sibirica:8:19	est.
++687 690 700 707 709 710 714 715 718 720 737 726 712 716	-	-	river	0	sib_bank
+
+# China. Sources: PeerJ 1900 and Ann. Bot. Fennici 50 (Taibai, Qinling: oak below 1300 m, pine and oak 1300-2000 m, birch 1800-2700 m,
+# fir and larch 2600-3000 m and up); Biodiversity Science 2004 12(2) and PMC4823730 (Gongga: mixed forest 2400-2900 m, fir 2900-3800 m).
+# Shares est. Look-alikes: Abies fabri and fargesii = A. spectabilis, Picea likiangensis and asperata = P. jezoensis, Pinus tabuliformis = P.
+# hwangshanensis, Pinus massoniana = P. hwangshanensis, Pinus yunnanensis = P. roxburghii, Betula albosinensis = B. utilis.
+=qin_oak	Quercus_acutissima:46:14 Pinus_hwangshanensis:18:13 Populus_tremula:8:14 Castanea_mollisima:9:12 Ulmus_davidiana:6:13 Juglans_regia:6:12 Acer_palmatum:7:9	est.
+=qin_mid	Pinus_armandii:30:18 Quercus_mongolica:34:15 Betula_utilis:14:12 Tilia_amurensis:9:15 Acer_palmatum:13:10	est.
+=qin_birch	Betula_utilis:58:12 Abies_spectabilis:16:18 Pinus_armandii:14:16 Quercus_mongolica:12:11	est.
+=qin_fir	Abies_spectabilis:62:15 Larix_gmelinii:22:11 Betula_utilis:16:8	est.
++677	-	-	any	120	qin_oak 1250 qin_mid 1950 qin_birch 2650 qin_fir
++653 696 761	-	-	any	150	loess 1400 qin_mid 2200 tian_spruce
+=loess	Populus_tremula:32:13 Pinus_hwangshanensis:24:10 Quercus_mongolica:20:9 Ulmus_pumila:14:9 Salix_babylonica:10:9	est.
++667 673	-	-	any	80	plain_poplar 200 qin_oak 1000 qin_mid
+=plain_poplar	Populus_tremula:66:17 Salix_babylonica:12:11 Ulmus_pumila:10:12 Pinus_hwangshanensis:6:10 Quercus_acutissima:6:13	est.
+=sub_low	Pinus_hwangshanensis:34:14 Cunninghamia_lanceolata:22:16 Castanopsis_cuspidata:15:14 Quercus_glauca:10:13 Camphora_officinarium:6:15 Quercus_acutissima:9:15 Liquidambar_styraciflua:4:18	est.
+=sub_mid	Castanopsis_cuspidata:30:16 Quercus_glauca:22:15 Cunninghamia_lanceolata:16:18 Pinus_hwangshanensis:12:14 Fagus_crenata:12:18 Magnolia_hodgsonii:8:14	est.
+=sub_mixed	Tsuga_canadensis:22:23 Fagus_crenata:22:17 Quercus_glauca:18:14 Betula_utilis:14:13 Acer_palmatum:12:10 Picea_jezoensis:12:23	est.
+=fabri	Abies_spectabilis:68:24 Betula_utilis:12:11 Picea_jezoensis:10:26 Rhododendon_spelaea:10:4	est.
+=fabri_top	Abies_spectabilis:34:9 Rhododendon_spelaea:40:3 Juniperus_tibetica:16:5 Betula_utilis:10:5	est.
++657 642 680	-	-	any	80	sub_low 900 sub_mid 1700 sub_mixed
++659	-	-	any	100	qin_oak 700 sub_mid 1500 sub_mixed 2400 fabri
++706 697 704	-	-	any	120	sub_low 1300 sub_mid 2100 sub_mixed 2850 fabri 3650 fabri_top
+=yunnan_pine	Pinus_roxburghii:52:15 Quercus_glauca:20:12 Pinus_armandii:12:15 Castanopsis_hystrix:10:14 Alnus_glutinosa:6:14	est.
++643	-	-	any	100	yunnan_pine 2650 sub_mixed 3150 fabri 3700 fabri_top
+=qilian	Picea_obovata:88:14 Juniperus_tibetica:8:7 Betula_utilis:4:8	est.
++705 763	-	-	any	300	loess 2300 qilian 3300 tian_juniper
++765 751 768 770	-	-	any	250	neph_hemlock 3000 fabri 3850 fabri_top
++760 769 753 754	-	-	any	200	him_deodar 3000 him_fir 3500 him_birch
+# Atlantic islands, est.: laurel woods, and the pine belt of the Canaries
+=laurel	Laurus_nobilis:62:11 Ilex_aquifolium:12:7 Prunus_caroliniana:12:9 Arbutus_unedo:14:6	est.
+=canary_pine	Pinus_pinaster:92:17 Juniperus_communis:8:4	est.
++645	-	-	any	40	laurel 800 atlantic_heath
+=atlantic_heath	Laurus_nobilis:50:5 Juniperus_communis:50:3	est.
++668	-	-	any	40	laurel 1250 atlantic_heath
++787	-	-	any	60	dry_canary 550 laurel 1200 canary_pine
+=dry_canary	Phoenix_canariensis:50:9 Juniperus_communis:30:4 Olea_europaea:20:5	est.
+
+# Mexico and Central America. Sources: USFS RMRS 2019 Gomez-Pineda (sacred fir 2400-3600 m, Hartweg pine 3000-4000 m) and WWF NT0310.
+# Shares est. Look-alikes: Mexican oaks = Q. humboldtii and Q. rubra, Abies religiosa = A. balsamea, Pinus hartwegii and pseudostrobus = P.
+# ponderosa, Pinus oocarpa = P. taeda, Pinus arizonica and durangensis = P. ponderosa.
+=mex_oak	Quercus_humboldtii:56:11 Quercus_generica:18:10 Pinus_taeda:12:15 Juniperus_virginiana:6:6 Arbutus_menziesii:8:9	est.
+=mex_mixed	Pinus_ponderosa:44:21 Quercus_humboldtii:32:14 Pinus_taeda:10:21 Arbutus_menziesii:6:10 Alnus_rubra:8:14	est.
+=mex_fir	Abies_balsamea:58:21 Pinus_ponderosa:30:24 Quercus_humboldtii:6:14 Alnus_rubra:6:12	est.
+=mex_top	Pinus_ponderosa:94:13 Abies_balsamea:6:12	est.
++559 327 557 558	-	-	any	150	mex_oak 1900 mex_mixed 2700 mex_fir 3350 mex_top
++326	-	-	any	150	mex_oak 1900 mex_mixed 2800 mex_fir
++487	-	-	any	120	mex_cloud 2300 mex_mixed 3000 mex_fir
+=mex_cloud	Liquidambar_styraciflua:34:22 Quercus_humboldtii:32:15 Magnolia_virginiana:10:15 Pinus_taeda:12:23 Alnus_rubra:12:14	est.
++502	-	-	any	120	neotrop_low 900 mex_cloud 2400 mex_mixed 3100 mex_top
+=neotrop_low	Cedrela_odorata:16:24 Ceiba_pentandra:10:30 Swietenia_macrophylla:12:26 Pentaclethra_macroloba:16:24 Calophyllum_brasiliense:14:22 Ficus_insipida:12:26 Socratea_exorrhiza:10:15 Schefflera_morototoni:10:18	est.
+=talam_oak	Quercus_humboldtii:62:15 Quercus_virginiana:10:20 Magnolia_virginiana:10:15 Podocarpus_milanjianus:6:18 Alnus_rubra:6:14 Drimys_winteri:6:9	est.
+=talam_top	Quercus_humboldtii:70:6 Drimys_winteri:18:6 Arctostaphylos_manzanita:12:5	est.
++506	-	-	any	100	neotrop_low 1100 mex_cloud 1900 talam_oak 3000 talam_top
++450 470	-	-	any	100	neotrop_low 1200 mex_cloud
++451 452 453 461 515 501	-	-	any	100	neotrop_low 900 mex_cloud 2400 mex_mixed 3100 mex_top
++458 471 489 494 514 519 454 468 495	-	-	any	100	neotrop_low 1100 mex_cloud
+=cam_pine	Pinus_taeda:64:19 Quercus_humboldtii:24:12 Quercus_generica:6:9 Liquidambar_styraciflua:6:18	est.
++553 555	-	-	any	120	cam_pine 1900 mex_mixed 2800 mex_fir
+# Andes and southern South America. Sources: J. Veg. Sci. 14 (lenga beech tree line at 40-41 S), Frontiers feart.2018.00057; rest est.
+# Look-alikes: Nothofagus dombeyi and betuloides = N. betuloides, N. pumilio and alpina = N. obliqua, Polylepis = N. antarctica,
+# Podocarpus = Cedrela, Weinmannia = Schefflera, Austrocedrus = Pilgerodendron.
+=yungas_low	Cedrela_odorata:20:24 Ficus_insipida:16:26 Ceiba_pentandra:8:29 Pentaclethra_macroloba:14:22 Schizolobium_amazonicum:10:25 Calophyllum_brasiliense:14:21 Socratea_exorrhiza:10:15 Handroanthus_impetiginosus:2:18	est.
+=yungas_mid	Cedrela_montana:24:12 Schefflera_morototoni:22:15 Cinchona_calisaya:18:11 Ceroxylon_quindiuense:10:22 Quercus_humboldtii:10:13 Ficus_citrifolia:16:14	est.
+=yungas_top	Schefflera_morototoni:32:7 Cedrela_montana:28:6 Duranta_mutisii:22:6 Nothofagus_antarctica:18:6	est.
++593 589 588 587 595 460	EC	-1.2 -78.75 0.6 -78.1	any	120	yungas_mid 2200 quito_gum 3250 yungas_top
++457 477 448 460 456 499 447	-	-	any	120	yungas_low 1200 yungas_mid 2800 yungas_top
++504	AR	-	any	120	tucuman 1500 alder_and 2300 yungas_top
++444 493 504	-	-	any	120	yungas_low 1500 yungas_mid 2700 yungas_top
++486 513	-	-	any	120	yungas_low 1300 yungas_mid 2700 yungas_top
+# The basin of Quito: planted blue gum below the cloud forest; est.
+=quito_gum	Eucalyptus_globulus:50:19 Schefflera_morototoni:16:9 Cedrela_montana:18:9 Alnus_rubra:10:11 Duranta_mutisii:6:5	est.
++593 589 588 587 595	-	-	any	120	yungas_mid 2700 yungas_top
+=tucuman	Jacaranda_mimosifolia:14:12 Handroanthus_impetiginosus:2:17 Parapiptadenia_rigida:20:18 Cedrela_odorata:16:20 Anadenanthera_colubrina:20:15 Schefflera_morototoni:14:14	est.
+=alder_and	Alnus_rubra:62:12 Cedrela_montana:20:11 Schefflera_morototoni:18:10	est.
+=vald_low	Nothofagus_betuloides:26:19 Laurelia_sempervirens:18:19 Aextoxicon_punctatum:16:15 Nothofagus_obliqua:16:25 Luma_apiculata:12:9 Drimys_winteri:12:12	est.
+=vald_mid	Nothofagus_betuloides:34:19 Nothofagus_obliqua:30:25 Saxegothea_conspicua:10:17 Laurelia_sempervirens:8:18 Fitzroya_cupressoides:8:26 Drimys_winteri:10:10	est.
+=vald_high	Nothofagus_obliqua:74:16 Araucaria_araucana:12:17 Nothofagus_betuloides:8:14 Nothofagus_antarctica:6:8	est.
+=vald_top	Nothofagus_antarctica:60:6 Nothofagus_obliqua:40:6	est.
+# South-central Chile between the coast and the Andes: planted Monterey pine and blue gum round scraps of forest; est.
+=chile_plant	Pinus_taeda:50:20 Eucalyptus_globulus:26:20 Nothofagus_obliqua:12:20 Laurelia_sempervirens:5:16 Aextoxicon_punctatum:4:14 Luma_apiculata:3:8	est.
++563 596	CL	-40.6 -73.9 -34.8 -72.1	any	80	chile_plant 650 vald_low
++563	-	-	any	120	vald_low 550 vald_mid 1000 vald_high T+150 vald_top
+=pat_dry	Pilgerodendron_uviferum:42:12 Nothofagus_antarctica:26:8 Nothofagus_obliqua:26:15 Luma_apiculata:6:8	est.
++578	-	-	any	120	pat_dry 1050 vald_high 1500 vald_top
+=magel	Nothofagus_betuloides:44:13 Nothofagus_obliqua:36:15 Drimys_winteri:10:9 Nothofagus_antarctica:10:7	est.
++561	-	-57 -80 -46 -62	any	80	magel 420 vald_top
+=matorral	Quillaja_saponaria:30:8 Lithraea_caustica:28:7 Aextoxicon_punctatum:8:9 Prosopis_chilensis:16:6 Jubaea_chilensis:6:12 Vachellia_farnesiana:12:5	est.
++596	-	-	any	150	matorral 1350 pat_dry
+=arauc	Araucaria_angustifolia:36:27 Ocotea_porosa:22:14 Ilex_paraguariensis:12:8 Parapiptadenia_rigida:12:16 Cedrela_odorata:10:17 Feijoa_sellowiana:8:6	est.
+=mata	Dalbergia_nigra:14:20 Cedrela_odorata:14:22 Schizolobium_amazonicum:12:22 Euterpe_oleracea:16:12 Paubrasilia_echinata:8:11 Ficus_insipida:12:24 Handroanthus_impetiginosus:2:18 Calophyllum_brasiliense:14:19	est.
+# The crest of the Serra do Mar: lower, with palm hearts and few emergents; araucaria only in the south
+=mata_high	Euterpe_oleracea:20:11 Ocotea_porosa:24:15 Cedrela_odorata:14:17 Schefflera_morototoni:14:14 Ilex_paraguariensis:10:9 Calophyllum_brasiliense:10:15 Feijoa_sellowiana:8:7	est.
++439	-	-	any	100	mata 900 arauc
+=arauc_plant	Pinus_taeda:26:18 Araucaria_angustifolia:26:27 Ocotea_porosa:17:14 Ilex_paraguariensis:9:8 Parapiptadenia_rigida:9:16 Cedrela_odorata:7:17 Feijoa_sellowiana:6:6	est.
++440	-	-	any	100	mata 450 arauc_plant
++500	-	-33 -55 -24 -46	any	100	mata 750 mata_high 1050 arauc
++500 442 491 492 443	-	-	any	100	mata 850 mata_high
+# Africa. Sources: NASA Earth Observatory 89605 (Kilimanjaro forest 1800-2800 m), J. East Afr. Nat. Hist. 84 (heather above 2700-3000 m);
+# shares est. Look-alikes: Ocotea = Khaya, Juniperus procera = J. virginiana, Hagenia = Prunus africana, Erica = Juniperus communis,
+# Olea capensis = Diospyros mespiliformis.
+=afr_sub	Khaya_ivoriensis:18:24 Milicia_excelsa:18:17 Prunus_africana:14:17 Cola_nitida:14:15 Diospyros_mespiliformis:20:19 Podocarpus_milanjianus:16:21	est.
+=afr_mont	Podocarpus_milanjianus:38:24 Prunus_africana:20:17 Khaya_ivoriensis:14:23 Diospyros_mespiliformis:20:16 Schefflera_morototoni:8:12	est.
+=afr_dry	Juniperus_virginiana:52:16 Podocarpus_milanjianus:24:18 Olea_europaea:16:10 Prunus_africana:8:13	est.
+=afr_hagenia	Prunus_africana:58:9 Juniperus_virginiana:12:12 Podocarpus_milanjianus:14:12 Juniperus_communis:16:5	est.
+=afr_heath	Juniperus_communis:82:5 Prunus_africana:18:6	est.
+# Acacia and commiphora bush of Kenya and Tanzania, est.; from about 1700 m the dry highland forest of juniper and olive
+=ea_bush	Vachellia_tortilis:38:8 Senegalia_senegal:22:5 Combretum_imberbe:12:8 Balanites_aegyptiaca:12:6 Sclerocarya_birrea:8:9 Adansonia_digitata:3:14 Salvadora_persica:5:3	est.
+=ea_river	Vachellia_xanthophloea:48:15 Hyphaene_compressa:16:10 Kigelia_africana:14:10 Diospyros_mespiliformis:12:13 Vachellia_tortilis:10:10	est.
+# Rwanda and Burundi outside the great forests of the west: blue gum lots and silky oak along the fields; est.
+=rwanda	Eucalyptus_globulus:62:15 Grevillea_robusta:22:12 Vachellia_tortilis:8:7 Ficus_virens:8:11	est.
++1 61	RW BI	-4.5 29.5 -1.0 30.95	any	0	rwanda
++51 57 55 50 54	-	-	river	0	ea_river 1900 afr_dry
++51 57 55 50 54	-	-	any	100	ea_bush 1700 afr_dry 2800 afr_hagenia 3200 afr_heath
++1	-	-	any	120	afr_sub 1750 afr_mont 2550 afr_hagenia 3100 afr_heath
++8	-	-	any	120	afr_sub 1750 afr_mont 2700 afr_hagenia 3050 afr_heath
+# The highlands round Addis Ababa: planted blue gum is most of the wood, juniper and olive the rest; est.
+=eth_gum	Eucalyptus_globulus:58:18 Juniperus_virginiana:22:13 Olea_europaea:9:8 Vachellia_tortilis:7:7 Podocarpus_milanjianus:4:14	est.
++12 79 80	ET	8 37.5 10.5 40	any	120	afr_sub 1700 eth_gum 3250 afr_heath
++12 79 80	-	-	any	120	afr_sub 1700 afr_dry 2900 afr_hagenia 3250 afr_heath
++87	-	-	any	120	afr_sub 1700 afr_mont 2700 afr_heath
++14	-	-	any	100	afr_sub 1500 afr_mont 2500 afr_heath
+=cape_forest	Podocarpus_milanjianus:44:19 Diospyros_mespiliformis:24:14 Schotia_brachypetala:12:9 Sideroxylon_spinosum:20:11	est.
++15	-	-	any	80	cape_forest
+=za_plant	Pinus_taeda:46:18 Eucalyptus_globulus:40:21 Podocarpus_milanjianus:8:17 Diospyros_mespiliformis:6:13	est.
++40 41	-	-27.5 30.2 -24.2 31.4	any	120	za_plant 1750 afr_heath
++40 41	-	-	any	120	cape_forest 1700 afr_heath
+# Australia and New Zealand. Sources: NSW bioregions and WWF AA1001 (montane 1100-1400 m with alpine ash, snow gum 1400-1850 m); Te Ara,
+# southern beech forest (red, then silver, then mountain beech up to the edge at 1500 m at most). Shares est. Look-alikes: snow gum = E.
+# dumosa and camaldulensis, alpine ash = E. obliqua, mountain beech and red beech = Nothofagus menziesii.
+=aus_low	Eucalyptus_obliqua:26:23 Eucalyptus_viminalis:20:21 Eucalyptus_globulus:14:25 Acacia_melanoxylon:12:13 Acacia_dealbata:14:12 Angophora_costata:8:19 Allocasuarina_fraseriana:6:10	est.
+=aus_ash	Eucalyptus_obliqua:52:30 Eucalyptus_globulus:26:32 Acacia_dealbata:12:16 Nothofagus_cunninghamii:4:17 Dicksonia_antarctica:6:5	est.
+=snow_gum	Eucalyptus_camaldulensis:70:8 Eucalyptus_dumosa:30:6	est.
++176	-	-39.5 144 -34.5 151	any	100	aus_low 750 aus_ash 1350 snow_gum
++193	-	-	any	100	aus_low 800 aus_ash 1350 snow_gum
+=aus_east	Eucalyptus_pilularis:26:26 Eucalyptus_saligna:16:26 Corymbia_gummifera:16:19 Angophora_costata:14:18 Eucalyptus_paniculata:12:21 Allocasuarina_fraseriana:8:9 Banksia_integrifolia:8:9	est.
+# Tablelands inland of the coast range, est.; ribbon gum, box and red gum woods with wattle and river oak, no coastal bloodwoods
+=aus_table	Eucalyptus_viminalis:30:18 Eucalyptus_camaldulensis:22:15 Eucalyptus_obliqua:16:19 Eucalyptus_melanophloia:14:11 Acacia_dealbata:10:8 Casuarina_cunninghamiana:5:14 Callitris_columellaris:3:9	est.
++168	-	-38 148 -34 149.9;-34 148 -33 150;-33 150 -28 152.2	any	100	aus_table 1050 aus_ash 1450 snow_gum
++168	-	-	any	100	aus_east 900 aus_ash
+=tas_rain	Nothofagus_cunninghamii:38:21 Atherosperma_moschatum:20:17 Phyllocladus_aspleniifolius:12:14 Eucalyptus_obliqua:16:30 Anodopetalum_biglandulosum:14:9	est.
+=tas_top	Eucalyptus_camaldulensis:42:8 Nothofagus_cunninghamii:30:7 Athrotaxis_cupressoides:28:8	est.
+# Wet tropics of Queensland and the hoop pine scrubs, est.
+=qld_low	Argyrodendron_trifoliolatum:20:25 Ficus_virens:12:24 Archontophoenix_cunninghamiana:13:13 Toona_ciliata:10:25 Agathis_robusta:8:30 Grevillea_robusta:7:22 Ficus_macrophylla:7:24 Eucalyptus_saligna:9:27 Melaleuca_quinquenervia:6:15 Macadamia_integrifolia:8:12	est.
+=qld_high	Argyrodendron_trifoliolatum:26:21 Agathis_robusta:14:29 Araucaria_cunninghamii:8:26 Toona_ciliata:12:23 Eucalyptus_saligna:14:28 Archontophoenix_cunninghamiana:8:11 Dicksonia_antarctica:8:4 Grevillea_robusta:10:20	est.
+=paperbark	Melaleuca_quinquenervia:66:14 Pandanus_tectorius:10:6 Casuarina_equisetifolia:10:13 Archontophoenix_cunninghamiana:14:11	est.
++150	-	-	wet	0	paperbark
++150	-	-	any	100	qld_low 600 qld_high
++179 177	-	-	any	100	tas_rain 850 tas_top
++178	-	-	any	100	aus_low 400 aus_ash 850 tas_top
+=nz_low	Dacrydium_cupressinum:18:23 Beilschmiedia_tawa:22:18 Prumnopitys_taxifolia:7:22 Podocarpus_totara:9:21 Pterophylla_racemosa:20:16 Metrosideros_excelsa:6:11 Cyathea_medullaris:10:8 Dacrycarpus_dacryoides:8:25	est.
+=nz_beech	Nothofagus_menziesii:74:20 Pterophylla_racemosa:12:14 Dacrydium_cupressinum:5:20 Podocarpus_totara:9:16	est.
+=nz_high	Nothofagus_menziesii:88:11 Libocedrus_bidwillii:12:12	est.
+# The volcanic plateau: planted Monterey pine; est.
+=nz_plant	Pinus_taeda:72:25 Podocarpus_totara:8:18 Beilschmiedia_tawa:12:16 Cyathea_medullaris:8:7	est.
++171	-	-39.0 175.6 -37.9 176.95	any	80	nz_plant 800 nz_beech
++171	-	-	any	80	nz_low 650 nz_beech 1050 nz_high
++172 194	-	-	any	80	nz_low 300 nz_beech 850 nz_high
+# South-east Asia, New Guinea, Taiwan. Sources: Plant Ecology A:1009710618040 and WWF IM0103 (Kinabalu: dipterocarps to 1000-1200 m, oak and
+# laurel to 2000-2350 m, conifers and myrtles to 2800 m, low wood to 3400 m). Shares est. Look-alikes: Shorea = Dipterocarpus and Hopea,
+# Lithocarpus = Quercus glauca, Dacrydium and Dacrycarpus of Asia = the New Zealand ones, Chamaecyparis of Taiwan = Cryptomeria.
+=dipt	Dipterocarpus_turbinatus:30:29 Hopea_beccariana:26:27 Intsia_biguja:10:25 Durio_zibethinus:8:24 Pterocarpus_indicus:8:23 Epicharis_parasitica:8:22 Alstonia_scholaris:10:22	est.
+=mal_oak	Castanopsis_hystrix:30:19 Quercus_glauca:26:16 Agathis_dammara:8:26 Magnolia_doltsopa:10:18 Cinnamomum_cassia:12:12 Dacrycarpus_dacryoides:6:21 Gnetum_gnemon:8:12	est.
+=mal_moss	Dacrydium_cupressinum:26:11 Leptospermum_scoparium:26:8 Quercus_glauca:22:9 Rhododendon_spelaea:14:5 Phyllocladus_aspleniifolius:12:9	est.
+=mal_top	Leptospermum_scoparium:54:5 Rhododendon_spelaea:28:4 Dacrydium_cupressinum:18:7	est.
++263	-	-	any	100	dipt 900 mal_oak 1550 mal_moss
++219 220 278 279 156 157 229 230 288 289 240 241 313	-	-	any	100	dipt 1050 mal_oak 2050 mal_moss 2850 mal_top
+=png_low	Intsia_biguja:20:27 Pterocarpus_indicus:16:25 Alstonia_scholaris:14:24 Toona_ciliata:12:23 Epicharis_parasitica:14:22 Ficus_virens:12:22 Araucaria_cunninghamii:4:25 Eucalyptus_deglupta:8:31	est.
+=png_mid	Castanopsis_hystrix:36:20 Quercus_glauca:20:15 Araucaria_cunninghamii:12:23 Toona_ciliata:12:21 Podocarpus_totara:10:19 Pandanus_tectorius:10:10	est.
+=png_high	Nothofagus_menziesii:46:20 Dacrycarpus_dacryoides:18:20 Podocarpus_totara:14:17 Libocedrus_bidwillii:12:16 Pandanus_tectorius:10:9	est.
+=png_top	Dacrycarpus_dacryoides:42:9 Rhododendon_spelaea:28:4 Leptospermum_scoparium:30:6	est.
++139 149 153 195 148 155	-	-	any	100	png_low 950 png_mid 2000 png_high 3000 png_top
+=tw_low	Castanopsis_sieboldii:22:14 Camphora_officinarium:18:19 Ficus_virens:14:17 Quercus_glauca:24:14 Alnus_glutinosa:10:14 Cinnamomum_cassia:12:11	est.
+=tw_cypress	Cryptomeria_japonica:42:28 Quercus_glauca:24:16 Castanopsis_sieboldii:14:16 Pinus_armandii:10:20 Cunninghamia_lanceolata:10:24	est.
+=tw_hemlock	Tsuga_canadensis:56:26 Picea_jezoensis:18:29 Pinus_armandii:14:19 Quercus_glauca:12:12	est.
+=tw_fir	Abies_spectabilis:88:17 Juniperus_tibetica:12:6	est.
++283 269	-	-	any	100	tw_low 1100 tw_cypress 2300 tw_hemlock 3000 tw_fir
+=annam_mid	Castanopsis_hystrix:34:19 Quercus_glauca:26:16 Magnolia_hodgsonii:14:12 Dacrydium_cupressinum:8:21 Pinus_roxburghii:10:20 Cinnamomum_cassia:8:12	est.
++255 272 260 268	-	-	any	100	dipt 850 annam_mid 2000 mal_moss
++303 305	-	-	any	100	dipt 700 trop_pine 2200 mal_moss
+=trop_pine	Pinus_roxburghii:82:19 Quercus_glauca:12:11 Castanopsis_hystrix:6:12	est.
+=ghat_mid	Mangifera_indica:16:12 Garcinia_mangostana:18:16 Artocarpus_heterophyllus:16:15 Toona_ciliata:16:19 Drypetes_sepiaria:14:11 Ficus_virens:10:18 Alstonia_scholaris:10:18	est.
+=ghat_low	Tectona_grandis:24:20 Terminalia_elliptica:20:20 Xylia_xylocarpa:14:14 Lagerstroemia_parviflora:12:10 Bombax_ceiba:8:20 Dipterocarpus_turbinatus:12:26 Alstonia_scholaris:10:18	est.
+=shola	Quercus_glauca:28:9 Magnolia_hodgsonii:26:8 Rhododendon_spelaea:20:5 Cinnamomum_cassia:26:8	est.
++253 254 270 271	-	-	any	100	ghat_low 750 ghat_mid 1600 shola
++275	-	-	any	80	ghat_mid 1500 shola
+# Hawaii and the dry hills of California, est.; koa and ohia; blue oak, live oak and foothill pine, black oak and yellow pine above
+=haw_low	Metrosideros_polymorpha:38:13 Aleurites_moluccanus:22:12 Acacia_koa:14:14 Hibiscus_tiliaceus:14:7 Pandanus_tectorius:12:7	est.
+=haw_mid	Metrosideros_polymorpha:58:16 Acacia_koa:32:18 Cyathea_medullaris:10:6	est.
+=haw_top	Metrosideros_polymorpha:70:6 Acacia_koa:30:8	est.
++623 639	-	-	any	80	haw_low 550 haw_mid 1850 haw_top
+=cal_oak	Quercus_agrifolia:46:10 Quercus_kelloggii:20:11 Pinus_ponderosa:8:14 Umbellularia_californica:10:10 Arctostaphylos_manzanita:10:5 Platanus_occidentalis:6:14	est.
+=cal_mont	Pinus_jeffreyi:34:21 Quercus_kelloggii:24:12 Pinus_ponderosa:16:23 Abies_grandis:16:24 Quercus_agrifolia:10:9	est.
+=cal_high	Pinus_jeffreyi:44:18 Pinus_contorta:32:14 Abies_grandis:24:19	est.
++422 423 424 385	-	-	any	120	cal_oak 1300 cal_mont 2350 cal_high
+# Large ecoregions of the warm lands and the east of North America. Kinds: WWF and oneearth.org pages of the ecoregions where they name
+# trees (miombo, Jian Nan, West Sudan), otherwise the usual floras; all shares and heights est. Look-alikes: Schima, Phoebe = Castanopsis,
+# Handroanthus only has models in full pink bloom, so few of it; Machaerium and Qualea = Anadenanthera, Isoberlinia and Baikiaea = Julbernardia, Spondias and Commiphora = Bursera and Lannea.
+# South America
+=amaz	Caropa_guianensis:12:27 Pentaclethra_macroloba:11:23 Hevea_brasiliensis:10:25 Calophyllum_brasiliense:10:24 Euterpe_oleracea:12:15 Socratea_exorrhiza:8:16 Attalea_speciosa:7:16 Schizolobium_amazonicum:7:27 Ceiba_pentandra:4:37 Swietenia_macrophylla:5:30 Cedrela_odorata:5:26 Ficus_insipida:5:26 Theobroma_cacao:4:7	est.
+=varzea	Euterpe_oleracea:24:15 Mauritia_flexuosa:22:19 Pachira_aquatica:12:14 Pterocarpus_officinalis:12:19 Ficus_insipida:10:24 Calophyllum_brasiliense:10:21 Astrocarym_jauari:6:11 Ceiba_pentandra:4:33	est.
+=caatinga	Schinopsis_brasiliensis:20:8 Myracrodruon_urundeuva:18:9 Anadenanthera_colubrina:18:8 Handroanthus_impetiginosus:2:8 Bursera_simaruba:12:6 Vachellia_farnesiana:12:4 Anacardium_occidentale:6:6	est.
+=cerrado	Caryocar_brasiliense:22:8 Handroanthus_impetiginosus:2:9 Astronium_fraxinifolium:16:10 Anadenanthera_colubrina:14:11 Anacardium_occidentale:10:6 Myracrodruon_urundeuva:10:10 Acrocomia_aculeata:10:9	est.
+=cerr_river	Cedrela_odorata:16:18 Mauritia_flexuosa:24:15 Calophyllum_brasiliense:18:17 Euterpe_oleracea:14:12 Ficus_insipida:12:18 Handroanthus_impetiginosus:2:15	est.
+=dry_neo	Handroanthus_impetiginosus:2:15 Anadenanthera_colubrina:20:16 Myracrodruon_urundeuva:16:15 Astronium_fraxinifolium:14:15 Schinopsis_brasiliensis:12:14 Cedrela_odorata:10:17 Ceiba_pentandra:8:18	est.
+=chaco	Schinopsis_lorentzii:28:13 Prosopis_alba:20:9 Prosopis_chilensis:14:7 Schinopsis_balansae:12:13 Vachellia_farnesiana:14:4 Celtis_tala:12:6	est.
+=chaco_wet	Schinopsis_balansae:28:15 Prosopis_alba:16:10 Handroanthus_impetiginosus:2:15 Anadenanthera_colubrina:14:14 Enterolobium_cyclocarpum:10:16 Acrocomia_aculeata:16:10	est.
+=pampa	Eucalyptus_globulus:44:22 Celtis_tala:18:6 Prosopis_affinis:10:6 Salix_humboldtiana:10:10 Erythrina_crista-galli:8:6 Phytolacca_dioica:4:9 Pinus_taeda:6:16	est.
+=pampa_river	Salix_humboldtiana:44:11 Erythrina_crista-galli:28:7 Celtis_tala:16:7 Eucalyptus_globulus:12:18	est.
+=babacu	Attalea_speciosa:64:16 Cedrela_odorata:10:18 Handroanthus_impetiginosus:2:16 Anacardium_occidentale:6:8 Ceiba_pentandra:8:22	est.
+=llanos	Mauritia_flexuosa:22:14 Ceiba_pentandra:14:19 Enterolobium_cyclocarpum:16:15 Ficus_insipida:16:17 Bursera_simaruba:16:10 Sterculia_apetala:16:16	est.
+=neo_dry	Bursera_simaruba:22:9 Enterolobium_cyclocarpum:14:14 Ceiba_pentandra:10:16 Lysiloma_sabicu:16:9 Swietenia_macrophylla:12:14 Handroanthus_impetiginosus:2:11 Vachellia_farnesiana:12:5	est.
++463 480 482 488 496 467 469	-	-	any	0	varzea
++505 476 465 511 481 507 473 518 483 474 466 484 508 446 497 503 464 478 512 470 498 490 516 510	-	-	wet	0	varzea
++505 476 465 511 507 473 518 483 474 466 484 508 446 497 503 464 478 498 510	-	-	any	0	amaz
++512 490 516	-	-	any	100	amaz 700 yungas_low 1500 yungas_mid
++481	-	-	any	0	dry_neo
++525	-	-	any	0	caatinga 850 cerrado
++567 565 566 570	-	-	wet	0	cerr_river
++567 565 566 570	-	-	river	0	cerr_river
++567 565 566 570	-	-	any	0	cerrado
++524 529 520 546 538 526	-	-	any	0	dry_neo
++540	-	-	any	0	babacu
++569	-	-	any	0	chaco
++571 584	-	-	any	0	chaco_wet
++574 576 575 585 586	-	-	wet	0	pampa_river
++574 576 575 585 586	-	-	river	0	pampa_river
++574 576 585 586	-	-	any	0	pampa
++575	-	-	any	0	chaco
++572	-	-	any	0	llanos
++527 545 522 547 534 551 550 530 532 539 528 543	-	-	any	100	neo_dry 1300 mex_oak
+# Africa
+=congo	Khaya_ivoriensis:16:32 Milicia_excelsa:14:30 Pericopsis_elata:12:33 Pterocarpus_soyauxii:14:30 Diospyros_crassiflora:16:19 Ceiba_pentandra:6:38 Cola_nitida:14:18 Coffea_liberica:8:9	est.
+=congo_wet	Raphia_farinifera:44:12 Diospyros_crassiflora:16:17 Pterocarpus_soyauxii:16:23 Cola_nitida:12:15 Milicia_excelsa:12:24	est.
+=guinea	Vitellaria_paradoxa:18:9 Afzelia_africana:20:15 Khaya_ivoriensis:14:20 Borassus_aethiopum:14:14 Milicia_excelsa:14:19 Ceiba_pentandra:8:24 Diospyros_mespiliformis:12:13	est.
+=sudan	Vitellaria_paradoxa:26:9 Combretum_imberbe:18:8 Afzelia_africana:12:12 Sclerocarya_birrea:12:9 Adansonia_digitata:6:13 Balanites_aegyptiaca:8:7 Borassus_aethiopum:8:13 Senegalia_senegal:10:5	est.
+=sahel	Vachellia_tortilis:26:6 Senegalia_senegal:28:4 Balanites_aegyptiaca:24:6 Combretum_imberbe:8:6 Hyphaene_compressa:8:9 Adansonia_digitata:3:12 Salvadora_persica:3:3	est.
+=miombo	Brachystegia_spiciformis:44:14 Julbernardia_globiflora:32:12 Afzelia_africana:6:14 Combretum_imberbe:6:9 Pericopsis_elata:6:14 Diospyros_mespiliformis:6:12	est.
+=mopane	Colophospermum_mopane:66:10 Combretum_imberbe:12:10 Sclerocarya_birrea:8:10 Adansonia_digitata:5:15 Vachellia_tortilis:9:7	est.
+=bushveld	Vachellia_tortilis:22:7 Combretum_imberbe:24:8 Sclerocarya_birrea:18:9 Vachellia_erioloba:16:8 Senegalia_senegal:12:5 Diospyros_mespiliformis:8:11	est.
+=kalahari	Vachellia_erioloba:52:8 Vachellia_tortilis:18:6 Senegalia_senegal:18:4 Combretum_imberbe:12:8	est.
+=swahili	Afzelia_africana:20:16 Milicia_excelsa:16:20 Brachystegia_spiciformis:18:14 Diospyros_mespiliformis:16:13 Adansonia_digitata:6:15 Hyphaene_compressa:12:9 Sclerocarya_birrea:12:11	est.
+=mad_wet	Ravenala_madagascariensis:24:9 Dalbergia_baronii:26:18 Uapaca_bojeri:16:12 Diospyros_crassiflora:18:15 Podocarpus_milanjianus:8:17 Raphia_farinifera:8:10	est.
+=mad_high	Uapaca_bojeri:34:9 Eucalyptus_globulus:28:15 Dalbergia_baronii:16:13 Podocarpus_milanjianus:12:14 Ravenala_madagascariensis:10:7	est.
+=mad_dry	Dalbergia_baronii:32:12 Adansonia_za:10:16 Adansonia_grandidieri:6:20 Bismarckia_nobilis:20:11 Delonix_regia:16:9 Diospyros_mespiliformis:16:11	est.
++24 26 3 5 11 30 23 7 6 27	-	-	wet	0	congo_wet
++29 10 22	-	-	any	0	congo_wet
++24 26 3 5 11 30 23 7 6 27	-	-	any	100	congo 1200 afr_sub 1900 afr_mont
++2 21 9	-	-	any	100	congo 1000 afr_sub 1800 afr_mont 2700 afr_heath
++44 52 58 63 61 35	-	-	any	0	guinea 1500 afr_sub
++62 43 49	-	-	any	0	sudan 1800 afr_dry
++53 45	-	-	any	0	sahel
++42 39 36 33 46	-	-	any	0	miombo
++65 34	-	-	any	0	mopane
++38 48 66 64	-	-	any	0	bushveld
++47	-	-	any	0	kalahari
++25 28 19 16	-	-	any	0	swahili
++17	-	-	any	100	mad_wet 900 mad_high
++18	-	-	any	100	mad_wet 600 mad_high
++32	-	-	any	0	mad_dry
+# South and South-east Asia, the south of China
+=ind_moist	Shorea_robusta:32:20 Tectona_grandis:14:18 Terminalia_elliptica:16:19 Bombax_ceiba:8:21 Lagerstroemia_parviflora:10:12 Madhuca_longifolia:8:14 Mangifera_indica:7:13 Xylia_xylocarpa:5:15	est.
+=ind_dry	Tectona_grandis:28:13 Terminalia_elliptica:16:13 Diospyros_melanoxylon:13:9 Madhuca_longifolia:9:12 Senegalia_catechu:10:7 Hardwickia_binata:7:14 Chloroxylon_swietenia:7:9 Bombax_ceiba:5:16 Lannea_coromandelica:5:10	est.
+=ind_field	Mangifera_indica:24:12 Eucalyptus_camaldulensis:18:16 Shorea_robusta:14:17 Bombax_ceiba:12:18 Melia_azaderach:12:10 Ficus_benghalensis:8:14 Borassus_flabellifer:12:13	est.
+=ind_thorn	Vachellia_flava:30:6 Senegalia_catechu:18:6 Prosopis_cineraria:16:6 Ziziphus_mauritiana:14:5 Tectona_grandis:10:9 Lannea_coromandelica:12:8	est.
+=dry_dipt	Dipterocarpus_turbinatus:32:15 Shorea_robusta:22:14 Terminalia_elliptica:16:15 Xylia_xylocarpa:14:14 Pterocarpus_indicus:8:16 Dalbergia_cochinchinensis:8:15	est.
+=indo_moist	Dipterocarpus_turbinatus:18:27 Tectona_grandis:12:19 Xylia_xylocarpa:14:19 Lagerstroemia_parviflora:12:14 Pterocarpus_indicus:12:21 Toona_ciliata:12:21 Castanopsis_hystrix:12:17 Alstonia_scholaris:8:20	est.
+=peat	Melaleuca_quinquenervia:22:14 Hopea_beccariana:26:21 Alstonia_scholaris:14:20 Cyrtostachys_renda:14:9 Pandanus_tectorius:12:6 Gnetum_gnemon:12:11	est.
++228 261	-	-	any	0	ind_moist
++287 238 222	-	-	any	0	ind_field
++290 296 297 298 292	-	-	any	0	ind_dry
++295	-	-	any	0	ind_thorn 300 ind_dry
++293 301	-	-	any	0	ind_dry
++242	-	-	any	0	ghat_low
++291 299 300 257 294	-	-	any	0	dry_dipt 900 annam_mid
++256 239 237 249 226 244 258 259 235 225	-	-	any	100	indo_moist 900 annam_mid 2100 mal_moss
++280 221 281 273 264 277 224 285 286 234 282	-	-	any	0	peat
++265 247 246 248 231 262 284 223 250 218 252 245 276 274	-	-	any	100	dipt 850 mal_oak 1900 mal_moss
++161 160 152 144 145 140 151 159 141 138	-	-	any	100	png_low 950 png_mid 2000 png_high
++236	-	-	any	80	sub_low 900 sub_mid 1700 sub_mixed
++232	-	-	any	80	dipt 700 annam_mid
++266	-	-	any	0	indo_moist
++251	-	-	any	0	jp_isles
+=jp_isles	Castanopsis_sieboldii:46:10 Quercus_glauca:16:10 Pinus_thunbergii:14:10 Ficus_virens:8:11 Cyathea_medullaris:8:5 Camphora_officinarium:8:12	est.
+# East of North America
+=gl_low	Acer_saccharum:22:21 Fagus_grandifolia:14:20 Quercus_rubra:14:22 Acer_rubrum:12:18 Quercus_alba:10:21 Carya_ovata:8:20 Ulmus_americana:7:18 Juglans_nigra:5:20 Tsuga_canadensis:3:21 Pinus_strobus:5:25	est.
+=gl_north	Acer_saccharum:18:19 Populus_tremuloides:20:16 Betula_papyrifera:14:16 Pinus_strobus:12:25 Acer_rubrum:12:16 Abies_balsamea:9:14 Picea_glauca:8:17 Quercus_rubra:7:18	est.
+=oak_hick	Quercus_alba:28:19 Quercus_rubra:20:20 Carya_ovata:18:19 Acer_saccharum:8:18 Juglans_nigra:6:19 Pinus_taeda:7:20 Juniperus_virginiana:7:9 Ulmus_americana:6:17	est.
+=piedmont	Pinus_taeda:32:24 Quercus_alba:18:21 Liriodendron_tulipifera:12:27 Liquidambar_styraciflua:12:23 Quercus_rubra:9:21 Acer_rubrum:8:18 Carya_ovata:6:20 Cornus_florida:3:7	est.
+=ne_coast	Quercus_rubra:22:20 Acer_rubrum:20:18 Quercus_alba:16:19 Pinus_strobus:12:25 Carya_ovata:8:18 Betula_papyrifera:8:16 Fagus_grandifolia:8:18 Tsuga_canadensis:6:21	est.
+=barrens	Pinus_taeda:66:11 Quercus_alba:14:9 Quercus_stellata:10:7 Acer_rubrum:10:12	est.
+=pine_south	Pinus_taeda:38:23 Pinus_palustris:18:22 Pinus_elliotii:14:22 Quercus_virginiana:9:15 Liquidambar_styraciflua:9:20 Quercus_laevis:6:9 Magnolia_grandiflora:3:18 Sabal_palmetto:3:10	est.
+=cypress	Taxodium_distichum:40:25 Nyssa_sylvatica:24:21 Acer_rubrum:14:17 Liquidambar_styraciflua:12:21 Quercus_virginiana:10:16	est.
+=bottom	Liquidambar_styraciflua:20:25 Quercus_shumardii:20:25 Taxodium_distichum:14:26 Carya_illinoisensis:12:26 Ulmus_americana:12:21 Platanus_occidentalis:12:27 Salix_nigra:10:15	est.
+=post_oak	Quercus_stellata:52:10 Juniperus_virginiana:18:7 Quercus_shumardii:12:14 Carya_illinoisensis:8:16 Ulmus_americana:10:12	est.
+=live_oak	Juniperus_virginiana:44:6 Quercus_virginiana:38:9 Quercus_shumardii:12:12 Prosopsis_glandulosa:6:5	est.
+=prairie_river	Populus_fremontii:46:19 Salix_nigra:18:12 Ulmus_americana:20:15 Fraxinus_latifolia:16:14	est.
+=aspen_park	Populus_tremuloides:78:12 Picea_glauca:10:15 Betula_papyrifera:8:12 Populus_trichocarpa:4:17	est.
++337	-	-	any	0	bottom
++329 330 336 340 341 339 328 342 334 343 387	-	-	river	0	east_river
+=east_river	Platanus_occidentalis:26:27 Acer_rubrum:18:19 Salix_nigra:14:13 Ulmus_americana:16:20 Populus_fremontii:14:22 Juglans_nigra:12:20	est.
++329 328 336	-	-	any	80	app_oak 800 app_north
++330	-	-	any	80	piedmont 500 app_oak
++342 334	-	-	any	0	gl_low 500 new_eng_low
++344	-	-	wet	0	muskeg
++344	-	-	any	0	gl_north
++343 387 388	-	-	any	0	oak_hick
++340 341	-	-	any	0	oak_hick
++339	-	-	any	0	ne_coast
++347	-	-	any	0	barrens
++399 363 393 346 581	-	-	wet	0	cypress
++399 363 393	-	-	river	0	cypress
++399 363 393	-	-	any	0	pine_south
++332 390 401	-	-	any	0	post_oak
++391	-	-	any	0	live_oak
++386	-	-	any	0	aspen_park
++389 392 395 396 397 402	-	-	any	0	prairie_river
++374 379 382 381	-	-	wet	0	muskeg
++374 379 382	-	-	any	0	boreal_east 700 boreal_east_top
++381	-	-	any	0	boreal_west 500 alaska_high
++380	-	-	any	100	boreal_west 1000 alaska_high
+# Australia
+=aus_trop	Eucalyptus_tetrodonta:32:16 Eucalyptus_miniata:32:16 Corymbia_aparrerinja:12:12 Melaleuca_viminea:8:9 Livistona_mariae:8:9 Pandanus_tectorius:8:6	est.
+=brigalow	Acacia_harpophylla:30:10 Eucalyptus_melanophloia:30:12 Eucalyptus_camaldulensis:14:17 Callitris_columellaris:14:10 Casuarina_cunninghamiana:6:12 Brachychiton_rupestris:6:9	est.
+=aus_wood	Eucalyptus_camaldulensis:38:15 Eucalyptus_melanophloia:20:11 Callitris_columellaris:18:9 Eucalyptus_coolibah:12:11 Acacia_aneura:12:5	est.
+=mallee	Eucalyptus_dumosa:70:6 Callitris_columellaris:14:7 Acacia_papyrocarpa:10:5 Santalum_acuminatum:6:4	est.
+=mulga	Acacia_aneura:66:5 Eucalyptus_coolibah:16:10 Corymbia_aparrerinja:8:9 Callitris_columellaris:10:7	est.
+=jarrah	Eucalyptus_marginata:46:23 Corymbia_calophylla:26:21 Banksia_grandis:12:7 Allocasuarina_fraseriana:10:9 Eucalyptus_diversicolor:6:40	est.
+=karri	Eucalyptus_diversicolor:46:45 Corymbia_calophylla:20:27 Eucalyptus_marginata:24:26 Banksia_grandis:10:8	est.
+=wa_plain	Corymbia_calophylla:24:14 Eucalyptus_marginata:20:13 Banksia_menziesii:26:6 Nuytsia_floribunda:8:6 Allocasuarina_fraseriana:12:8 Eucalyptus_camaldulensis:10:14	est.
+=aus_river	Eucalyptus_camaldulensis:76:21 Casuarina_cunninghamiana:14:16 Melaleuca_viminea:10:8	est.
++182 185 187 189 191 192 203 199 200 204	-	-	river	0	aus_river
++184 186 181 183 189	-	-	any	0	aus_trop
++182 185	-	-	any	0	brigalow
++192 200 204	-	-	any	0	aus_wood
++203 198 199 201	-	-	any	0	mallee
++187 191	-	-	any	0	mulga
++202	-	-	any	0	karri
++206	-	-	any	0	jarrah
++205	-	-	any	0	wa_plain
+# Mangroves, and the smaller ecoregions left; kinds after the usual floras, all shares and heights est.
+=mang_east	Rhizopora_apiculata:40:9 Avicennia_marina:24:8 Bruguiera_parviflora:24:9 Nypa_fruticans:12:5	est.
+=mang_west	Rhizopora_mangle:48:8 Avicennia_germinans:30:8 Laguncularia_racemosa:22:7	est.
+=mang_africa	Rhizopora_mangle:60:9 Avicennia_germinans:40:8	est.
++322 217 319 321 323 320 114	-	-	any	0	mang_east
++611 612 613 615 617 614 616	-	-	any	0	mang_west
++111 113	-	-	any	0	mang_africa
++154	-	-	any	0	peat
+=isle_trop	Pandanus_tectorius:16:8 Aleurites_moluccanus:18:14 Intsia_biguja:16:18 Ficus_virens:14:17 Hibiscus_tiliaceus:12:7 Cocos_nucifera:14:15 Casuarina_equisetifolia:10:14	est.
+=isle_high	Metrosideros_polymorpha:36:11 Podocarpus_milanjianus:18:14 Cyathea_medullaris:16:6 Ficus_virens:14:14 Alstonia_scholaris:16:15	est.
++622 136 146 158 629 143 137 135 630 625 142	-	-	any	80	isle_trop 550 isle_high
++632 621 243 631 619 634 618 627 620 624	-	-	any	0	isle_trop
++459 472 517 475	-	-	any	100	neotrop_low 900 mex_cloud
++441 485	-	-	any	0	mata
++479 549 531 536 521 541 535 537 548 542 533	-	-	any	100	neo_dry 1500 mex_oak
++523	-	-	any	120	dry_neo 2000 yungas_top
++20	-	-	any	100	mad_wet
++163 166 165	-	-	any	100	dry_dipt 900 mal_oak
++324	-	-	any	100	neo_dry 900 mex_oak
++636 637 635 164	-	-	any	0	haw_low
++552 554 325	-	-	any	0	carib_pine
+=carib_pine	Pinus_elliotii:78:15 Quercus_virginiana:8:9 Sabal_palmetto:14:8	est.
++573 564	-	-	any	0	carib_pine
++304	-	-	any	100	trop_pine 1800 annam_mid
++307	-	-	any	120	neph_wet 1950 neph_oak 2700 neph_hemlock 3100 neph_fir
+=tarim	Populus_euphratica:70:9 Tamarix_ramosissima:18:3 Elaeagnus_angustifolia:12:6	est.
++684	-	-	any	0	tarim
+=kauri	Agathis_australis:20:28 Beilschmiedia_tawa:20:17 Podocarpus_totara:14:20 Metrosideros_excelsa:14:12 Cyathea_medullaris:14:8 Rhopalostylis_sapida:8:8 Dacrydium_cupressinum:10:21	est.
++173	-	-	any	80	kauri 600 nz_beech
++170 175 169 180 174	-	-	any	80	nz_low 350 nz_beech 850 nz_high
++190	-	-	any	80	nz_low 250 nz_beech 850 nz_high
++369	-	-	any	60	alaska_low 250 alaska_high
+=coastal_live_oak	Quercus_virginiana:46:12 Ulmus_americana:16:14 Quercus_shumardii:12:17 Pinus_taeda:16:20 Carya_illinoisensis:10:18	est.
++384	-	-	wet	0	cypress
++384	-	-	any	0	coastal_live_oak
++311	-	-	any	0	him_sal
++188	-	-	any	0	aus_trop
+=arab_mont	Juniperus_seravschina:58:6 Vachellia_tortilis:24:5 Olea_europaea:18:5	est.
++59 722 723	-	-	any	120	ea_dry_acacia 1500 arab_mont
++56	-	-	any	0	ea_dry_acacia
+=ea_dry_acacia	Vachellia_tortilis:58:5 Senegalia_senegal:30:4 Salvadora_persica:12:3	est.
++734	-	-	any	120	birch_kolki 900 mong_larch
++741 746 743	-	-	any	0	manch_low
++394 398	-	-	any	130	dry_pine 1500 inland_mid 2100 rock_spruce
++724 728	-	-	any	250	birch_kolki 900 altai_low
++739	-	-	any	0	anat_oak
++76 75	-	-	any	0	miombo
++74 71 72	-	-	any	0	sahel
++744	-	-	any	0	nile
+=nile	Phoenix_canariensis:44:12 Tamarix_aphylla:18:7 Eucalyptus_camaldulensis:26:15 Ficus_benghalensis:12:12	est.
++742 748	-	-	any	0	plain_poplar
+=highveld	Eucalyptus_globulus:46:17 Vachellia_erioloba:22:6 Pinus_taeda:12:14 Salix_babylonica:12:9 Senegalia_senegal:8:5	est.
++81	-	-	any	0	highveld
++77 82 85	-	-	any	100	afr_sub 1600 afr_mont
++78	-	-	any	120	afr_mont 2700 afr_hagenia 3100 afr_heath
++590 591 594	-	-	any	120	yungas_top
+=gimlet	Eucalyptus_marginata:26:12 Eucalyptus_dumosa:44:8 Allocasuarina_fraseriana:12:6 Acacia_aneura:18:4	est.
++197	-	-	any	0	gimlet
+=argan	Olea_europaea:50:5 Vachellia_tortilis:26:4 Tetraclinis_articulata:24:5	est.
++796	-	-	any	120	argan 1200 atlas_top
++88 89 90	-	-	any	0	cape_bush
+=cape_bush	Podocarpus_milanjianus:14:8 Schotia_brachypetala:24:5 Sideroxylon_spinosum:26:5 Olea_europaea:20:5 Pinus_pinaster:16:13	est.
++801	-	-	any	100	med_oak 900 apen_beech 1500 hel_fir
++425	-	-	any	120	redwood 350 cal_oak 1100 cal_mont
++314 315 316 317 318	-	-	any	0	ind_thorn

@@ -1,0 +1,743 @@
+bamboo	CN			236 657 659	bamboo:8
+bamboo	CN			256 642 643 680	bamboo:6
+bamboo	CN			232 267 268	bamboo:5
+bamboo	JP				bamboo:2
+bamboo	KR				bamboo:1
+bamboo	TW				bamboo:7
+bush	US		36 -121 46 -105		azalea:60 oak:25 acacia:15
+bush	US		31.2 -116.5 37 -106		acacia:45 oak:30 azalea:25
+bush	US		32.4 -121 35.2 -116.5;36.5 -123.2 38.6 -121.5;35 -122 40.5 -118		dark_oak:45 oak:35 azalea:20
+bush	US		24.4 -87.7 30.8 -79.8		jungle:55 oak:30 azalea:15
+bush	CN TW			232 267 268 236 657 659 256 642 643 680 269 283	jungle:35 azalea:30 dark_oak:20 oak:15
+bush	CN MN			709 724 728 740 767 827 843 726 734 761 808 824 808 824 825 826 827	oak:60 acacia:40
+bush	CN			697 702 704 705 706 750 754 759 762 763 765 768 770 835	spruce:60 azalea:40
+bush	IN PK AF			312 314 315 316 317 318 320	acacia:62 oak:26 mangrove:12
+bush	GB IE FR ES PT		43 -10.5 59 -1		azalea:45 oak:35 dark_oak:20
+bush	JP KR KP				azalea:40 oak:35 dark_oak:20 spruce:5
+bush	CN MN				oak:60 birch:20 azalea:20
+bush	IN PK BD NP BT LK MV AF MM TH LA KH VN MY SG BN ID PH TL				jungle:46 oak:20 azalea:18 dark_oak:16
+bush	ES PT IT GR CY MT FR				oak:35 dark_oak:30 azalea:25 jungle:10
+bush	SE NO FI IS				spruce:45 birch:40 oak:15
+bush	AU				acacia:50 oak:20 azalea:20 dark_oak:10
+bush	NZ				dark_oak:35 azalea:35 oak:30
+crop	IN		23.8 74 32.6 88		wheat:54 cane:14 rapeseed:9 maize:9 potatoes:9 fallow:5
+crop	TR		40.6 40 41.55 41.6		tea:85 maize:10 potatoes:5
+crop	TR		36.6 34.8 37.7 40.5		wheat:34 potatoes:34 maize:16 fallow:16
+crop	EG		24 31.2 27 33.4		cane:30 wheat:34 clover:20 maize:16
+crop	US		38 -98.5 46.5 -81		maize:50 potatoes:45 wheat:4 fallow:1
+crop	US		33 -105 49 -98.5;45 -120 48.5 -104		wheat:58 maize:17 potatoes:8 sunflowers:3 rapeseed:3 fallow:11
+crop	CA		49 -120 60 -95		wheat:53 rapeseed:32 potatoes:14 maize:1
+crop	CA		41.6 -95 50 -52		potatoes:44 maize:34 wheat:20 carrots:2
+crop	AU		-28.6 145.2 -16 153.6		cane:88 carrots:6 potatoes:6
+crop	JP		41.35 139.3 45.6 146		grass:45 wheat:18 potatoes:14 beetroots:8 maize:10 carrots:5
+crop	CN			669 673 693 715 741 746	maize:58 wheat:17 potatoes:22 sunflowers:3
+crop	CN			236 657 659	wheat:64 rapeseed:12 potatoes:8 carrots:8 tea:5 maize:3
+crop	CN			256 642 643 680	wheat:38 maize:28 rapeseed:10 potatoes:14 tea:6 carrots:4
+crop	CN			232 267 268	wheat:48 cane:17 carrots:12 potatoes:10 beetroots:8 tea:5
+crop	CN			709 724 728 740 767 827 843 726 734 761 808 824	cotton:34 wheat:24 maize:26 sunflowers:6 potatoes:10
+crop	CN			697 702 704 705 706 750 754 759 762 763 765 768 770 835	wheat:70 rapeseed:18 potatoes:12
+crop	IN			312 314 317 318	wheat:10 maize:34 potatoes:26 rapeseed:8 fallow:22
+crop	IR		36.3 48.8 37.6 54		grass:65 tea:10 wheat:10 potatoes:8 carrots:7
+crop	US		30.8 -92 37 -75;29.5 -94 36.5 -88		potatoes:36 cotton:26 maize:22 wheat:14 cane:2
+crop	US		34.9 -122 40 -118.6		wheat:26 carrots:22 potatoes:14 beetroots:10 maize:12 cotton:8 fallow:8
+crop	MR NE TD SD				maize:61 potatoes:22 fallow:12 rice:2 carrots:3
+crop	ML BF				maize:61 potatoes:14 cotton:9 rice:8 fallow:8
+crop	SN GM				maize:50 potatoes:32 rice:10 carrots:3 fallow:5
+crop	GN GW SL LR				rice:46 banana:25 potatoes:9 maize:9 fallow:11
+crop	CM CF CG GA GQ CD ST				banana:58 maize:20 potatoes:12 rice:3 fallow:7
+crop	UG RW BI				banana:44 potatoes:32 maize:16 tea:6 fallow:2
+crop	ET ER				wheat:48 maize:31 potatoes:12 banana:3 tea:4 fallow:2
+crop	KE TZ				maize:53 potatoes:17 banana:14 rice:4 tea:4 bushes:1 fallow:7
+crop	MW ZM ZW MZ AO				maize:57 banana:17 potatoes:15 cotton:3 cane:1 fallow:7
+crop	ZA				maize:42 fallow:19 wheat:14 sunflowers:10 potatoes:8 cane:5 carrots:2
+crop	LS SZ				maize:68 wheat:6 cane:6 fallow:20
+crop	NA BW				maize:66 potatoes:8 fallow:26
+crop	SO DJ SS				maize:78 potatoes:6 banana:2 fallow:14
+crop	MG KM				rice:56 banana:24 maize:7 potatoes:4 fallow:9
+crop	MU RE SC YT CV				cane:88 carrots:8 fallow:4
+crop	JP				wheat:70 potatoes:12 carrots:10 beetroots:5 tea:3
+crop	KR				wheat:65 potatoes:15 carrots:12 beetroots:8
+crop	KP				wheat:45 maize:42 potatoes:10 carrots:3
+crop	CN				maize:46 wheat:38 potatoes:8 carrots:6 sunflowers:2
+crop	TW				wheat:55 carrots:15 potatoes:12 beetroots:8 cane:7 tea:3
+crop	MN				wheat:82 rapeseed:8 potatoes:3 fallow:7
+crop	IN				wheat:14 potatoes:34 maize:20 cane:9 cotton:10 fallow:13
+crop	PK				wheat:58 cotton:14 maize:10 cane:9 carrots:4 fallow:5
+crop	BD				maize:20 potatoes:26 wheat:14 rapeseed:12 carrots:18 cane:10
+crop	NP BT				maize:46 wheat:26 potatoes:18 rapeseed:5 carrots:5
+crop	LK MV				carrots:34 maize:26 potatoes:26 fallow:14
+crop	AF				wheat:66 potatoes:12 carrots:8 fallow:14
+crop	MM				potatoes:44 maize:20 sunflowers:8 cane:8 fallow:20
+crop	TH KH LA				maize:52 cane:32 potatoes:8 carrots:8
+crop	VN				maize:52 carrots:20 potatoes:14 cane:14
+crop	ID TL				maize:60 potatoes:16 carrots:14 cane:10
+crop	PH				maize:62 cane:18 carrots:12 potatoes:8
+crop	MY SG BN				carrots:60 maize:25 cane:15
+crop	RO				wheat:40 maize:30 sunflowers:17 rapeseed:7 potatoes:2 carrots:2 fallow:2
+crop	MD				wheat:38 maize:28 sunflowers:25 rapeseed:4 beetroots:2 potatoes:1 fallow:2
+crop	BG				wheat:50 maize:15 sunflowers:30 rapeseed:3 fallow:2
+crop	RS HR BA SI				wheat:30 maize:45 sunflowers:10 potatoes:5 beetroots:4 carrots:3 fallow:3
+crop	UA				wheat:38 maize:25 sunflowers:30 beetroots:2 potatoes:3 fallow:2
+crop	BY				wheat:55 maize:18 rapeseed:10 potatoes:9 beetroots:5 fallow:3
+crop	RU				wheat:65 sunflowers:15 maize:5 rapeseed:4 potatoes:3 beetroots:3 fallow:5
+crop	GR AL MK XK ME				wheat:50 maize:22 carrots:7 potatoes:7 sunflowers:4 fallow:10
+crop	GE AM AZ				wheat:48 maize:25 potatoes:12 carrots:5 sunflowers:3 fallow:7
+crop	KZ				wheat:80 sunflowers:8 rapeseed:2 potatoes:2 fallow:8
+crop	KG				wheat:50 maize:18 potatoes:14 beetroots:6 carrots:4 fallow:8
+crop	UZ TJ TM				wheat:42 cotton:36 maize:5 carrots:4 potatoes:4 pumpkins:2 fallow:7
+crop	DE				wheat:51 maize:28 rapeseed:13 sunflowers:1 potatoes:3 beetroots:4
+crop	FR				wheat:56 maize:21 rapeseed:12 sunflowers:7 potatoes:2 beetroots:3
+crop	IE				wheat:82 maize:9 rapeseed:7 potatoes:3
+crop	NL				wheat:28 maize:34 potatoes:26 beetroots:12
+crop	BE				wheat:40 maize:37 rapeseed:2 potatoes:15 beetroots:7
+crop	DK				wheat:69 maize:12 rapeseed:13 potatoes:5 beetroots:2
+crop	SE				wheat:78 maize:4 rapeseed:12 potatoes:3 beetroots:2
+crop	FI				wheat:83 rapeseed:11 potatoes:3 beetroots:3
+crop	ES				wheat:76 maize:8 rapeseed:1 sunflowers:13 potatoes:1
+crop	PT				wheat:10 maize:80 sunflowers:1 potatoes:9
+crop	IT				wheat:63 maize:30 rapeseed:1 sunflowers:4 potatoes:2 beetroots:1
+crop	GR				wheat:56 maize:31 rapeseed:1 sunflowers:11 potatoes:2
+crop	AT				wheat:49 maize:39 rapeseed:3 sunflowers:4 potatoes:3 beetroots:3
+crop	MX				maize:65 cane:8 wheat:7 tea:2 banana:2 potatoes:2 carrots:4 grass:8
+crop	GT				maize:45 banana:16 cane:15 tea:11 potatoes:2 carrots:4 grass:8
+crop	BZ				maize:35 cane:33 potatoes:12 rice:4 banana:4 carrots:4 grass:8
+crop	HN				maize:33 tea:30 banana:18 cane:7 carrots:4 grass:8
+crop	SV				maize:51 cane:28 tea:8 carrots:4 grass:8
+crop	NI				maize:40 tea:25 cane:16 banana:8 carrots:4 grass:8
+crop	CR				banana:42 tea:21 cane:18 rice:4 bushes:2 carrots:4 grass:8
+crop	PA				rice:40 banana:17 cane:15 maize:12 tea:4 carrots:4 grass:8
+crop	CU				cane:42 bushes:20 maize:17 rice:5 tea:2 banana:2 carrots:4 grass:8
+crop	DO				rice:33 banana:29 cane:13 tea:5 maize:4 bushes:4 carrots:4 grass:8
+crop	HT				maize:55 bushes:16 rice:8 cane:6 banana:3 carrots:4 grass:8
+crop	JM				tea:30 cane:26 banana:19 bushes:7 potatoes:3 maize:2 carrots:4 grass:8
+crop	PR				banana:63 tea:12 rice:12 carrots:4 grass:8
+crop	TT				tea:44 banana:28 rice:8 bushes:8 carrots:4 grass:8
+crop	BS				cane:55 banana:20 maize:9 bushes:4 carrots:4 grass:8
+crop	BB				cane:82 bushes:3 banana:3 carrots:4 grass:8
+crop	GD				banana:68 cane:13 maize:7 carrots:4 grass:8
+crop	CO				tea:24 banana:20 rice:15 cane:12 maize:10 potatoes:6 bushes:2 carrots:4 grass:8
+crop	VE				maize:55 rice:10 tea:5 cane:4 banana:8 bushes:3 potatoes:3 carrots:4 grass:8
+crop	GY				rice:83 bushes:3 cane:2 carrots:4 grass:8
+crop	SR				rice:85 cane:3 carrots:4 grass:8
+crop	GF				bushes:62 banana:21 rice:5 carrots:4 grass:8
+crop	EC				banana:53 rice:15 maize:15 cane:5 carrots:4 grass:8
+crop	PE				rice:23 maize:13 tea:12 potatoes:11 banana:14 cane:6 wheat:4 bushes:4 carrots:4 grass:8
+crop	BO				potatoes:49 maize:19 cane:7 sunflowers:5 wheat:5 rice:4 carrots:4 grass:8
+crop	BR				potatoes:49 maize:20 cane:11 wheat:3 rice:2 tea:2 bushes:2 carrots:4 grass:8
+crop	PY				potatoes:62 maize:13 wheat:4 bushes:4 rice:3 cane:2 carrots:4 grass:8
+crop	UY				potatoes:44 wheat:29 rice:11 maize:4 carrots:4 grass:8
+crop	AR				potatoes:42 maize:21 wheat:20 sunflowers:5 carrots:4 grass:8
+crop	CL				wheat:57 potatoes:15 maize:11 rice:5 carrots:4 grass:8
+crop	TR				wheat:56 sunflowers:6 potatoes:4 carrots:1 beetroots:5 maize:6 fallow:22
+crop	IR				wheat:58 potatoes:8 carrots:3 beetroots:4 sunflowers:2 fallow:25
+crop	IQ SY				wheat:62 maize:6 potatoes:8 carrots:4 fallow:20
+crop	CY LB IL PS JO				wheat:40 potatoes:18 carrots:14 beetroots:3 maize:5 fallow:20
+crop	EG				wheat:34 clover:24 maize:18 grass:12 potatoes:8 cane:4
+crop	KW SA BH QA AE OM				clover:55 wheat:30 potatoes:8 fallow:7
+crop	YE				maize:52 wheat:18 tea:12 fallow:18
+crop	MA DZ TN LY				wheat:60 clover:6 potatoes:6 carrots:3 fallow:25
+crop	US				maize:37 potatoes:35 wheat:19 cotton:4 sunflowers:1 fallow:4
+crop	CA				wheat:48 rapeseed:29 potatoes:18 maize:5
+crop	AU				wheat:78 rapeseed:12 potatoes:6 cotton:2 maize:1 cane:1
+crop	NZ				grass:72 wheat:16 maize:3 potatoes:4 carrots:3 beetroots:2
+crop	FJ				cane:62 potatoes:18 carrots:12 fallow:8
+crop	WS TO VU SB PG NC PF FM GU MP PW CK NU NR AS WF				potatoes:60 carrots:18 maize:10 fallow:12
+garden	US CA		39 -80 47.5 -66.9;37 -97 49 -80;37 -110 49 -97;49 -120 60 -95;41.6 -95 50 -52;42 -125 51 -120.5		oxeye_daisy:18 allium:16 rose_bush:14 peony:10 lilac:8 pink_tulip:8 orange_tulip:7 red_tulip:7 azure_bluet:6 sunflower:6
+garden	US		30.8 -92 37 -75;25.8 -104 36.6 -92;24.4 -87.7 30.8 -79.8		rose_bush:20 flowering_azalea:22 allium:14 orange_tulip:14 poppy:12 oxeye_daisy:8 peony:10
+garden	US		32.4 -121 35.2 -116.5;36.5 -123.2 38.6 -121.5;31.2 -116.5 37 -106		orange_tulip:26 allium:24 cornflower:14 poppy:16 dandelion:12 flowering_azalea:8
+garden	FJ WS TO VU SB PG NC PF KI FM GU MP PW MH TV CK NU NR AS TK WF US		18.5 -161 22.6 -154.5;-28 130 21 180;-28 -180 -4 -130		flowering_azalea:34 poppy:22 orange_tulip:16 rose_bush:12 large_fern:16
+garden	MR SN GM ML BF NE TD SD CV GN GW SL LR CI GH TG BJ NG CM CF CG GA GQ CD ST ER DJ SO ET SS UG RW BI KE TZ MW ZM ZW MZ AO NA BW MG KM MU SC RE YT				flowering_azalea:24 rose_bush:16 orange_tulip:14 allium:10 azalea:12 poppy:12 sunflower:6 dandelion:6
+garden	ZA LS SZ				allium:24 rose_bush:20 orange_tulip:14 azalea:14 flowering_azalea:12 oxeye_daisy:10 poppy:6
+garden	JP				allium:25 azure_bluet:12 rose_bush:15 cornflower:12 peony:10 lily_of_the_valley:10 white_tulip:8 pink_tulip:8
+garden	KR KP				peony:25 pink_tulip:25 rose_bush:20 oxeye_daisy:15 allium:15
+garden	CN				rose_bush:32 peony:28 lilac:12 oxeye_daisy:10 orange_tulip:8 pink_tulip:10
+garden	TW				rose_bush:35 orange_tulip:20 allium:15 blue_orchid:15 oxeye_daisy:15
+garden	MN				oxeye_daisy:35 dandelion:15 orange_tulip:25 cornflower:25
+garden	IN PK NP BD				orange_tulip:26 rose_bush:22 dandelion:14 poppy:10 pink_tulip:8 allium:8 azure_bluet:6 sunflower:6
+garden	LK MV MM TH LA KH VN MY SG BN ID PH TL				rose_bush:28 orange_tulip:18 blue_orchid:8 pink_tulip:14 poppy:12 azure_bluet:12 allium:8
+garden	RO MD BG RS BA ME HR SI MK XK				rose_bush:28 peony:14 red_tulip:14 oxeye_daisy:14 sunflower:8 lilac:10 pink_tulip:12
+garden	UA BY RU				lilac:20 peony:18 rose_bush:14 oxeye_daisy:16 red_tulip:14 sunflower:10 allium:8
+garden	GE AM AZ GR AL				rose_bush:45 red_tulip:15 oxeye_daisy:15 allium:10 pink_tulip:15
+garden	KZ KG UZ TJ TM				rose_bush:40 red_tulip:30 oxeye_daisy:15 sunflower:15
+garden	GB IE				rose_bush:22 peony:14 lilac:10 allium:14 oxeye_daisy:14 cornflower:10 poppy:8 pink_tulip:8
+garden	NL BE DE AT CH DK LU LI FR				red_tulip:12 white_tulip:10 pink_tulip:10 orange_tulip:8 rose_bush:18 oxeye_daisy:12 allium:10 peony:12 cornflower:8
+garden	SE NO FI IS FO				oxeye_daisy:26 peony:16 rose_bush:16 lilac:16 allium:14 cornflower:12
+garden	ES PT IT GR CY MT				rose_bush:26 poppy:20 allium:18 azure_bluet:14 orange_tulip:10 oxeye_daisy:12
+garden	MX GT BZ HN SV NI CR PA CU DO HT JM PR TT BS BB GD CO VE GY SR GF EC BR PY				poppy:22 rose_bush:22 orange_tulip:16 peony:12 allium:8 dandelion:8 pink_petals:7 large_fern:5
+garden	PE BO				poppy:30 rose_bush:25 dandelion:15 oxeye_daisy:15 allium:15
+garden	AR UY CL				rose_bush:30 allium:22 oxeye_daisy:15 poppy:13 pink_petals:10 lilac:10
+garden	TR				rose_bush:30 red_tulip:14 pink_tulip:8 white_tulip:6 orange_tulip:6 oxeye_daisy:12 poppy:8 peony:8 lilac:8
+garden	IR				rose_bush:40 red_tulip:12 oxeye_daisy:12 orange_tulip:8 white_tulip:8 cornflower:10 lilac:10
+garden	CY SY LB IL PS JO				rose_bush:35 flowering_azalea:25 oxeye_daisy:15 poppy:10 allium:8 dandelion:7
+garden	IQ KW SA BH QA AE OM YE EG EH				flowering_azalea:45 rose_bush:20 pink_tulip:12 white_tulip:12 orange_tulip:11
+garden	MA DZ TN LY				flowering_azalea:40 rose_bush:30 oxeye_daisy:12 poppy:8 orange_tulip:10
+garden	AU				poppy:22 allium:14 flowering_azalea:16 dandelion:14 rose_bush:10 orange_tulip:12 oxeye_daisy:6 fern:6
+garden	NZ				fern:20 rose_bush:16 oxeye_daisy:16 allium:14 azure_bluet:12 large_fern:10 flowering_azalea:12
+hedge	US		30.8 -92 37 -75;25.8 -104 36.6 -92;24.4 -87.7 30.8 -79.8		azalea:35 flowering_azalea:15 dark_oak:30 oak:20
+hedge	US		32.4 -121 35.2 -116.5;36.5 -123.2 38.6 -121.5;31.2 -116.5 37 -106		oak:30 flowering_azalea:25 dark_oak:25 azalea:20
+hedge	US CA		42 -125 51 -120.5		spruce:50 dark_oak:25 oak:15 flowering_azalea:10
+hedge	FJ WS TO VU SB PG NC PF KI FM GU MP PW MH TV CK NU NR AS TK WF US		18.5 -161 22.6 -154.5;-28 130 21 180;-28 -180 -4 -130		jungle:35 flowering_azalea:35 azalea:30
+hedge	CN			232 267 268 256 642 643 680	jungle:40 azalea:25 oak:20 flowering_azalea:15
+hedge	US		39 -80 47.5 -66.9;37 -97 49 -80;37 -110 49 -97		spruce:35 dark_oak:30 oak:25 azalea:10
+hedge	CA		49 -120 60 -95;41.6 -95 50 -52		spruce:50 oak:35 azalea:15
+hedge	KE UG TZ RW BI				azalea:34 dark_oak:26 spruce:14 flowering_azalea:16 cherry:4 jungle:6
+hedge	MR SN GM ML BF NE TD SD				azalea:38 acacia:20 flowering_azalea:10
+hedge	GN GW SL LR CI GH TG BJ NG CM CF CG GA GQ CD ST				jungle:42 azalea:18 flowering_azalea:28 dark_oak:12
+hedge	ER DJ SO ET SS				azalea:28 acacia:22 spruce:8 flowering_azalea:8
+hedge	NA BW				acacia:34 flowering_azalea:20 azalea:8
+hedge	ZA LS SZ				dark_oak:34 azalea:24 oak:18 flowering_azalea:18 spruce:6
+hedge	MW ZM ZW MZ AO MG KM MU SC RE YT CV				jungle:28 flowering_azalea:28 azalea:28 dark_oak:16
+hedge	JP				oak:35 azalea:30 dark_oak:15 spruce:15 flowering_azalea:5
+hedge	KR KP				spruce:35 oak:35 azalea:25 flowering_azalea:5
+hedge	CN				oak:50 azalea:20 spruce:20 dark_oak:7 flowering_azalea:3
+hedge	TW				jungle:45 azalea:30 oak:15 flowering_azalea:10
+hedge	MN				oak:75 birch:25
+hedge	IN PK BD NP LK				azalea:30 oak:26 jungle:18 flowering_azalea:18 cherry:8
+hedge	MM TH LA KH VN MY SG BN ID PH TL MV				jungle:28 azalea:26 flowering_azalea:26 oak:10 cherry:10
+hedge	BT AF				spruce:45 oak:35 azalea:20
+hedge	RO MD BG RS BA ME HR SI MK XK UA				oak:45 azalea:20 dark_oak:18 spruce:12 flowering_azalea:5
+hedge	BY RU				oak:45 birch:25 spruce:20 flowering_azalea:10
+hedge	GR AL GE AM AZ				dark_oak:35 azalea:30 oak:25 spruce:10
+hedge	KZ KG UZ TJ TM				oak:50 acacia:25 spruce:15 dark_oak:10
+hedge	GB IE				oak:50 dark_oak:20 azalea:15 spruce:15
+hedge	DE AT CH LI LU				spruce:42 azalea:25 oak:25 dark_oak:8
+hedge	NL BE DK				oak:60 azalea:18 spruce:14 dark_oak:8
+hedge	SE NO FI				oak:48 spruce:34 birch:18
+hedge	IS FO				birch:60 oak:40
+hedge	FR				spruce:35 azalea:30 oak:30 dark_oak:5
+hedge	ES PT IT GR CY MT				spruce:38 jungle:32 azalea:15 flowering_azalea:15
+hedge	MX GT BZ HN SV NI CR PA CU DO HT JM PR TT BS BB GD CO VE GY SR GF EC BR PY				jungle:45 azalea:30 flowering_azalea:25
+hedge	PE BO				azalea:45 oak:35 flowering_azalea:20
+hedge	AR UY CL				azalea:55 oak:40 flowering_azalea:5
+hedge	TR				oak:40 spruce:30 azalea:25 flowering_azalea:5
+hedge	IR				oak:45 azalea:35 spruce:20
+hedge	CY SY LB IL PS JO				spruce:40 azalea:35 oak:10 flowering_azalea:15
+hedge	IQ KW SA BH QA AE OM YE EG				azalea:75 flowering_azalea:25
+hedge	MA DZ TN LY EH				azalea:60 flowering_azalea:25 spruce:15
+hedge	AU				oak:30 dark_oak:25 azalea:25 flowering_azalea:20
+hedge	NZ				dark_oak:35 oak:30 azalea:25 spruce:10
+meadow	US		39 -80 47.5 -66.9;37 -97 49 -80;30.8 -92 37 -75		oxeye_daisy:30 dandelion:26 azure_bluet:20 allium:14 cornflower:10
+meadow	US CA		37 -110 49 -97;49 -120 60 -95;25.8 -104 36.6 -92		dandelion:36 oxeye_daisy:26 allium:20 azure_bluet:10 cornflower:8
+meadow	CA		41.6 -95 50 -52		oxeye_daisy:26 azure_bluet:26 dandelion:22 allium:18 lily_of_the_valley:8
+meadow	US CA		51 -180 71.6 -130;60 -141 84 -60		allium:45 azure_bluet:22 dandelion:16 cornflower:17
+meadow	CN			697 702 704 705 706 750 754 759 762 763 765 768 770 835	azure_bluet:35 dandelion:30 allium:15 cornflower:20
+meadow	US		32.4 -121 35.2 -116.5;36.5 -123.2 38.6 -121.5;35 -122 40.5 -118		orange_tulip:48 dandelion:22 cornflower:16 azure_bluet:14
+meadow	FJ WS TO VU SB PG NC PF KI FM GU MP PW MH TV CK NU NR AS TK WF US		18.5 -161 22.6 -154.5;-28 130 21 180;-28 -180 -4 -130		azure_bluet:40 dandelion:34 allium:26
+meadow	MR SN GM ML BF NE TD SD CV GN GW SL LR CI GH TG BJ NG CM CF CG GA GQ CD ST DJ SO SS UG RW BI KE TZ MW ZM ZW MZ AO SZ NA BW MG KM MU SC RE YT				dandelion:34 poppy:22 allium:18 azure_bluet:16 orange_tulip:10
+meadow	ZA LS				orange_tulip:28 oxeye_daisy:24 dandelion:20 allium:18 poppy:10
+meadow	ET ER				dandelion:58 azure_bluet:16 allium:16 poppy:10
+meadow	JP KR KP				dandelion:30 oxeye_daisy:25 azure_bluet:20 cornflower:10 pink_petals:10 allium:5
+meadow	CN TW				dandelion:35 azure_bluet:25 oxeye_daisy:20 pink_petals:10 wildflowers:10
+meadow	MN				oxeye_daisy:28 dandelion:25 allium:25 cornflower:12 azure_bluet:10
+meadow	IN PK BD NP BT LK MV AF MM TH LA KH VN MY SG BN ID PH TL				azure_bluet:34 dandelion:30 poppy:14 allium:12 oxeye_daisy:10
+meadow	RO MD BG RS BA ME HR SI MK XK UA BY				dandelion:26 poppy:22 oxeye_daisy:24 cornflower:16 azure_bluet:8 allium:4
+meadow	GR AL AZ AM				poppy:45 oxeye_daisy:20 dandelion:20 allium:15
+meadow	RU GE				dandelion:32 oxeye_daisy:28 cornflower:15 azure_bluet:15 allium:10
+meadow	KZ KG UZ TJ TM				red_tulip:35 poppy:30 orange_tulip:10 dandelion:15 allium:10
+meadow	GB IE NL BE LU DK				dandelion:34 oxeye_daisy:24 azure_bluet:20 poppy:10 cornflower:7 allium:5
+meadow	DE FR AT CH LI				dandelion:30 oxeye_daisy:24 poppy:16 cornflower:14 azure_bluet:10 allium:6
+meadow	SE NO FI IS FO				azure_bluet:32 oxeye_daisy:26 dandelion:24 allium:12 lily_of_the_valley:6
+meadow	ES PT IT GR CY MT				poppy:38 dandelion:30 oxeye_daisy:14 allium:12 azure_bluet:6
+meadow	AU				dandelion:44 oxeye_daisy:20 allium:20 azure_bluet:16
+meadow	NZ				dandelion:34 oxeye_daisy:28 azure_bluet:28 allium:10
+never	SG		1.15 103.6 1.48 104.1		armadillo:1 panda:1 polar_bear:1 wolf:1
+never	US		18.5 -161 22.6 -154.5		armadillo:1 panda:1 polar_bear:1 wolf:1
+never	MR SN GM ML BF NE TD SD CV GN GW SL LR CI GH TG BJ NG CM CF CG GA GQ CD ST ER DJ SO ET SS UG RW BI KE TZ MW ZM ZW MZ AO ZA LS SZ NA BW MG KM MU SC RE YT MN IN PK NP BT AF SG RO MD BG GR AL MK XK ME RS BA HR SI UA BY GE AM AZ KZ KG UZ TJ TM GB IE FR BE NL LU DE AT CH LI DK SE NO FI IS FO ES PT AD IT SM VA MT CY MC TR SY LB IL PS JO IQ IR KW SA BH QA AE OM YE EG LY TN DZ MA EH AU				armadillo:1 panda:1 polar_bear:1
+never	CN				armadillo:1 polar_bear:1
+never	TW KR KP JP BD LK MV MM TH LA KH VN MY BN ID PH TL CU DO HT JM PR BS BB NZ FJ WS TO VU SB PG NC PF KI FM GU MP PW MH TV CK NU NR AS TK WF				armadillo:1 panda:1 polar_bear:1 wolf:1
+never	RU CA				armadillo:1 panda:1
+never	MX				panda:1 polar_bear:1
+never	GT BZ HN SV NI CR PA TT GD CO VE GY SR GF EC PE BO BR PY UY AR CL				panda:1 polar_bear:1 wolf:1
+never	US				panda:1
+orchard	LK	600			coconut_palms:46 tea:28 walnut_trees:14 banana:12
+orchard	MV		-0.8 72.5 7.2 73.9		coconut_palms:90 banana:10
+orchard	ID		-11 105 -5.8 125.2		coconut_palms:52 walnut_trees:18 banana:20 cocoa:10
+orchard	IN		8 74 15.9 77		coconut_palms:50 walnut_trees:26 banana:12 coffee:12
+orchard	IN		24 88 28.5 97		tea:80 coconut_palms:14 banana:6
+orchard	MY				oil_palms:76 walnut_trees:19 coconut_palms:3 cocoa:2
+orchard	ID				oil_palms:60 walnut_trees:17 coconut_palms:15 cocoa:8
+orchard	BN				walnut_trees:50 banana:30 coconut_palms:20
+orchard	PH TL				coconut_palms:74 banana:14 walnut_trees:8 coffee:4
+orchard	TH				walnut_trees:78 oil_palms:16 coconut_palms:6
+orchard	VN LA KH				coffee:28 walnut_trees:52 banana:10 coconut_palms:10
+orchard	MM				walnut_trees:70 banana:15 coconut_palms:15
+orchard	IN PK BD NP				walnut_trees:54 banana:22 orange_trees:16 fruit_trees:8
+paddy	JP		41.35 139.3 45.6 146		water:15
+paddy	CN			669 673 693 715 741 746	water:17
+paddy	CN			236 657 659	water:62
+paddy	CN			256 642 643 680	water:35
+paddy	CN			232 267 268	water:48
+paddy	IN			312 314 317 318	water:3
+paddy	IN		23.8 74 32.6 84.5		water:45
+paddy	IN		19 81 27.9 97.4;8 79 19 85.5;8 74.7 12.8 77		water:68
+paddy	PK		30.8 72.5 32.9 75.4		water:28
+paddy	JP				water:58
+paddy	KR				water:55
+paddy	KP				water:35
+paddy	TW				water:50
+paddy	CN				water:3
+paddy	IN				water:10
+paddy	PK				water:10
+paddy	BD				water:80
+paddy	NP				water:42
+paddy	BT				water:38
+paddy	LK				water:72
+paddy	AF				water:8
+paddy	MM				water:58
+paddy	TH				water:62
+paddy	LA				water:62
+paddy	KH				water:78
+paddy	VN				water:80
+paddy	MY BN				water:82
+paddy	ID				water:62
+paddy	PH				water:56
+paddy	TL				water:28
+pasture	JP		41.35 139.3 45.6 146		cow:96 horse:4
+pasture	EG		24 30 31.6 33		cow:52 donkey:22 sheep:14 goat:12
+pasture	IQ		30.4 46.2 31.9 47.9		cow:85 sheep:10 donkey:5
+pasture	AU		-38.5 134 -29.5 150;-35 115.5 -29 120		sheep:62 cow:34 horse:2 goat:2
+pasture	AU		-26 113 -10.5 154		cow:98 horse:2
+pasture	MN			808 824 825 826 827	goat:54 sheep:31 camel:6 horse:6 cow:3
+pasture	CN			697 702 704 705 706 750 754 759 762 763 765 768 770 835	cow:50 sheep:38 goat:7 horse:4 donkey:1
+pasture	CN			726 734 761 808 824 709 724 728 740 767 827 843	sheep:62 goat:18 cow:14 horse:5 camel:1
+pasture	IR		36.3 48.8 37.6 54		cow:60 sheep:25 goat:10 horse:5
+pasture	TR		40.4 31 42.1 43.6		cow:75 sheep:17 goat:6 horse:2
+pasture	DZ TN LY EG MA		20 -8.7 32 29.5		camel:55 goat:30 sheep:15
+pasture	AO				cow:53 goat:38 sheep:9
+pasture	BJ				goat:40 cow:31 sheep:29
+pasture	BW				cow:49 goat:45 sheep:6
+pasture	BF				cow:30 sheep:29 goat:28 donkey:13
+pasture	BI				goat:64 cow:24 sheep:12
+pasture	CM				cow:41 goat:38 sheep:21
+pasture	CV				goat:57 donkey:20 cow:14 sheep:8 horse:1
+pasture	CF				goat:50 cow:46 sheep:4
+pasture	TD				goat:29 sheep:26 cow:25 donkey:9 camel:8 horse:3
+pasture	KM				goat:54 cow:27 sheep:11 donkey:8
+pasture	CG				cow:47 goat:38 sheep:15
+pasture	CD				goat:59 cow:28 sheep:13
+pasture	CI				goat:46 sheep:29 cow:25
+pasture	DJ				goat:37 sheep:34 cow:27 donkey:2
+pasture	GQ				sheep:73 goat:17 cow:10
+pasture	ER				cow:37 sheep:36 goat:27
+pasture	SZ				cow:53 goat:41 donkey:4 sheep:2
+pasture	ET				cow:37 goat:25 sheep:19 donkey:15 horse:3 camel:1
+pasture	GA				sheep:57 goat:31 cow:12
+pasture	GM				goat:34 cow:27 donkey:17 sheep:15 horse:7
+pasture	GH				goat:51 sheep:34 cow:15
+pasture	GN				cow:57 goat:23 sheep:20
+pasture	GW				cow:40 goat:38 sheep:22
+pasture	KE				goat:35 sheep:27 cow:25 camel:7 donkey:6
+pasture	LS				sheep:49 cow:18 goat:16 donkey:11 horse:6
+pasture	LR				goat:51 sheep:41 cow:8
+pasture	MG				cow:72 goat:19 sheep:9
+pasture	MW				goat:81 cow:16 sheep:3
+pasture	ML				goat:40 sheep:31 cow:20 donkey:5 horse:2 camel:2
+pasture	MR				sheep:47 goat:30 cow:10 camel:9 donkey:4
+pasture	MU				goat:69 sheep:16 cow:15
+pasture	MZ				goat:57 cow:38 sheep:3 donkey:2
+pasture	NA				cow:46 goat:23 sheep:23 donkey:6 horse:2
+pasture	NE				cow:34 goat:29 sheep:23 donkey:9 camel:4 horse:1
+pasture	NG				goat:52 sheep:31 cow:15 donkey:2
+pasture	RW				cow:49 goat:43 sheep:8
+pasture	ST				goat:55 sheep:28 cow:17
+pasture	SN				sheep:38 goat:28 cow:20 horse:8 donkey:6
+pasture	SC				goat:89 cow:11
+pasture	SL				sheep:36 goat:34 cow:30
+pasture	SO				goat:31 camel:31 sheep:22 cow:16
+pasture	ZA				sheep:50 cow:35 goat:12 horse:2 donkey:1
+pasture	SS				cow:34 goat:34 sheep:30 donkey:2
+pasture	SD				sheep:29 cow:26 goat:22 donkey:16 camel:5 horse:2
+pasture	TZ				cow:54 goat:34 sheep:12
+pasture	TG				goat:69 sheep:24 cow:7
+pasture	UG				cow:45 goat:44 sheep:11
+pasture	ZM				cow:53 goat:44 sheep:3
+pasture	ZW				cow:41 goat:41 donkey:13 sheep:5
+pasture	MN				sheep:41 goat:40 cow:9 horse:9 camel:1
+pasture	CN				cow:55 goat:35 sheep:10
+pasture	JP				cow:94 horse:3 goat:3
+pasture	KR KP				cow:75 goat:25
+pasture	TW				cow:70 goat:30
+pasture	RO				sheep:62 cow:24 goat:8 horse:5 donkey:1
+pasture	MD				sheep:60 cow:20 goat:17 horse:3
+pasture	BG MK XK				sheep:60 cow:22 goat:13 horse:3 donkey:2
+pasture	RS BA ME HR SI				sheep:52 cow:35 goat:9 horse:4
+pasture	GR				sheep:66 goat:25 cow:7 donkey:2
+pasture	AL				sheep:48 goat:30 cow:17 donkey:3 horse:2
+pasture	UA				cow:62 goat:18 sheep:15 horse:5
+pasture	BY				cow:88 horse:6 goat:4 sheep:2
+pasture	RU				cow:58 sheep:26 goat:10 horse:6
+pasture	GE				cow:60 sheep:30 goat:4 horse:6
+pasture	AM				cow:45 sheep:45 goat:5 horse:5
+pasture	AZ				sheep:62 cow:28 goat:6 horse:4
+pasture	KZ				sheep:50 cow:25 horse:19 goat:4 camel:2
+pasture	KG				sheep:55 cow:22 horse:17 goat:6
+pasture	UZ				sheep:50 cow:35 goat:10 horse:2 donkey:2 camel:1
+pasture	TJ				sheep:42 goat:28 cow:24 donkey:5 horse:1
+pasture	TM				sheep:65 goat:10 cow:13 camel:11 horse:1
+pasture	DE				cow:90 sheep:2 horse:8
+pasture	FR				cow:88 sheep:5 goat:1 horse:6
+pasture	IE				cow:85 sheep:7 horse:6 donkey:2
+pasture	NL				cow:89 sheep:2 horse:9
+pasture	BE				cow:91 sheep:1 horse:8
+pasture	DK				cow:90 sheep:1 horse:9
+pasture	SE				cow:85 sheep:3 horse:12
+pasture	FI				cow:90 sheep:2 horse:8
+pasture	ES				cow:70 sheep:20 goat:4 horse:4 donkey:2
+pasture	PT				cow:77 sheep:15 goat:2 horse:4 donkey:2
+pasture	IT				cow:81 sheep:12 goat:2 horse:3 donkey:2
+pasture	GR				cow:28 sheep:50 goat:18 horse:1 donkey:2
+pasture	AT				cow:90 sheep:3 goat:1 horse:6
+pasture	GB				cow:69 sheep:24 horse:7
+pasture	CY				cow:46 sheep:31 goat:19 horse:1 donkey:2
+pasture	CH LI				cow:83 sheep:8 goat:4 horse:5
+pasture	NO				sheep:52 cow:33 goat:8 horse:7
+pasture	IS FO				sheep:52 horse:30 cow:18
+pasture	MX				cow:55 sheep:13 goat:13 horse:9 donkey:5 mule:5
+pasture	GT				cow:83 sheep:12 horse:3 goat:2
+pasture	BZ				cow:78 sheep:13 horse:5 mule:4
+pasture	HN				cow:92 horse:6 mule:2
+pasture	SV				cow:86 horse:11 mule:3
+pasture	NI				cow:92 horse:6 mule:2
+pasture	CR				cow:89 horse:7 goat:4
+pasture	PA				cow:93 horse:7
+pasture	CU				cow:56 sheep:23 goat:11 horse:10
+pasture	DO				cow:73 horse:9 sheep:6 goat:5 donkey:4 mule:4
+pasture	HT				goat:41 cow:34 horse:11 sheep:7 donkey:4 mule:3
+pasture	JM				goat:77 cow:20 donkey:3
+pasture	PR				cow:93 sheep:5 horse:2
+pasture	TT				cow:55 sheep:20 goat:17 donkey:3 mule:3 horse:2
+pasture	BS				goat:67 sheep:29 cow:3
+pasture	BB				sheep:36 cow:32 goat:16 donkey:6 mule:6 horse:4
+pasture	GD				goat:61 sheep:23 cow:15 donkey:2
+pasture	CO				cow:89 sheep:5 goat:3 horse:3
+pasture	VE				cow:86 goat:6 sheep:3 horse:3 donkey:2
+pasture	GY				sheep:42 cow:32 goat:26
+pasture	SR				cow:73 sheep:16 goat:11
+pasture	GF				cow:73 sheep:16 goat:11
+pasture	EC				cow:85 sheep:11 horse:4
+pasture	PE				sheep:44 cow:23 llama:22 goat:7 horse:3 donkey:3
+pasture	BO				cow:45 sheep:30 llama:12 goat:9 donkey:3 horse:2
+pasture	BR				cow:85 sheep:8 goat:5 horse:2
+pasture	PY				cow:96 sheep:3 horse:2
+pasture	UY				cow:66 sheep:31 horse:2
+pasture	AR				cow:73 sheep:17 goat:6 horse:4
+pasture	CL				cow:55 sheep:32 goat:8 horse:5
+pasture	TR				sheep:45 goat:22 cow:28 donkey:2 horse:2
+pasture	CY				sheep:41 goat:32 cow:19 donkey:6 horse:2
+pasture	SY				sheep:60 goat:20 cow:13 camel:3 donkey:3
+pasture	LB				sheep:38 goat:34 cow:16 donkey:8 horse:3
+pasture	IL				sheep:34 goat:18 cow:37 camel:4 donkey:4 horse:3
+pasture	PS				sheep:56 goat:31 cow:13
+pasture	JO				sheep:54 goat:29 cow:9 camel:3 donkey:2
+pasture	IQ				sheep:40 goat:18 cow:24 camel:5 donkey:10 horse:3
+pasture	IR				sheep:46 goat:26 cow:15 camel:2 donkey:8 horse:2
+pasture	KW				sheep:52 goat:28 cow:11 camel:8 horse:2
+pasture	SA				sheep:46 goat:27 cow:7 camel:15 donkey:3 horse:2
+pasture	BH				sheep:46 goat:29 cow:15 camel:10
+pasture	QA				sheep:41 goat:28 cow:10 camel:15 horse:6
+pasture	AE				sheep:35 goat:37 cow:8 camel:19
+pasture	OM				sheep:22 goat:42 cow:18 camel:14 donkey:4
+pasture	YE				sheep:35 goat:34 cow:15 camel:7 donkey:9
+pasture	EG				sheep:22 goat:17 cow:32 camel:8 donkey:17 horse:5
+pasture	LY				sheep:50 goat:30 cow:8 camel:5 donkey:3 horse:4
+pasture	TN				sheep:45 goat:19 cow:13 camel:9 donkey:10 horse:4
+pasture	DZ				sheep:54 goat:22 cow:13 camel:7 donkey:2 horse:2
+pasture	MA				sheep:44 goat:24 cow:15 camel:3 donkey:10 horse:4
+pasture	EH				camel:55 goat:35 sheep:10
+pasture	US				cow:90 horse:8 goat:1 sheep:1
+pasture	CA				cow:94 horse:5 sheep:1
+pasture	AU				cow:62 sheep:34 horse:3 goat:1
+pasture	NZ				cow:58 sheep:39 horse:2 goat:1
+pasture	FJ WS TO VU SB PG NC PF FM GU MP PW CK NU NR AS WF				cow:72 goat:16 horse:12
+street	CO EC	1800			Sambucus:10 Pittosporum:9 Acacia:15 Tecoma:6 Eugenia:6 Fraxinus:8 Cupressus:7 Lafoensia:7 Eucalyptus:6 Ficus:10 Schinus:4 Prunus:3 Liquidambar:3 Yucca:3
+street	MX	1000			Fraxinus:20 Ficus:22 Ligustrum:15 Jacaranda:12 Schinus:7 Cupressus:8 Casuarina:5 Washingtonia:4 Phoenix:4 Ulmus:3
+street	PK		24.6 66.5 25.3 67.6		Conocarpus:62 Azadirachta:13 Ficus:9 Eucalyptus:8 Cocos:4 Peltophorum:4
+street	FR		46 -5 51.2 8.3		Platanus:37 Aesculus:17 Tilia:13 Styphnolobium:9 Acer:7 Celtis:4 Corylus:3 Fraxinus:3 Pyrus:3 Prunus:2
+street	ES		38 -1.5 42.5 3.4;38.6 1.1 40.2 4.4		Platanus:33 Celtis:17 Styphnolobium:7 Tipuana:7 Melia:6 Brachychiton:6 Washingtonia:5 Jacaranda:5 Ligustrum:4 Prunus:2 Citrus:6
+street	IT SM		43.8 6.6 47.1 13.9		Tilia:18 Celtis:16 Acer:15 Platanus:15 Fraxinus:11 Populus:6 Aesculus:5 Prunus:2 Cercis:5 Ulmus:4
+street	US		39 -80 47.5 -66.9		Platanus:16 Quercus:13 Acer:13 Gleditsia:12 Pyrus:11 Tilia:9 Prunus:4 Zelkova:5 Ginkgo:4 Styphnolobium:4 Fraxinus:3 Liquidambar:2 Ulmus:1
+street	US		37 -110 49 -97		Fraxinus:19 Acer:15 Gleditsia:13 Tilia:11 Pinus:9 Quercus:7 Ulmus:6 Celtis:6 Pyrus:5 Malus:5 Picea:5
+street	US		25.8 -104 36.6 -92		Quercus:40 Ulmus:24 Carya:11 Lagerstroemia:10 Juniperus:9 Celtis:7
+street	US		31.2 -116.5 37 -106		Prosopis:13 Ulmus:11 Quercus:11 Pinus:11 Parkinsonia:8 Pistacia:8 Fraxinus:8 Citrus:7 Washingtonia:6 Acacia:6 Olea:5 Cupressus:5
+street	US		32.4 -121 35.2 -116.5		Lagerstroemia:13 Washingtonia:12 Liquidambar:11 Magnolia:10 Ficus:8 Jacaranda:6 Platanus:5 Cinnamomum:5 Pinus:4 Cupressus:4 Fraxinus:4 Cupaniopsis:4 Ceratonia:3 Pyrus:3 Syagrus:3 Phoenix:3 Quercus:2
+street	US		36.5 -123.2 38.6 -121.5		Platanus:12 Prunus:5 Metrosideros:9 Lophostemon:9 Tristaniopsis:8 Pittosporum:7 Magnolia:7 Ficus:7 Arbutus:5 Olea:4 Acacia:4 Callistemon:4 Ginkgo:3 Corymbia:3 Pyrus:3 Ulmus:2 Cupressus:2
+street	US CA		42 -125 51 -120.5		Acer:29 Prunus:10 Quercus:6 Fraxinus:5 Carpinus:5 Tilia:5 Thuja:4 Fagus:4 Magnolia:3 Malus:3 Crataegus:3 Ulmus:2 Cornus:2 Aesculus:2 Pseudotsuga:2 Platanus:2 Pinus:1
+street	CA		49 -120 60 -95		Fraxinus:22 Ulmus:19 Picea:17 Populus:12 Malus:6 Tilia:5 Prunus:2 Acer:4 Pinus:4 Quercus:4 Syringa:2 Larix:1
+street	CN			236 657 659	Camphora:40 Platanus:28 Ginkgo:9 Koelreuteria:7 Metasequoia:6 Magnolia:4 Prunus:2 Salix:3
+street	IN		8 74.7 12.8 77;14.8 73.6 15.9 74.3		Samanea:30 Peltophorum:28 Cocos:14 Terminalia:12 Delonix:8 Swietenia:8
+street	IN		20.1 68.1 24.7 74.5;23.4 69.5 28 75		Azadirachta:56 Delonix:14 Polyalthia:10 Peltophorum:8 Ficus:7 Pongamia:5
+street	SG		1.15 103.6 1.48 104.1		Samanea:28 Pterocarpus:18 Khaya:12 Peltophorum:12 Fagraea:9 Syzygium:8 Terminalia:7 Adenanthera:6
+street	VN		17 102 23.5 108.2		Khaya:22 Dracontomelon:18 Lagerstroemia:18 Alstonia:12 Cassia:10 Delonix:10 Ficus:10
+street	FR		41.2 -1.8 46 9.7		Quercus:14 Platanus:22 Acer:14 Celtis:11 Fraxinus:10 Tilia:10 Robinia:7 Pinus:6 Prunus:3
+street	ES		36 -7.5 38 -0.6		Citrus:38 Platanus:14 Melia:9 Jacaranda:9 Celtis:9 Phoenix:7 Washingtonia:6 Brachychiton:4 Ligustrum:4
+street	IT VA		36 8 43.8 18.6		Pinus:24 Quercus:20 Platanus:19 Robinia:9 Tilia:6 Ligustrum:6 Citrus:5 Nerium:5 Cercis:3 Phoenix:3
+street	US		37 -97 49 -80		Acer:44 Gleditsia:13 Fraxinus:10 Ulmus:8 Tilia:8 Malus:6 Quercus:6 Picea:5
+street	US		30.8 -92 37 -75		Lagerstroemia:34 Quercus:30 Pinus:9 Acer:8 Magnolia:6 Platanus:5 Liquidambar:3 Prunus:2 Cornus:2
+street	CA		41.6 -95 50 -52		Acer:42 Gleditsia:11 Tilia:9 Picea:9 Fraxinus:7 Quercus:7 Ulmus:6 Malus:5 Aesculus:4
+street	AU		-39.2 141 -34.2 150		Eucalyptus:24 Platanus:14 Ulmus:11 Callistemon:9 Melaleuca:8 Corymbia:7 Lophostemon:6 Quercus:5 Pyrus:5 Acacia:4 Acer:4 Prunus:2
+street	NZ		-41.7 172.5 -34.3 178.7		Metrosideros:26 Cordyline:11 Sophora:11 Podocarpus:8 Prunus:4 Platanus:7 Quercus:6 Rhopalostylis:5 Phoenix:5 Betula:4 Magnolia:5 Araucaria:4
+street	US		18.5 -161 22.6 -154.5		Samanea:16 Cocos:14 Plumeria:13 Delonix:10 Ficus:10 Artocarpus:9 Roystonea:8 Hibiscus:7 Cassia:6 Pandanus:4 Aleurites:3
+street	JP		41.35 139.3 45.6 146		Sorbus:28 Prunus:9 Acer:17 Ginkgo:10 Betula:9 Ulmus:8 Tilia:5 Populus:5
+street	JP		23.9 122.8 28.6 131.5		Ficus:35 Bischofia:15 Delonix:8 Terminalia:10 Roystonea:10 Livistona:8 Camphora:6 Casuarina:8
+street	CN			669 673 693 715 741 746	Populus:32 Salix:16 Ulmus:17 Fraxinus:12 Ginkgo:6 Styphnolobium:5 Pinus:6 Picea:6
+street	CN			256 642 643 680	Ficus:26 Camphora:22 Ginkgo:18 Platanus:12 Koelreuteria:6 Magnolia:6 Metasequoia:5 Lagerstroemia:5
+street	CN			232 267 268	Ficus:38 Camphora:11 Mangifera:10 Bauhinia:9 Roystonea:8 Khaya:6 Bombax:5 Alstonia:5 Lagerstroemia:5 Delonix:3
+street	CN			709 724 728 740 767 827 843 726 734 761 808 824	Populus:42 Ulmus:22 Styphnolobium:10 Salix:10 Fraxinus:8 Elaeagnus:8
+street	CN			697 702 704 705 706 750 754 759 762 763 765 768 770 835	Salix:45 Populus:45 Ulmus:10
+street	IN		23.8 74 32.6 88		Azadirachta:20 Ficus:16 Alstonia:12 Syzygium:11 Terminalia:11 Cassia:10 Dalbergia:8 Polyalthia:7 Delonix:5
+street	IN		19 83 27.9 97.4		Peltophorum:15 Swietenia:13 Samanea:13 Ficus:12 Delonix:12 Polyalthia:10 Azadirachta:10 Alstonia:9 Lagerstroemia:6
+street	PK		23.6 61 28.5 71.2		Azadirachta:40 Conocarpus:20 Ziziphus:10 Ficus:10 Vachellia:10 Phoenix:10
+street	MV		-0.8 72.5 7.2 73.9		Cocos:35 Terminalia:20 Hibiscus:20 Ficus:15 Artocarpus:10
+street	ES		42.6 -9.4 43.9 -1.7		Platanus:30 Tilia:16 Acer:14 Aesculus:9 Liquidambar:6 Quercus:7 Betula:6 Prunus:3 Magnolia:6
+street	ES PT		27.5 -18.3 33.2 -13.3		Phoenix:30 Washingtonia:15 Ficus:18 Tipuana:10 Jacaranda:12 Metrosideros:8 Platanus:7
+street	TR		35.8 26 39.6 28.3;35.8 28.3 37.3 36.4		Washingtonia:18 Citrus:14 Morus:12 Schinus:12 Platanus:12 Melia:10 Phoenix:8 Ficus:8 Pinus:6
+street	IR		25 47.5 32.2 50.5;25 50.5 28.5 61.5		Conocarpus:30 Phoenix:25 Albizia:18 Ziziphus:15 Eucalyptus:12
+street	IQ		35.2 42.3 37.4 46.4		Platanus:20 Pinus:20 Eucalyptus:15 Morus:15 Olea:15 Melia:15
+street	SA		16.5 36 28.5 40.2		Phoenix:40 Washingtonia:15 Cocos:15 Ficus:15 Conocarpus:15
+street	OM		16.6 53.5 17.3 55.5		Cocos:45 Phoenix:20 Ficus:15 Delonix:10 Azadirachta:10
+street	DZ TN LY EG		20 -8.7 33.6 11.5;20 9.5 30 30		Phoenix:55 Tamarix:15 Vachellia:15 Ficus:15
+street	MA		27.6 -11 32.2 -4		Citrus:32 Phoenix:26 Washingtonia:12 Olea:10 Jacaranda:10 Brachychiton:10
+street	US		24.4 -87.7 30.8 -79.8		Quercus:30 Sabal:20 Lagerstroemia:12 Magnolia:9 Roystonea:8 Cocos:7 Phoenix:4 Taxodium:4 Delonix:4 Bursera:2
+street	CA US		60 -141 84 -60;51 -180 71.6 -130		Picea:45 Betula:30 Populus:25
+street	AU		-37.5 148 -28.5 154		Lophostemon:17 Callistemon:14 Eucalyptus:13 Jacaranda:12 Melaleuca:11 Platanus:10 Ficus:6 Corymbia:5 Brachychiton:4 Pyrus:4 Liquidambar:4
+street	AU		-28.5 138 -10 154		Ficus:12 Melaleuca:13 Lophostemon:12 Xanthostemon:11 Delonix:10 Callistemon:9 Jacaranda:8 Cupaniopsis:8 Harpullia:5 Eucalyptus:6 Livistona:3 Archontophoenix:3
+street	AU		-35.2 113 -27 129		Agonis:20 Eucalyptus:22 Corymbia:17 Callistemon:10 Melaleuca:9 Jacaranda:8 Platanus:7 Araucaria:4 Brachychiton:3
+street	AU		-38.1 129 -26 141		Eucalyptus:32 Jacaranda:13 Platanus:12 Callistemon:10 Melaleuca:7 Corymbia:7 Fraxinus:6 Pyrus:5 Ficus:4 Araucaria:4
+street	AU		-26 126 -10.5 138		Khaya:18 Delonix:16 Plumeria:14 Corymbia:12 Eucalyptus:12 Melaleuca:8 Ficus:8 Livistona:6 Cocos:6
+street	AU		-43.7 143.8 -39.5 148.6		Eucalyptus:22 Prunus:8 Betula:12 Acer:10 Quercus:9 Ulmus:8 Allocasuarina:8 Acacia:8 Cupressus:8
+street	NZ		-47.4 166.3 -40.4 174.4		Prunus:8 Betula:12 Quercus:11 Platanus:9 Tilia:8 Acer:8 Sophora:9 Cordyline:8 Fraxinus:7 Magnolia:5 Nothofagus:6
+street	SN GM				Khaya:40 Albizia:24 Vachellia:12 Cocos:12 Delonix:6 Terminalia:6
+street	ML BF				Khaya:38 Albizia:36 Terminalia:8 Mangifera:8 Delonix:10
+street	NE TD MR SD				Albizia:58 Balanites:14 Terminalia:10 Khaya:8 Delonix:5 Phoenix:5
+street	NG				Delonix:24 Terminalia:28 Albizia:18 Mangifera:14 Roystonea:8 Cupressus:8
+street	GH TG BJ CI				Mangifera:28 Terminalia:28 Albizia:22 Cocos:8 Khaya:6 Delonix:4 Cupressus:4
+street	GN GW SL LR				Mangifera:45 Terminalia:20 Ceiba:10 Khaya:10 Cocos:15
+street	CM CF CG GA GQ CD ST				Afzelia:24 Prunus:13 Mangifera:20 Terminalia:15 Delonix:8 Albizia:7
+street	ZM MW ZW				Jacaranda:48 Delonix:16 Mangifera:14 Senegalia:12 Khaya:10
+street	ET ER				Grevillea:42 Jacaranda:26 Phoenix:12 Cupressus:12 Podocarpus:8
+street	KE				Jacaranda:28 Grevillea:18 Delonix:8 Eucalyptus:10 Cupressus:6 Roystonea:6 Khaya:12 Vachellia:12
+street	UG RW BI				Jacaranda:26 Grevillea:20 Roystonea:18 Mangifera:12 Terminalia:14 Cupressus:10
+street	TZ MZ AO KM				Delonix:30 Mangifera:22 Terminalia:18 Cocos:16 Jacaranda:14
+street	ZA LS SZ				Jacaranda:32 Grevillea:20 Platanus:20 Combretum:10 Roystonea:6 Senegalia:12
+street	NA BW				Jacaranda:22 Vachellia:26 Phoenix:18 Delonix:14 Combretum:20
+street	MG				Jacaranda:45 Phoenix:15 Delonix:20 Eucalyptus:20
+street	MU SC RE YT CV				Terminalia:26 Delonix:26 Cocos:28 Casuarina:20
+street	SO DJ SS				Albizia:50 Balanites:20 Vachellia:20 Phoenix:10
+street	JP				Ginkgo:18 Prunus:9 Zelkova:16 Acer:16 Cornus:12 Camphora:9 Liquidambar:6 Ilex:5
+street	KR				Prunus:14 Ginkgo:18 Zelkova:14 Chionanthus:12 Acer:7 Platanus:6 Metasequoia:5 Pinus:5 Styphnolobium:3 Cornus:2
+street	KP				Populus:25 Ginkgo:20 Platanus:12 Robinia:15 Prunus:6 Salix:10 Pinus:5
+street	CN				Styphnolobium:36 Populus:17 Fraxinus:14 Ginkgo:10 Platanus:7 Ulmus:5 Salix:5 Ailanthus:4 Acer:2
+street	TW				Ficus:24 Camphora:18 Koelreuteria:14 Terminalia:12 Bischofia:10 Alstonia:6 Bombax:4 Roystonea:5 Liquidambar:4 Delonix:3
+street	MN				Populus:52 Ulmus:24 Larix:11 Picea:5 Pinus:5 Salix:3
+street	IN				Peltophorum:13 Samanea:13 Spathodea:11 Pongamia:10 Swietenia:8 Delonix:8 Bauhinia:8 Polyalthia:8 Millingtonia:7 Markhamia:7 Azadirachta:7
+street	PK				Dalbergia:24 Azadirachta:20 Morus:14 Syzygium:14 Eucalyptus:12 Alstonia:8 Ficus:8
+street	BD				Swietenia:24 Mangifera:20 Albizia:14 Cocos:12 Acacia:10 Ficus:10 Delonix:6 Polyalthia:4
+street	NP				Dalbergia:26 Ficus:18 Grevillea:14 Jacaranda:14 Cinnamomum:12 Callistemon:8 Lagerstroemia:8
+street	BT				Salix:40 Cupressus:30 Populus:20 Juglans:10
+street	LK				Samanea:26 Swietenia:16 Peltophorum:14 Tabebuia:12 Terminalia:12 Ficus:10 Cocos:10
+street	AF				Pinus:30 Robinia:20 Morus:20 Platanus:15 Populus:15
+street	MY BN				Samanea:26 Pterocarpus:20 Peltophorum:14 Swietenia:12 Mimusops:10 Lagerstroemia:8 Roystonea:6 Tabebuia:4
+street	TH				Pterocarpus:42 Samanea:7 Swietenia:7 Lagerstroemia:7 Peltophorum:7 Cassia:6 Polyalthia:6 Tabebuia:6 Alstonia:5 Mimusops:4 Ficus:3
+street	KH LA				Hopea:16 Samanea:16 Peltophorum:14 Delonix:14 Pterocarpus:12 Ficus:10 Tamarindus:10 Lagerstroemia:8
+street	MM				Samanea:28 Pterocarpus:20 Ficus:14 Delonix:12 Peltophorum:10 Polyalthia:8 Tamarindus:8
+street	VN				Dipterocarpus:24 Samanea:14 Khaya:14 Hopea:12 Lagerstroemia:10 Peltophorum:10 Tamarindus:8 Terminalia:8
+street	ID				Pterocarpus:28 Swietenia:18 Polyalthia:14 Samanea:12 Mimusops:10 Ficus:8 Terminalia:6 Cocos:4
+street	PH TL				Pterocarpus:24 Swietenia:20 Samanea:18 Delonix:12 Terminalia:10 Cocos:8 Ficus:8
+street	RO				Tilia:32 Fraxinus:20 Acer:28 Aesculus:10 Ulmus:10
+street	MD				Tilia:32 Acer:32 Aesculus:14 Juglans:10 Fraxinus:12
+street	BG MK XK				Fraxinus:23 Acer:33 Aesculus:14 Tilia:14 Populus:9 Quercus:7
+street	RS BA ME HR SI				Acer:40 Tilia:25 Aesculus:18 Fraxinus:17
+street	GR AL				Citrus:40 Ulmus:35 Olea:12 Cupressus:8 Pinus:5
+street	UA				Tilia:32 Aesculus:25 Populus:18 Acer:14 Fraxinus:11
+street	BY				Tilia:38 Acer:25 Betula:22 Sorbus:8 Aesculus:7
+street	RU				Tilia:35 Ulmus:12 Acer:15 Betula:18 Populus:15 Sorbus:5
+street	GE AM AZ				Acer:45 Pinus:25 Cupressus:12 Ulmus:10 Tilia:8
+street	KZ KG				Ulmus:42 Populus:25 Betula:10 Quercus:10 Acer:7 Picea:6
+street	UZ TJ TM				Acer:36 Ulmus:22 Populus:18 Pinus:14 Salix:10
+street	DE				Tilia:36 Acer:21 Quercus:10 Platanus:7 Aesculus:6 Robinia:5 Betula:5 Fraxinus:5 Prunus:2
+street	AT CH LI LU				Acer:26 Tilia:26 Aesculus:14 Platanus:12 Fraxinus:8 Quercus:6 Betula:4 Prunus:2
+street	NL				Quercus:26 Acer:12 Tilia:14 Betula:8 Fraxinus:8 Ulmus:8 Populus:6 Platanus:6 Alnus:5 Carpinus:4 Prunus:2
+street	BE				Acer:20 Tilia:19 Platanus:18 Carpinus:9 Aesculus:8 Fraxinus:8 Robinia:5 Prunus:2 Quercus:5 Ulmus:3
+street	DK NO				Tilia:48 Acer:10 Sorbus:13 Betula:9 Aesculus:6 Platanus:4 Ulmus:5 Prunus:2
+street	SE				Tilia:42 Sorbus:17 Betula:11 Acer:12 Aesculus:5 Ulmus:6 Prunus:4
+street	FI				Tilia:36 Betula:30 Sorbus:12 Acer:12 Populus:5 Quercus:5
+street	IS				Populus:40 Betula:25 Sorbus:22 Picea:13
+street	FO				Sorbus:50 Betula:30 Acer:20
+street	GB				Platanus:17 Acer:19 Tilia:18 Prunus:8 Betula:9 Sorbus:8 Fraxinus:6 Malus:3 Quercus:3
+street	IE				Tilia:24 Acer:24 Platanus:16 Betula:11 Prunus:6 Sorbus:8 Fraxinus:5
+street	ES				Platanus:27 Styphnolobium:15 Ulmus:12 Ligustrum:8 Robinia:8 Celtis:8 Acer:6 Melia:4 Catalpa:3 Aesculus:3 Pinus:6
+street	PT				Celtis:24 Tilia:18 Jacaranda:15 Platanus:17 Acer:9 Populus:7 Citrus:4 Melia:6
+street	GR CY				Citrus:32 Morus:16 Olea:9 Ligustrum:8 Platanus:6 Phoenix:6 Melia:6 Pinus:6 Nerium:6 Robinia:5
+street	MT				Nerium:25 Olea:18 Pinus:17 Ceratonia:14 Phoenix:14 Quercus:12
+street	AR				Fraxinus:46 Platanus:12 Melia:7 Tilia:8 Jacaranda:6 Tipuana:4 Ficus:7 Lagerstroemia:4 Ligustrum:6
+street	UY				Fraxinus:49 Melia:7 Catalpa:7 Nerium:4 Schinus:3 Salix:3 Lagerstroemia:3 Hibiscus:3 Handroanthus:3 Prunus:2 Platanus:9 Ligustrum:3 Acer:3
+street	CL				Liquidambar:18 Robinia:18 Acer:14 Prunus:7 Platanus:14 Ligustrum:8 Fraxinus:6 Quillaja:4 Phoenix:4
+street	CO EC VE				Ficus:18 Mangifera:16 Tabebuia:14 Terminalia:12 Roystonea:10 Delonix:8 Samanea:8 Cocos:6 Azadirachta:8
+street	BR				Ficus:22 Mangifera:14 Terminalia:14 Cenostigma:12 Handroanthus:9 Delonix:6 Tipuana:6 Lagerstroemia:6 Syagrus:6 Azadirachta:5
+street	MX GT BZ HN SV NI CR PA				Ficus:22 Mangifera:12 Tabebuia:16 Delonix:10 Terminalia:12 Cocos:10 Roystonea:6 Enterolobium:5 Azadirachta:7
+street	CU				Ficus:42 Calophyllum:22 Tabebuia:12 Roystonea:12 Delonix:6 Terminalia:6
+street	DO HT JM PR TT BS BB GD				Swietenia:16 Mangifera:18 Terminalia:14 Delonix:12 Cocos:14 Roystonea:10 Ficus:10 Tabebuia:6
+street	PE BO				Ficus:22 Schinus:18 Delonix:8 Fraxinus:8 Tecoma:8 Roystonea:8 Phoenix:6 Eucalyptus:10 Cupressus:12
+street	PY GY SR GF				Mangifera:25 Handroanthus:25 Jacaranda:10 Delonix:12 Ficus:10 Terminalia:10 Roystonea:8
+street	TR				Platanus:18 Robinia:18 Acer:14 Fraxinus:14 Aesculus:12 Tilia:12 Pinus:6
+street	CY				Ficus:16 Melia:14 Citrus:12 Olea:12 Cupressus:10 Washingtonia:10 Jacaranda:10 Morus:8 Eucalyptus:8
+street	IR				Platanus:30 Morus:20 Fraxinus:16 Pinus:14 Ulmus:10 Robinia:10
+street	IQ				Conocarpus:40 Phoenix:20 Albizia:15 Eucalyptus:15 Ziziphus:10
+street	SY LB JO PS				Cupressus:18 Pinus:16 Ficus:14 Melia:14 Olea:12 Robinia:8 Washingtonia:8 Jacaranda:6 Eucalyptus:4
+street	IL				Ficus:26 Delonix:12 Jacaranda:12 Washingtonia:10 Pinus:10 Cupressus:10 Phoenix:8 Olea:6 Tipuana:6
+street	SA				Phoenix:34 Vachellia:20 Ziziphus:18 Conocarpus:12 Prosopis:8 Albizia:8
+street	AE QA BH				Phoenix:38 Prosopis:14 Ziziphus:12 Washingtonia:10 Conocarpus:10 Delonix:8 Azadirachta:8
+street	KW				Conocarpus:35 Phoenix:28 Ziziphus:16 Vachellia:10 Prosopis:6 Tamarix:5
+street	OM				Phoenix:38 Azadirachta:18 Ziziphus:14 Prosopis:12 Vachellia:10 Delonix:8
+street	YE				Azadirachta:25 Ficus:20 Vachellia:20 Ziziphus:15 Phoenix:10 Schinus:10
+street	EG				Ficus:42 Delonix:14 Phoenix:14 Albizia:10 Washingtonia:8 Casuarina:6 Eucalyptus:6
+street	LY				Ficus:35 Phoenix:22 Washingtonia:13 Eucalyptus:12 Casuarina:10 Olea:8
+street	TN				Ficus:42 Jacaranda:12 Citrus:12 Washingtonia:10 Phoenix:10 Olea:8 Eucalyptus:6
+street	DZ				Ficus:48 Platanus:18 Washingtonia:10 Phoenix:8 Melia:6 Fraxinus:5 Robinia:5
+street	MA				Ficus:40 Washingtonia:16 Phoenix:14 Citrus:12 Jacaranda:8 Schinus:5 Tipuana:5
+street	EH				Phoenix:50 Ficus:25 Tamarix:15 Vachellia:10
+street	FJ WS TO VU SB PG NC PF FM GU MP PW CK NU NR AS WF				Cocos:30 Delonix:14 Artocarpus:13 Plumeria:13 Mangifera:11 Samanea:6 Terminalia:6 Casuarina:4 Pandanus:3
+street	KI MH TV TK				Cocos:66 Artocarpus:14 Pandanus:14 Calophyllum:6
+turtles	IN		20.4 86.7 20.8 87.1;19.25 84.9 19.5 85.3		turtle:100
+turtles	US		25 -82.9 32.5 -79.5;18.5 -161 22.6 -154.5		turtle:100
+turtles	AU		-25 113 -9 154		turtle:100
+turtles	JP		24 122.8 30.5 142.5		turtle:100
+turtles	TW		23.3 119.3 23.45 119.6;21.95 121.45 22.15 121.65;22.3 120.33 22.37 120.41		turtle:100
+turtles	CN		22.5 114.85 22.6 114.95		turtle:100
+turtles	LK BD		5.9 79.8 6.6 81.9;20.5 92.1 21.5 92.4		turtle:100
+turtles	MV		-0.8 72.5 7.2 73.9		turtle:100
+turtles	TR CY		34.5 28 37 36.2		turtle:100
+turtles	OM		20 58.5 22.7 59.9		turtle:100
+turtles	MY PH ID PK		6 117.9 6.4 118.4;4 103.2 5.9 103.6;1.9 118 2.4 118.9;24.8 66.7 24.95 66.95		turtle:100
+turtles	GR CY				turtle:100
+turtles	IT ES FR PT GB IE NL BE DE DK SE FI NO IS				none:100
+turtles	LY EG LB IL				turtle:100
+turtles	FJ WS TO VU SB PG NC PF KI FM GU MP PW MH TV CK NU NR AS TK WF				turtle:100
+wetland	JP KR KP CN TW				cornflower:35 oxeye_daisy:25 dandelion:25 azure_bluet:15
+wetland	IN PK BD NP BT LK MV AF MM TH LA KH VN MY SG BN ID PH TL				azure_bluet:40 dandelion:30 allium:30
+yard	IN		21.9 89.7 29.5 97.4		cow:24 pig:18 goat:14 chicken:44
+yard	IN		22 68.1 30.2 75.5		cow:26 goat:32 sheep:14 camel:4 donkey:3 chicken:20 horse:1
+yard	IN		12.5 74.5 19.9 84.8		cow:22 goat:18 sheep:26 chicken:34
+yard	ID		-8.9 114.4 -8 115.75;-11 118.9 -8 125.2;1.7 98.2 3.3 99.6;0.8 124.2 1.8 125.3;-3.3 119.5 -2.7 120.1;-9.2 130.9 -0.3 141		pig:24 cow:20 goat:7 horse:3 chicken:46
+yard	CN			697 702 704 705 706 750 754 759 762 763 765 768 770 835	cow:50 sheep:40 donkey:5 chicken:5
+yard	IN		8 74.7 12.5 77		cow:22 goat:20 chicken:58
+yard	MV		-0.8 72.5 7.2 73.9		chicken:88 goat:12
+yard	SG		1.15 103.6 1.48 104.1		chicken:100
+yard	AO				chicken:45 goat:19 pig:13 wolf_tame:9 cat:6 cow:5 sheep:3
+yard	BJ				chicken:45 goat:22 sheep:10 wolf_tame:9 cat:6 pig:5 cow:3
+yard	BW				chicken:45 goat:30 wolf_tame:9 cow:7 cat:6 sheep:3
+yard	BF				chicken:45 goat:18 sheep:13 wolf_tame:9 cat:6 cow:4 donkey:3 pig:2
+yard	BI				chicken:45 goat:26 wolf_tame:9 pig:9 cat:6 sheep:3 cow:2
+yard	CM				chicken:45 goat:20 wolf_tame:9 sheep:8 pig:7 cat:6 cow:5
+yard	CV				chicken:45 goat:23 pig:11 wolf_tame:9 cat:6 donkey:3 sheep:2 cow:1
+yard	CF				chicken:45 goat:29 wolf_tame:9 cat:6 pig:5 cow:5 sheep:1
+yard	TD				chicken:45 goat:21 sheep:13 wolf_tame:9 cat:6 cow:4 donkey:2
+yard	KM				chicken:50 goat:30 cat:8 sheep:5 cow:3 wolf_tame:2 donkey:2
+yard	CG				chicken:45 goat:21 wolf_tame:9 pig:7 cat:6 sheep:6 cow:6
+yard	CD				chicken:45 goat:26 wolf_tame:9 pig:7 cat:6 sheep:4 cow:3
+yard	CI				chicken:45 goat:23 sheep:11 wolf_tame:9 cat:6 pig:3 cow:3
+yard	DJ				chicken:50 goat:23 sheep:14 cat:8 cow:3 wolf_tame:2
+yard	GQ				chicken:45 sheep:25 wolf_tame:9 goat:8 cat:6 pig:6 cow:1
+yard	ER				chicken:45 goat:18 sheep:17 wolf_tame:9 cat:6 cow:5
+yard	SZ				chicken:45 goat:29 wolf_tame:9 cow:8 cat:6 pig:3
+yard	ET				chicken:45 goat:20 sheep:10 wolf_tame:9 cat:6 cow:6 donkey:4
+yard	GA				chicken:45 pig:19 sheep:12 wolf_tame:9 goat:9 cat:6
+yard	GM				chicken:45 goat:24 wolf_tame:9 sheep:8 cat:6 donkey:4 cow:4
+yard	GH				chicken:45 goat:25 sheep:12 wolf_tame:9 cat:6 pig:2 cow:1
+yard	GN				chicken:45 goat:18 sheep:12 cow:10 wolf_tame:9 cat:6
+yard	GW				chicken:45 goat:19 pig:10 wolf_tame:9 sheep:7 cat:6 cow:4
+yard	KE				chicken:45 goat:24 sheep:12 wolf_tame:9 cat:6 cow:3 donkey:1
+yard	LS				chicken:45 sheep:23 goat:11 wolf_tame:9 cat:6 donkey:3 cow:3
+yard	LR				chicken:45 goat:17 pig:13 sheep:10 wolf_tame:9 cat:6
+yard	MG				chicken:45 pig:14 goat:12 cow:10 wolf_tame:9 cat:6 sheep:4
+yard	MW				chicken:45 goat:23 pig:17 wolf_tame:9 cat:6
+yard	ML				chicken:45 goat:24 sheep:13 wolf_tame:9 cat:6 cow:3
+yard	MR				chicken:50 sheep:20 goat:19 cat:8 wolf_tame:2 cow:1
+yard	MU				chicken:45 goat:19 pig:18 wolf_tame:9 cat:6 sheep:3
+yard	MZ				chicken:45 goat:24 pig:13 wolf_tame:9 cat:6 cow:3
+yard	NA				chicken:45 goat:18 sheep:13 wolf_tame:9 cow:7 cat:6 donkey:2
+yard	NE				chicken:50 goat:21 sheep:12 cat:8 cow:5 wolf_tame:2 donkey:2
+yard	NG				chicken:45 goat:26 sheep:10 wolf_tame:9 cat:6 pig:3 cow:1
+yard	RW				chicken:45 goat:21 pig:11 wolf_tame:9 cat:6 cow:5 sheep:3
+yard	ST				chicken:45 pig:33 wolf_tame:9 cat:6 goat:5 sheep:2
+yard	SN				chicken:45 goat:18 sheep:17 wolf_tame:9 cat:6 cow:3 pig:1 donkey:1
+yard	SC				chicken:45 pig:23 goat:17 wolf_tame:9 cat:6
+yard	SL				chicken:45 goat:19 sheep:13 wolf_tame:9 cat:6 pig:5 cow:3
+yard	SO				chicken:50 goat:25 sheep:12 cat:8 cow:3 wolf_tame:2
+yard	ZA				chicken:45 sheep:25 wolf_tame:9 goat:8 cat:6 cow:5 pig:2
+yard	SS				chicken:45 goat:21 sheep:14 wolf_tame:9 cat:6 cow:5
+yard	SD				chicken:50 goat:17 sheep:15 cat:8 donkey:4 cow:4 wolf_tame:2
+yard	TZ				chicken:45 goat:26 wolf_tame:9 cow:8 cat:6 sheep:6
+yard	TG				chicken:45 goat:28 wolf_tame:9 sheep:7 cat:6 pig:5
+yard	UG				chicken:45 goat:22 wolf_tame:9 pig:9 cat:6 cow:5 sheep:4
+yard	ZM				chicken:45 goat:27 wolf_tame:9 cat:6 pig:6 cow:6 sheep:1
+yard	ZW				chicken:45 goat:27 wolf_tame:9 cat:6 cow:6 donkey:3 sheep:2 pig:2
+yard	MN				sheep:45 goat:20 horse:20 cow:15
+yard	CN				chicken:62 pig:12 cow:8 goat:8 sheep:6 donkey:4
+yard	JP				chicken:100
+yard	KR KP				chicken:90 goat:10
+yard	TW				chicken:95 goat:5
+yard	IN				cow:30 goat:19 sheep:10 chicken:39 donkey:1 horse:1
+yard	PK				cow:21 goat:20 sheep:12 donkey:5 horse:1 camel:2 chicken:39
+yard	BD				cow:26 goat:26 sheep:10 chicken:38
+yard	NP				cow:20 goat:27 sheep:6 pig:9 chicken:38
+yard	BT				cow:26 goat:11 sheep:4 pig:9 donkey:7 horse:5 chicken:38
+yard	LK				cow:33 goat:16 sheep:4 pig:9 chicken:38
+yard	AF				cow:14 goat:17 sheep:21 donkey:7 camel:2 chicken:39
+yard	MM				cow:25 goat:10 sheep:5 pig:19 horse:2 chicken:39
+yard	TH				cow:24 goat:7 pig:30 chicken:39
+yard	LA				cow:23 goat:11 pig:26 horse:2 chicken:38
+yard	KH				cow:33 pig:25 horse:3 chicken:39
+yard	VN				cow:18 goat:11 pig:32 horse:1 chicken:38
+yard	MY				cow:30 goat:20 sheep:12 chicken:38
+yard	BN				goat:22 sheep:26 cow:14 chicken:38
+yard	PH				cow:18 goat:15 sheep:1 pig:24 horse:4 chicken:38
+yard	TL				cow:19 goat:12 sheep:6 pig:19 horse:6 chicken:38
+yard	ID				cow:17 goat:17 sheep:15 horse:2 chicken:49
+yard	RO MD BG RS HR SI UA				chicken:55 pig:12 wolf_tame:14 cat:12 goat:3 cow:3 horse:1
+yard	BY RU				chicken:55 cat:17 wolf_tame:15 cow:5 goat:4 pig:4
+yard	GR ME				chicken:55 cat:25 wolf_tame:10 goat:8 donkey:2
+yard	AL MK BA XK				chicken:60 cat:15 wolf_tame:10 cow:7 goat:6 donkey:2
+yard	GE AM				chicken:48 pig:18 cow:14 wolf_tame:10 cat:10
+yard	AZ KZ KG UZ TJ TM				chicken:58 wolf_tame:12 cat:10 cow:9 goat:6 donkey:5
+yard	MX				cow:21 pig:14 sheep:9 goat:9 horse:7 donkey:5 mule:5 chicken:30
+yard	GT				cow:30 pig:24 sheep:9 horse:4 goat:3 chicken:30
+yard	BZ				cow:35 sheep:12 pig:11 horse:7 mule:6 chicken:30
+yard	HN				cow:43 pig:14 horse:8 mule:5 chicken:30
+yard	SV				cow:37 pig:18 horse:11 mule:5 chicken:30
+yard	NI				cow:43 pig:14 horse:8 mule:5 chicken:30
+yard	CR				cow:37 pig:20 horse:8 goat:6 chicken:30
+yard	PA				cow:40 pig:22 horse:8 chicken:30
+yard	CU				cow:28 sheep:17 goat:11 horse:10 pig:4 chicken:30
+yard	DO				cow:29 pig:10 horse:8 sheep:7 goat:6 donkey:5 mule:5 chicken:30
+yard	HT				goat:18 cow:16 pig:13 horse:8 sheep:6 donkey:4 mule:4 chicken:30
+yard	JM				goat:33 pig:18 cow:14 donkey:5 chicken:30
+yard	PR				cow:41 pig:15 sheep:7 horse:4 goat:3 chicken:30
+yard	TT				cow:22 pig:18 sheep:12 goat:11 donkey:4 mule:4 chicken:30
+yard	BS				goat:31 sheep:19 pig:16 cow:5 chicken:30
+yard	BB				pig:21 sheep:14 cow:13 goat:9 donkey:5 mule:5 horse:3 chicken:30
+yard	GD				goat:29 sheep:16 cow:12 pig:9 donkey:3 chicken:30
+yard	CO				cow:36 pig:19 sheep:6 goat:5 horse:4 chicken:30
+yard	VE				cow:37 pig:11 goat:8 sheep:5 horse:5 donkey:4 chicken:30
+yard	GY				sheep:25 cow:21 goat:19 pig:5 chicken:30
+yard	SR				pig:27 cow:25 sheep:10 goat:8 chicken:30
+yard	GF				pig:27 cow:25 sheep:10 goat:8 chicken:30
+yard	EC				cow:37 pig:16 sheep:11 horse:6 chicken:30
+yard	PE				sheep:20 cow:13 llama:13 pig:10 goat:6 horse:4 donkey:4 chicken:30
+yard	BO				cow:20 sheep:16 pig:10 llama:9 goat:8 donkey:4 horse:3 chicken:30
+yard	BR				cow:37 pig:13 sheep:9 goat:7 horse:4 chicken:30
+yard	PY				cow:47 pig:13 sheep:5 horse:4 chicken:30
+yard	UY				cow:40 sheep:25 horse:5 chicken:30
+yard	AR				cow:34 sheep:14 pig:9 goat:7 horse:6 chicken:30
+yard	CL				cow:22 pig:21 sheep:16 goat:7 horse:5 chicken:30
+yard	TR				chicken:54 cat:18 wolf_tame:12 cow:8 sheep:5 donkey:3
+yard	IR IQ SY				chicken:54 sheep:14 goat:10 cat:10 donkey:7 cow:5
+yard	CY LB IL PS JO				chicken:58 cat:22 goat:10 sheep:7 donkey:3
+yard	KW SA BH QA AE OM				goat:42 chicken:28 cat:16 sheep:10 camel:4
+yard	YE				chicken:38 goat:30 donkey:14 sheep:10 cat:8
+yard	EG				chicken:54 donkey:18 cow:12 goat:8 cat:8
+yard	MA DZ TN LY EH				chicken:52 goat:12 donkey:12 cat:14 sheep:10
+yard	US CA				chicken:60 horse:25 goat:8 pig:7
+yard	AU NZ				chicken:70 horse:14 sheep:12 goat:4
+yard	FJ WS TO VU SB PG NC PF FM GU MP PW CK NU NR AS WF				pig:45 chicken:50 goat:5
+yard	KI MH TV TK				pig:55 chicken:45
