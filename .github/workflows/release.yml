@@ -8,6 +8,8 @@ on:
 
 jobs:
   build:
+    # A fork publishes its own files: nothing here runs outside the main repository.
+    if: github.repository == 'louis-e/arnis'
     strategy:
       matrix:
         include:
