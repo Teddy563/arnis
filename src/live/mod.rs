@@ -4,13 +4,17 @@
 //! so players are never let near land that is not ready: a world border around the ready
 //! land, a teleport back for the rest. Delivery never touches a file the server has open.
 
+pub mod flavor;
+mod host;
 pub mod lan;
+pub mod leftover;
 pub mod mojang;
 pub mod plan;
 pub mod rcon;
 pub mod region;
 pub mod server;
 pub mod servers_dat;
+pub mod tile_pack;
 pub mod tiles;
 
 use crate::args::Args;
@@ -51,7 +55,15 @@ pub struct Config {
     pub port: Option<u16>,
     /// Players on the same network may join too.
     pub lan: bool,
+    pub server: flavor::ServerKind,
+    /// The user agreed to download a Paper or Leaf build that is not here yet.
+    pub allow_download: bool,
+    /// The user agreed to stop a server Arnis left running on this world.
+    pub stop_leftover: bool,
     pub messages: Messages,
+    /// The app's Mini Earth: the `--mini-world` command line the session builds its
+    /// settings from (`mini_settings`); `world_name` then comes from it.
+    pub mini: Option<Vec<String>>,
 }
 
 /// What players read in the game, in the language of whoever started the session.
@@ -97,6 +109,14 @@ pub struct Status {
     pub lan_address: Option<String>,
     pub version: Option<String>,
     pub world: String,
+    /// vanilla, paper, leaf or external.
+    pub server: String,
+    /// The world's seed, for an Infinite world.
+    pub seed: Option<String>,
+    /// The regions (512 blocks, x and z) built so far.
+    pub ready: Vec<(i32, i32)>,
+    /// The regions being generated now.
+    pub building: Vec<(i32, i32)>,
     pub players: Vec<PlayerSpot>,
     /// Names on the server's ban list, to unban from the player list.
     pub banned: Vec<String>,
@@ -127,6 +147,9 @@ pub struct PlayerSpot {
     /// Where on Earth, while in the overworld.
     pub lat: Option<f64>,
     pub lon: Option<f64>,
+    /// The same place in blocks.
+    pub x: Option<f64>,
+    pub z: Option<f64>,
     /// The player's face as a PNG data URL, once Mojang sent the skin.
     pub head: Option<String>,
     pub op: bool,
@@ -163,6 +186,7 @@ struct Controls {
     stop: AtomicBool,
     teleport: Mutex<Option<(f64, f64)>>,
     players: Mutex<Vec<(String, PlayerAction)>>,
+    console: Mutex<Vec<String>>,
 }
 
 impl Controls {
@@ -293,6 +317,15 @@ impl Session {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push((name.to_string(), action));
+    }
+
+    /// Runs a line on the server's console on the next turn of the session.
+    pub fn console(&self, line: &str) {
+        self.controls
+            .console
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(line.to_string());
     }
 
     pub fn status(&self) -> Status {
@@ -816,6 +849,9 @@ fn available_mb() -> u64 {
     crate::data_processing::system_available_mb()
 }
 
+/// The least time between two data pack reloads for new places.
+const PLACES_RELOAD: Duration = Duration::from_secs(120);
+
 /// Everything the running session works on.
 struct Live<'a> {
     world_dir: PathBuf,
@@ -834,6 +870,9 @@ struct Live<'a> {
     reporter: &'a Reporter,
     done: u32,
     failed: u32,
+    infinite: bool,
+    /// The list of places grew since the server last read its data packs.
+    new_places: bool,
 }
 
 impl Live<'_> {
@@ -1156,6 +1195,10 @@ impl Live<'_> {
                 self.keep_pending(r, &staged.region)?;
             }
         }
+        match crate::go::merge(&self.world_dir, staged.places, self.infinite) {
+            Ok(grew) => self.new_places |= grew,
+            Err(e) => eprintln!("Warning: the list of places did not take this land: {e}"),
+        }
         let (rect, ll) = tiles::region_bbox(&self.proj, r.0, r.1)?;
         crate::one_world::record_live_tile(&self.world_dir, &ll, &rect, staged.preview.as_deref())
     }
@@ -1233,8 +1276,20 @@ fn ensure_world(
     args: &mut Args,
     start: Option<(f64, f64)>,
 ) -> Result<bool, String> {
-    if crate::one_world::Manifest::load(world_dir)?.is_some() {
+    let exists = crate::one_world::Manifest::load(world_dir)?.is_some();
+    infinite_world(world_dir, args, exists)?;
+    if exists {
         return Ok(false);
+    }
+    if args.infinite_city {
+        crate::one_world::create_empty(world_dir, args, 0.0, 0.0)?;
+        crate::infinite_city::dress(args, world_dir)?;
+        keep_infinite(world_dir, args)?;
+        list_start(world_dir, args, {
+            let (x, z, _) = crate::infinite_city::start(args.seed.unwrap_or(0), args.anomalies);
+            (x, z)
+        });
+        return Ok(true);
     }
     let Some((lat, lon)) = start else {
         return Err(
@@ -1242,8 +1297,124 @@ fn ensure_world(
                 .to_string(),
         );
     };
-    crate::one_world::create_empty(world_dir, args, lat, lon)?;
+    // Every Mini Earth world has its origin at 0, 0; the start only places the players.
+    let origin = if args.mini_earth.is_some() {
+        (0.0, 0.0)
+    } else {
+        (lat, lon)
+    };
+    crate::one_world::create_empty(world_dir, args, origin.0, origin.1)?;
+    if let Some(manifest) = crate::one_world::Manifest::load(world_dir)? {
+        let proj = manifest.projection();
+        let spawn = (proj.x_for_lon(lon) as i32, proj.z_for_lat(lat) as i32);
+        list_start(world_dir, args, spawn);
+    }
     Ok(true)
+}
+
+/// The start book and "Arnis Go" of a new Live world; a failure costs only those.
+fn list_start(world_dir: &Path, args: &Args, spawn: (i32, i32)) {
+    if let Some(crust) = args.crust {
+        let height = crate::world_editor::world_max_y() - crate::world_editor::min_y() + 1;
+        if let Err(e) =
+            crate::shell::write(world_dir, crust, args.crust_bedrock.clamp(1, 16), height)
+        {
+            eprintln!("Warning: the shell world has no guard under its floor: {e}");
+        }
+    }
+    if let Err(e) = crate::go::live_world(world_dir, args, spawn) {
+        eprintln!("Warning: the start book was not written: {e}");
+    }
+}
+
+const INFINITE: &str = "arnis_one_world/infinite.json";
+
+#[derive(Serialize, Deserialize)]
+struct Infinite {
+    seed: u64,
+    city_share: f64,
+    anomalies: String,
+    sky: String,
+}
+
+fn keep_infinite(world_dir: &Path, args: &Args) -> Result<(), String> {
+    use clap::ValueEnum;
+    let name = |v: Option<clap::builder::PossibleValue>| {
+        v.map(|p| p.get_name().to_string()).unwrap_or_default()
+    };
+    let kept = Infinite {
+        seed: args.seed.unwrap_or(0),
+        city_share: args.city_share,
+        anomalies: name(args.anomalies.to_possible_value()),
+        sky: name(args.sky.to_possible_value()),
+    };
+    let text = serde_json::to_vec(&kept).map_err(|e| e.to_string())?;
+    let path = world_dir.join(INFINITE);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    crate::world_utils::replace_file_atomically(&path, &text)
+}
+
+/// An Infinite world keeps the city it began with; an Earth world never becomes one.
+fn infinite_world(world_dir: &Path, args: &mut Args, exists: bool) -> Result<(), String> {
+    use clap::ValueEnum;
+    let kept: Option<Infinite> = fs::read_to_string(world_dir.join(INFINITE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok());
+    // Land built under other city rules would not join what is there.
+    if kept.is_some()
+        && exists
+        && crate::one_world::Manifest::load(world_dir)?.and_then(|m| m.city_rules)
+            != Some(crate::infinite_city::CITY_RULES)
+    {
+        return Err("This Infinite world was made with an older version of Arnis, and new land would not join it. Choose another world name.".to_string());
+    }
+    match kept {
+        Some(k) => {
+            if !args.infinite_city {
+                args.infinite_city = true;
+                crate::infinite_city::live_settings(args)?;
+            }
+            args.seed = Some(k.seed);
+            args.city_share = k.city_share;
+            args.anomalies = ValueEnum::from_str(&k.anomalies, true).unwrap_or_default();
+            args.sky = ValueEnum::from_str(&k.sky, true).unwrap_or_default();
+        }
+        None if exists && args.infinite_city => {
+            return Err(
+                "This world is not an Infinite world. Choose another world name.".to_string(),
+            )
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+/// A server reads one region format, and land in the other would look empty to it.
+fn check_region_format(world_dir: &Path, blinear: bool) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(region_dir_of(world_dir)) else {
+        return Ok(());
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        match path.extension().and_then(|x| x.to_str()) {
+            Some("b_linear") if !blinear => {
+                return Err("This world's land is in B_Linear files. Start it with Leaf and B_Linear, or choose another world name.".to_string())
+            }
+            Some("mca")
+                if blinear
+                    && region::occupied(&path)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|b| b.count() > 0) =>
+            {
+                return Err("This world already has land in normal region files, which a B_Linear server would not read. Choose another world name.".to_string())
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 struct Provisioned {
@@ -1281,38 +1452,54 @@ fn provision(cfg: &Config, world_dir: &Path, reporter: &Reporter) -> Result<Prov
     }
     reporter.update(|s| s.version = Some(version.clone()));
     let info = manifest.version_info(&version, &dir)?;
-    let report = |what: &str, label: &str, f: Option<f64>| {
-        let text = match f {
-            Some(f) => format!("{label}: {:.0}%", f * 100.0),
-            None => label.to_string(),
-        };
-        reporter.update(|s| {
-            s.download = Some(Download {
-                what: what.to_string(),
-                progress: f,
-                text,
-            })
-        });
-        !reporter.controls.stopping()
-    };
-    let jar = mojang::server_jar(&info, &dir, &|label, f| report("server", label, f))?;
-    let java = match mojang::find_java(game_dir.as_deref(), &info.java_component, &dir) {
-        Some(j) => j,
-        None => match mojang::download_java(&info.java_component, &dir, &|label, f| {
-            report("java", label, f)
-        }) {
-            Ok(j) => j,
-            Err(e) if e == "Cancelled" => return Err(e),
-            Err(e) => mojang::system_java(info.java_major).ok_or_else(|| {
-                format!(
-                    "Could not get Java {} for the server ({e}). Play Minecraft {version} once in the launcher, or install Java {}, then try again.",
-                    info.java_major, info.java_major
-                )
-            })?,
-        },
-    };
+    let jar = mojang::server_jar(&info, &dir, &|label, f| {
+        report_download(reporter, "server", label, f)
+    })?;
+    let java = java_for(cfg, &info, &version, reporter)?;
     reporter.update(|s| s.download = None);
     Ok(Provisioned { java, jar, version })
+}
+
+/// Shows a download's progress; false once the session is stopping.
+fn report_download(reporter: &Reporter, what: &str, label: &str, f: Option<f64>) -> bool {
+    let text = match f {
+        Some(f) => format!("{label}: {:.0}%", f * 100.0),
+        None => label.to_string(),
+    };
+    reporter.update(|s| {
+        s.download = Some(Download {
+            what: what.to_string(),
+            progress: f,
+            text,
+        })
+    });
+    !reporter.controls.stopping()
+}
+
+/// The launcher's Java for this version, else a download, else the system's.
+fn java_for(
+    cfg: &Config,
+    info: &mojang::VersionInfo,
+    version: &str,
+    reporter: &Reporter,
+) -> Result<PathBuf, String> {
+    let dir = server::server_dir();
+    let game_dir = mojang::game_dir(&cfg.saves_dir);
+    if let Some(j) = mojang::find_java(game_dir.as_deref(), &info.java_component, &dir) {
+        return Ok(j);
+    }
+    match mojang::download_java(&info.java_component, &dir, &|label, f| {
+        report_download(reporter, "java", label, f)
+    }) {
+        Ok(j) => Ok(j),
+        Err(e) if e == "Cancelled" => Err(e),
+        Err(e) => mojang::system_java(info.java_major).ok_or_else(|| {
+            format!(
+                "Could not get Java {} for the server ({e}). Play Minecraft {version} once in the launcher, or install Java {}, then try again.",
+                info.java_major, info.java_major
+            )
+        }),
+    }
 }
 
 fn random_password() -> String {
@@ -1376,26 +1563,139 @@ fn lock_world(world_dir: &Path) -> Result<SessionLock, String> {
     })
 }
 
-fn run(cfg: Config, mut args: Args, reporter: &Reporter) -> Result<(), String> {
+/// Creates the live world of `args` if it is not there, for `--live-create-only`.
+pub fn create_world(
+    saves_dir: &Path,
+    world_name: &str,
+    args: &mut Args,
+    start: Option<(f64, f64)>,
+) -> Result<(), String> {
+    let world_dir = saves_dir.join(world_name);
+    if crate::one_world::Manifest::load(&world_dir)?.is_some() {
+        return Ok(());
+    }
+    fs::create_dir_all(&world_dir).map_err(|e| e.to_string())?;
+    ensure_world(&world_dir, args, start)
+        .map(|_| ())
+        .inspect_err(|_| {
+            let _ = fs::remove_dir(&world_dir);
+        })
+}
+
+/// The settings of a Mini Earth session. A first run of this program fetches the data and
+/// creates the world, so this process never loads the data set itself.
+fn mini_settings(cfg: &mut Config, argv: Vec<String>, reporter: &Reporter) -> Result<Args, String> {
+    use clap::Parser;
+    reporter.say("checking", "Getting the Mini Earth ready", None);
+    let log = std::env::temp_dir().join(format!("arnis-mini-live-{}.log", std::process::id()));
+    let out = fs::File::create(&log).map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    cmd.args(&argv[1..])
+        .arg("--live-create-only")
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone().map_err(|e| e.to_string())?)
+        .stderr(out);
+    if let Some((lat, lon)) = cfg.start {
+        cmd.arg(format!("--spawn-lat={lat}"))
+            .arg(format!("--spawn-lng={lon}"));
+    }
+    server::detach(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let status = loop {
+        if reporter.controls.stopping() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Cancelled".to_string());
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let text = fs::read_to_string(&log).unwrap_or_default();
+    let _ = fs::remove_file(&log);
+    if !status.success() {
+        return Err(text
+            .lines()
+            .rev()
+            .find_map(|l| l.split_once("Error:").map(|(_, e)| e.trim().to_string()))
+            .unwrap_or_else(|| format!("The Mini Earth could not be prepared ({status}).")));
+    }
+    // The data is here now, so this only reads it.
+    let expanded = crate::mini_world::expand(argv.into_iter().map(Into::into).collect())?;
+    let mut args = Args::try_parse_from(expanded).map_err(|e| e.to_string())?;
+    crate::args::validate_args(&args)?;
+    crate::mini_earth::isolate(&mut args)?;
+    cfg.world_name = one_world_folder(&args);
+    Ok(args)
+}
+
+fn one_world_folder(args: &Args) -> String {
+    args.world_name
+        .as_deref()
+        .and_then(crate::world_utils::world_folder_name)
+        .unwrap_or_else(|| crate::one_world::DEFAULT_WORLD_NAME.to_string())
+}
+
+fn run(mut cfg: Config, mut args: Args, reporter: &Reporter) -> Result<(), String> {
+    if let Some(argv) = cfg.mini.take() {
+        args = match mini_settings(&mut cfg, argv, reporter) {
+            Ok(a) => a,
+            Err(e) => return ended(Err(e)),
+        };
+    }
     let controls = &*reporter.controls;
     let world_dir = cfg.saves_dir.join(&cfg.world_name);
     reporter.say("checking", "Checking the world", None);
+    let blinear = args.region_format == crate::output_args::RegionFormat::Blinear;
+    reporter.update(|s| s.server = cfg.server.name().to_string());
+    // The user's own server holds the world's lock; Arnis only reads what it needs.
+    if cfg.server == flavor::ServerKind::External {
+        let fresh = ensure_world(&world_dir, &mut args, cfg.start)?;
+        let start_xz = start_of(&cfg, &args, &world_dir, fresh)?;
+        report_seed(reporter, &args);
+        return ended(host::run(&cfg, &args, &world_dir, start_xz, reporter));
+    }
+    // A Paper or Leaf server of an Arnis that was killed still holds the world.
+    if let Some(left) = leftover::find(&world_dir) {
+        if !cfg.stop_leftover {
+            return Err(format!(
+                "A {} server that Arnis started earlier is still running on this world (process {}). Let Arnis stop it first (--live-stop-leftover).",
+                left.server, left.pid
+            ));
+        }
+        reporter.say(
+            "stopping",
+            "Stopping the server an earlier session left running",
+            None,
+        );
+        leftover::stop(&world_dir, &left, Duration::from_secs(120))?;
+    }
     let fresh = !world_dir.exists();
     let mut lock = Some(lock_world(&world_dir)?);
     recover(&world_dir)?;
-    if let Err(e) = ensure_world(&world_dir, &mut args, cfg.start) {
-        if fresh {
-            drop(lock.take());
-            let _ = fs::remove_dir(&world_dir);
+    let created = match ensure_world(&world_dir, &mut args, cfg.start) {
+        Ok(created) => created,
+        Err(e) => {
+            if fresh {
+                drop(lock.take());
+                let _ = fs::remove_dir(&world_dir);
+            }
+            return Err(e);
         }
-        return Err(e);
+    };
+    check_region_format(&world_dir, blinear)?;
+    report_seed(reporter, &args);
+    if cfg.server != flavor::ServerKind::Vanilla {
+        let start_xz = start_of(&cfg, &args, &world_dir, created)?;
+        // The server takes the lock itself.
+        drop(lock.take());
+        return ended(host::run(&cfg, &args, &world_dir, start_xz, reporter));
     }
     let manifest =
         crate::one_world::Manifest::load(&world_dir)?.ok_or("The One World manifest is missing")?;
     let proj = manifest.projection();
-    let start_xz = cfg
-        .start
-        .map(|(lat, lon)| (proj.x_for_lon(lon), proj.z_for_lat(lat)));
+    let start_xz = start_of(&cfg, &args, &world_dir, created)?;
     let mut positions: Vec<(f64, f64)> = start_xz.into_iter().collect();
     if let Some((x, z)) = crate::map_item::read_spawn_xz(&world_dir) {
         positions.push((f64::from(x) + 0.5, f64::from(z) + 0.5));
@@ -1412,7 +1712,7 @@ fn run(cfg: Config, mut args: Args, reporter: &Reporter) -> Result<(), String> {
     let view = cfg.view_distance.clamp(4, 32) as i32;
     let margin = view + 4;
     let workers_n = tile_workers(
-        std::thread::available_parallelism().map_or(4, |n| n.get()),
+        crate::phone::cap(std::thread::available_parallelism().map_or(4, |n| n.get())),
         available_mb(),
     );
     let flags = tiles::tile_flags(&args, &manifest);
@@ -1444,6 +1744,8 @@ fn run(cfg: Config, mut args: Args, reporter: &Reporter) -> Result<(), String> {
         reporter,
         done: 0,
         failed: 0,
+        infinite: args.infinite_city,
+        new_places: false,
     };
     live.regions = Regions::scan(&live.region_dir);
 
@@ -1520,6 +1822,42 @@ fn run(cfg: Config, mut args: Args, reporter: &Reporter) -> Result<(), String> {
         (Err(e), _) => Err(e),
         (Ok(()), Err(e)) => Err(e),
         (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+/// Where play was asked to start, in blocks; a new Infinite world starts at its own spawn.
+fn start_of(
+    cfg: &Config,
+    args: &Args,
+    world_dir: &Path,
+    created: bool,
+) -> Result<Option<(f64, f64)>, String> {
+    let manifest =
+        crate::one_world::Manifest::load(world_dir)?.ok_or("The One World manifest is missing")?;
+    let proj = manifest.projection();
+    if args.infinite_city {
+        return Ok(created.then(|| {
+            let (x, z, _) = crate::infinite_city::start(args.seed.unwrap_or(0), args.anomalies);
+            (f64::from(x) + 0.5, f64::from(z) + 0.5)
+        }));
+    }
+    Ok(cfg
+        .start
+        .map(|(lat, lon)| (proj.x_for_lon(lon), proj.z_for_lat(lat))))
+}
+
+fn report_seed(reporter: &Reporter, args: &Args) {
+    let seed = args
+        .infinite_city
+        .then(|| args.seed.unwrap_or(0).to_string());
+    reporter.update(|s| s.seed = seed);
+}
+
+/// Stopping on request is no failure.
+fn ended(result: Result<(), String>) -> Result<(), String> {
+    match result {
+        Err(e) if e == "Cancelled" => Ok(()),
+        other => other,
     }
 }
 
@@ -1891,6 +2229,7 @@ fn session_loop(
     let mut last_border = Instant::now();
     let mut published_since_border = false;
     let mut bossbar_shown = false;
+    let mut last_reload = Instant::now();
     // Until someone is seen in the overworld, the border holds where players appear, so a
     // portal from the Nether cannot open onto unbuilt land.
     let starts: Vec<(i32, i32)> = positions
@@ -2054,6 +2393,8 @@ fn session_loop(
             }
             if let Some((x, y, z)) = p.last_safe {
                 println!("[live] {name} reached land that is not ready yet; moved back.");
+                // Someone gliding keeps gliding after a tp, and may come down hard.
+                let _ = rcon.cmd(&format!("effect give {name} minecraft:resistance 8 4 true"));
                 let _ = rcon.cmd(&format!("tp {name} {x:.2} {y:.2} {z:.2}"));
                 p.x = x;
                 p.z = z;
@@ -2066,6 +2407,15 @@ fn session_loop(
                         rcon::text(&messages.moved_back, "gold")
                     ));
                 }
+            }
+        }
+
+        let lines =
+            std::mem::take(&mut *controls.console.lock().unwrap_or_else(|e| e.into_inner()));
+        for line in lines {
+            let reply = rcon.cmd(&line)?;
+            if !reply.is_empty() {
+                println!("[server] {reply}");
             }
         }
 
@@ -2137,6 +2487,12 @@ fn session_loop(
         if teleport_failed_at.is_some_and(|t| now.duration_since(t) > Duration::from_secs(20)) {
             teleport_failed_at = None;
             reporter.update(|s| s.teleport_failed = false);
+        }
+
+        if live.new_places && last_reload.elapsed() >= PLACES_RELOAD {
+            live.new_places = false;
+            last_reload = Instant::now();
+            let _ = rcon.cmd("reload");
         }
 
         while let Some(done) = live.workers.try_recv() {
@@ -2281,6 +2637,8 @@ fn session_loop(
                         here: lan.map(|l| l.logged_in_here(name)),
                         lat: at.map(|p| live.proj.lat_for_z(p.z)),
                         lon: at.map(|p| live.proj.lon_for_x(p.x)),
+                        x: at.map(|p| p.x),
+                        z: at.map(|p| p.z),
                         head: heads
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -2290,7 +2648,16 @@ fn session_loop(
                     }
                 })
                 .collect();
+            let built: Vec<(i32, i32)> = live
+                .regions
+                .map
+                .iter()
+                .filter(|(_, r)| matches!(r, Region::Complete))
+                .map(|(at, _)| *at)
+                .collect();
             reporter.update(|s| {
+                s.ready = built;
+                s.building = live.workers.busy_regions();
                 s.tiles_done = done;
                 s.tiles_running = running;
                 s.tiles_waiting = waiting as u32;

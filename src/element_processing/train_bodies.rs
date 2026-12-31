@@ -581,7 +581,7 @@ pub fn length_m(coach: Coach) -> f64 {
 }
 
 fn roll(seed: u64, k: u64) -> u64 {
-    let mut h = seed ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut h = crate::deterministic_rng::seeded_v2(seed) ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     h ^= h >> 31;
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h ^ (h >> 29)

@@ -374,7 +374,8 @@ pub fn is_void_chunk(version: u8, data: &[u8]) -> bool {
         for entry in palette {
             let name = match entry {
                 Value::String(s) => s.as_str(),
-                Value::Compound(c) => match c.get("Name") {
+                // `{"": name}`: a bare name in a mixed 26.x palette list
+                Value::Compound(c) => match c.get("Name").or_else(|| c.get("")) {
                     Some(Value::String(s)) => s.as_str(),
                     _ => continue,
                 },

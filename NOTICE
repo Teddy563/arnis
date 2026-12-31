@@ -22,3 +22,5 @@ its attribution must be preserved.
 
 The full list of sources, authors and licenses is kept in one place, so it does
 not drift: open "License and Credits" in the app, or read src/gui/js/license.js.
+
+Regional building styles are partly based on OpenStreetMap data (c) OpenStreetMap contributors (ODbL, openstreetmap.org/copyright), on Apur open data (ODbL), on Wikipedia (CC BY-SA 4.0) and on published statistics, papers and public web pages. No pictures or texts are copied.

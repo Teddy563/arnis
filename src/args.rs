@@ -1,7 +1,10 @@
 use crate::coordinate_system::geographic::LLBBox;
 use crate::element_processing::christmas::season::ChristmasMode;
 use crate::element_processing::road_detail::RoadDetail;
+use crate::element_processing::surfaces::{BikeLanes, RoadSurface};
 use crate::java_version::JavaVersion;
+use crate::live::flavor::ServerKind;
+use crate::regional_style::RegionalStyle;
 use clap::builder::FalseyValueParser;
 use clap::{ArgAction, Parser};
 use std::path::PathBuf;
@@ -105,6 +108,45 @@ pub struct Args {
     #[arg(long, default_value_t = false)]
     pub one_world: bool,
 
+    /// Cells world type: the catalogue (JSON, `tools/out/cells.json`) of a Mineplus world. With
+    /// --cell, a One World run builds that cell with vanilla build height and the cell's own
+    /// elevation mapping, into `<world>/dimensions/mineplus/cell_<id>/`.
+    #[arg(long, requires_all = ["one_world", "cell"], value_name = "FILE")]
+    pub cells: Option<PathBuf>,
+
+    /// The id of the cell to build from --cells. Without --bbox the whole cell plus a
+    /// 256-block edge band is built.
+    #[arg(long, requires = "cells", value_name = "ID")]
+    pub cell: Option<String>,
+
+    /// Set by `cells::apply`.
+    #[arg(skip)]
+    pub cell_run: Option<crate::cells::CellRun>,
+
+    /// Server Earth: the preset (earth.json) of the storeys world. With --storey, a One World run
+    /// builds that storey into `<world>/dimensions/mineplus/storey_<n>/` (b_linear regions).
+    #[arg(
+        long,
+        requires = "one_world",
+        conflicts_with = "cells",
+        value_name = "FILE"
+    )]
+    pub server_earth: Option<PathBuf>,
+
+    /// The storey to build from --server-earth: a number (-2..37), or `auto` for every storey
+    /// the --bbox has a chunk to write in.
+    #[arg(
+        long,
+        requires = "server_earth",
+        default_value = "auto",
+        value_name = "N|auto"
+    )]
+    pub storey: String,
+
+    /// Set by `storeys::apply`.
+    #[arg(skip)]
+    pub storey_run: Option<crate::storeys::StoreyRun>,
+
     /// Name of the world folder for --one-world (default "Arnis One World").
     #[arg(long)]
     pub world_name: Option<String>,
@@ -140,15 +182,62 @@ pub struct Args {
     #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
     pub post_apocalyptic: bool,
 
+    /// A milder ruin where every building still stands: about half only weathered, a third
+    /// damaged (broken windows, small holes in walls, roofs and floors), a tenth heavily
+    /// damaged (a section broken off, rubble beside it), picked per building; moss, vines,
+    /// leaves and grass in cracks all over. --post-apocalyptic wins if both
+    #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub style_decay: bool,
+
+    /// --style-decay plus small holes in walls and roofs, street rubble beside buildings, moss
+    /// and grass patches on streets, lawns and flat roofs, and areas more or less worn
+    #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub style_decay2: bool,
+
+    /// Land already made without the decay, as world blocks `MIN_X,MIN_Z,MAX_X,MAX_Z`
+    /// (repeatable): --style-decay fades out over 48 blocks toward it instead of a hard edge
+    #[arg(long, allow_hyphen_values = true, value_parser = parse_block_box)]
+    pub decay_clean: Vec<[i32; 4]>,
+
+    /// Build every prop from plain blocks instead of display entities (street lights, statues,
+    /// hydrants, ropes, crossings, traffic lights, cars, trains, facade photos). Display entities
+    /// have no hitbox and are invisible to Bedrock players. Always on with --post-apocalyptic.
+    #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub vanilla_props: bool,
+
+    /// Map items, item frames, signs, banners and every other entity in the world. Off: street
+    /// signs, posters and number plates are left out, whatever else needs one is built from
+    /// plain blocks, and the names go to `streets/` as data. A Server Earth preset's
+    /// `map_items` decides it there.
+    #[arg(long, default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub map_items: bool,
+
+    /// Hang the arnismc.com map beside the world's own map at spawn (Java and Bedrock).
+    #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub branding_map: bool,
+
+    /// A wall of maps near the start with every player's head and name on it, moving as they
+    /// walk, and a map in each player's hand (Java 1.21.4+). Also for a new Mini Earth area of up to 100 km² of blocks; other worlds that grow get none.
+    #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub live_map: bool,
+
+    /// Give each player a book about the world on their first join (Java).
+    #[arg(long, default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub start_book: bool,
+
+    /// Places to put into the world's "Arnis Go" list: a file like `arnis_points.json`.
+    #[arg(long, value_name = "FILE")]
+    pub points: Option<std::path::PathBuf>,
+
     /// Deep winter: snow on the ground, roofs and trees, frozen rivers and lakes, snowy biomes
     #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
     pub winter: bool,
 
     /// Christmas markets with their huts, trees, pyramids, candle arches, cribs and lights
     /// where OpenStreetMap maps them (xmas:feature), and a tree on the main square and lights
-    /// over old-town streets where it maps none. auto: on from 20 November to 6 January, by
-    /// the date of the run, so give on or off for a repeatable world
-    #[arg(long, value_enum, default_value_t = ChristmasMode::Auto)]
+    /// over old-town streets where it maps none. off by default in this fork; auto: on from 20
+    /// November to 6 January, by the date of the run, so it is not repeatable
+    #[arg(long, value_enum, default_value_t = ChristmasMode::Off)]
     pub christmas: ChristmasMode,
 
     /// Deprecated: terrain is on by default, use --mode geo-only for flat ground.
@@ -171,6 +260,50 @@ pub struct Args {
     /// above the lowest point of the area.
     #[arg(long, default_value_t = false)]
     pub caves: bool,
+
+    /// Shell world: N blocks of ground under the surface measured perpendicular to it, then
+    /// --crust-bedrock solid bedrock (2 ragged layers over it), then air down to the world floor.
+    /// On flat land the floor top is the land N blocks lower; on slopes and cliffs it runs parallel
+    /// to the surface, N blocks in. Caves stay 8 blocks over the floor. --crust-slope,
+    /// --crust-reach and --crust-perp are no longer used.
+    /// Implies --fillground; at the default --ground-level the ground is raised so there is empty
+    /// space under the floor. Java worlds get a data pack that puts players back on top.
+    #[arg(long, value_name = "N")]
+    pub crust: Option<i32>,
+    #[arg(long, default_value_t = 5)]
+    pub crust_bedrock: i32,
+    /// With --crust: along every 512-block piece border (8 columns each side) the solid bedrock
+    /// hangs D blocks further down into the void. A separately made neighbour computes its floor
+    /// from its own view of the ground near the border, which can sit a few blocks off ours (a
+    /// river or a road cutting only one run knows); the skirt keeps the seam sealed, with caves
+    /// still 8 blocks from the void, for any floor step up to D + 3. 0 = no skirt.
+    #[arg(long, default_value_t = 0)]
+    pub crust_skirt: i32,
+    /// No skirt on a piece border whose two sides this job writes (one floor grid, so the two
+    /// sides agree to the block). Borders to land this job does not write keep the skirt.
+    #[arg(long, default_value_t = false, action = ArgAction::Set)]
+    pub crust_skirt_skip_interior: bool,
+    /// Vanilla-style ragged bedrock (80/60/40/20 %) over the solid floor; false = a clean floor.
+    #[arg(long, default_value_t = true, action = ArgAction::Set)]
+    pub crust_ragged: bool,
+    #[arg(long, default_value_t = 2)]
+    pub crust_slope: i32,
+    #[arg(long, default_value_t = 64)]
+    pub crust_reach: i32,
+    /// Width in blocks of the edge a storey run with --halo-blocks writes beside its own area
+    /// (`edge/storey_<k>/`, the neighbours' first chunks). Keep --halo-blocks at least this plus
+    /// 32, so everything near the edge is built exactly as the neighbour's own run builds it.
+    #[arg(long, default_value_t = 32)]
+    pub edge_blocks: i32,
+    /// Ignored since the floor follows the land (kept so old command lines still parse).
+    #[arg(long, default_value_t = true, action = ArgAction::Set)]
+    pub crust_perp: bool,
+    /// With --crust: how many of vanilla's cave blocks one block of crust stands for, measured
+    /// down from the land. 1 (the default) keeps vanilla's depth scale, so a 64-block crust holds
+    /// only vanilla's shallow caves; 2 fits vanilla's whole underground (cheese caverns, pools and
+    /// rivers, geodes, deep ores) into it at half their height. Noodle caves keep their shape.
+    #[arg(long, default_value_t = 1.0, value_parser = parse_cave_squeeze)]
+    pub cave_squeeze: f64,
 
     /// Directory of a cave asset pack (cave_pack.json plus Sponge .schem formations such as
     /// ice spikes, dripstone columns and amethyst clusters) stamped into --caves. Defaults to
@@ -209,6 +342,12 @@ pub struct Args {
     /// Anything but classic gives each field one crop, split inside its OSM outline.
     #[arg(long, value_enum, default_value_t)]
     pub fields: crate::element_processing::field_texture::FieldPreset,
+
+    /// Field blocks of a public farm register, a PMTiles file as `src/parcels` describes it
+    /// (overrides ROOT/field-parcels.pmtiles of --local-data; "off" for none). They take the
+    /// place of OSM's farmland, meadows, orchards and vineyards. Not with `--fields classic`.
+    #[arg(long, env = "ARNIS_FIELD_PARCELS", value_name = "FILE")]
+    pub field_parcels: Option<PathBuf>,
 
     /// Largest schematic tree to place: small (<=6 blocks), medium (<=12),
     /// big (<=20), tall (<=28) or giant. Oversized picks fall back to a smaller
@@ -260,6 +399,15 @@ pub struct Args {
     #[arg(long = "overture", default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
     pub overture: bool,
 
+    /// "Mineplus building heights": heights for buildings the map gives none, from the
+    /// tiles of --height-tiles.
+    #[arg(long = "mineplus-heights", env = "ARNIS_MINEPLUS_HEIGHTS", default_value_t = true, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub mineplus_heights: bool,
+
+    /// Folder or web address of the height tiles; Mineplus's own by default, "" for none.
+    #[arg(long, env = "ARNIS_HEIGHT_TILES", value_name = "PATH|URL")]
+    pub height_tiles: Option<String>,
+
     /// Which Overture transport to read. Both carry the same buildings.
     /// auto: vector tiles, falling back to the Parquet partitions (default)
     /// tiles: vector tiles only, so a fallback cannot hide a broken archive
@@ -271,6 +419,12 @@ pub struct Args {
     /// (cars, boats, cranes, ...) with a single toggle.
     #[arg(long = "no-3d", default_value_t = true, action = ArgAction::SetFalse)]
     pub use_3d: bool,
+
+    /// Building entries: single buildings read
+    /// from a list published online, so two runs on different days can differ. Off by default;
+    /// the other 3D models and props are not affected
+    #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub published_models: bool,
 
     /// Enable debug mode (optional)
     #[arg(long)]
@@ -328,6 +482,43 @@ pub struct Args {
     /// Mapterhorn.
     #[arg(long, default_value_t = false)]
     pub aws_only_elevation: bool,
+
+    /// A made-up, compressed world: DIR holds real.bin (which real place each spot stands
+    /// for), cover.bin (land cover) and models.json (where the landmark models stand). Needs
+    /// --file and --elevation-pmtiles, and runs without the network.
+    #[arg(long, value_name = "DIR")]
+    pub mini_earth: Option<std::path::PathBuf>,
+
+    /// Which names --mini-earth letters on signs and towns: the invented ones (mini), the
+    /// real ones (name:real) or both.
+    #[arg(long, value_enum, default_value_t)]
+    pub mini_names: crate::mini_earth::Names,
+
+    /// Carry roads at even grades where the Mini Earth has a grade.bin (cuts, fills,
+    /// viaducts and tunnels).
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    pub road_grading: bool,
+
+    /// Read OSM, Overture buildings and Mapterhorn elevation from files on this machine:
+    /// ROOT/osm/ (an arnis-tiles archive folder), ROOT/overture.pmtiles and
+    /// ROOT/mapterhorn.pmtiles (the zoom 0-12 planet). No network for any of them; elevation
+    /// stops at zoom 12 (10-19 m pixels, all of GLO-30's detail).
+    #[arg(long, env = "ARNIS_LOCAL_DATA", value_name = "ROOT")]
+    pub local_data: Option<std::path::PathBuf>,
+
+    /// A local Overture buildings archive (overrides ROOT/overture.pmtiles).
+    #[arg(long, value_name = "FILE")]
+    pub overture_pmtiles: Option<std::path::PathBuf>,
+
+    /// A local Mapterhorn planet archive, zoom 0-12 (overrides ROOT/mapterhorn.pmtiles).
+    #[arg(long, value_name = "FILE")]
+    pub elevation_pmtiles: Option<std::path::PathBuf>,
+
+    /// With a local elevation archive: where Mapterhorn has laser levels finer than zoom 12
+    /// (ROOT/mapterhorn-coverage.json, its download_urls.json), fetch those online and read
+    /// the rest from the file. Off: zoom 12 everywhere, no network.
+    #[arg(long, default_value_t = false)]
+    pub elevation_online_hires: bool,
 
     /// Print generation-only timing to stderr (excludes data fetching)
     #[arg(long, hide = true)]
@@ -579,7 +770,7 @@ pub struct Args {
     #[command(flatten)]
     pub units: UnitArgs,
 
-    /// EXPERIMENTAL. Java region container; blinear writes Leaf 1.21.11+ and 26.x B_Linear regions (not with --one-world, --voxy-lod or --dh-lod).
+    /// EXPERIMENTAL. Java region container; blinear writes Leaf 1.21.11+ and 26.x B_Linear regions, also with --one-world (not with --voxy-lod or --dh-lod).
     #[arg(long = "region-format", value_enum, default_value_t = crate::output_args::RegionFormat::Mca)]
     pub region_format: crate::output_args::RegionFormat,
 
@@ -612,6 +803,15 @@ pub struct Args {
     pub bake_lighting_only: bool,
     #[command(flatten)]
     pub water: WaterArgs,
+
+    #[command(flatten)]
+    pub villages: crate::village_args::VillageArgs,
+
+    #[command(flatten)]
+    pub mini_world_args: crate::mini_world::MiniWorldArgs,
+
+    #[command(flatten)]
+    pub structure: crate::structure_args::StructureArgs,
 
     /// Experimental. Where the Köppen climate behind surfaces and biomes is read:
     /// origin (once, at the centre of the area, default) or per-position (across
@@ -661,8 +861,57 @@ pub struct Args {
     /// built with.
     #[arg(long, value_name = "SEED")]
     pub seed: Option<u64>,
+
+    /// Infinite City: a made-up city with no end, built from --seed alone, without map data or
+    /// downloads. Flat ground, streets, furnished houses of 2 to 60 floors and more, in one
+    /// persistent Java world (--output-dir is the saves folder) that every run extends. Without
+    /// --city-area or --bbox it builds the square kilometre around 0, 0.
+    #[arg(long, alias = "infinite", default_value_t = false)]
+    pub infinite_city: bool,
+
+    /// Where the player starts in the Infinite City, as X,Z in blocks: moved to the nearest free
+    /// place on a street or pavement, also in a world that already exists.
+    #[arg(long, value_name = "X,Z", requires = "infinite_city", allow_hyphen_values = true,
+          value_parser = crate::infinite_city::parse_point)]
+    pub city_spawn: Option<[i32; 2]>,
+
+    /// How much of the Arnis Infinite is city, 0 to 1; the rest is parks, forests, lakes,
+    /// pools, fields and other open land.
+    #[arg(
+        long,
+        value_name = "SHARE",
+        default_value_t = 0.6,
+        requires = "infinite_city"
+    )]
+    pub city_share: f64,
+
+    /// How often the Infinite City holds something wrong: a tower upside down, water standing
+    /// in the air, a room without a door, stairs past bedrock, tunnels under the streets.
+    #[arg(long, value_enum, default_value_t = Default::default(), requires = "infinite_city")]
+    pub anomalies: crate::infinite_city_odd::Anomalies,
+
+    /// The sky of the Infinite City: a hazy day, or thick fog.
+    #[arg(long, value_enum, default_value_t = Default::default(), requires = "infinite_city")]
+    pub sky: crate::infinite_city::Sky,
+
+    /// The blocks to build with --infinite-city, as X0,Z0,X1,Z1.
+    #[arg(long, value_name = "X0,Z0,X1,Z1", requires = "infinite_city", allow_hyphen_values = true,
+          value_parser = crate::infinite_city::parse_area)]
+    pub city_area: Option<[i32; 4]>,
+
+    /// Which choices --seed changes. 1: trees, walls, roofs and ground as before. 2: also
+    /// strips, vines, allotments, caves, interiors, vehicles and street looks. A One World
+    /// keeps its own; the default is 1 for --server-earth, else 2.
+    #[arg(long = "seed-version", value_name = "N", value_parser = clap::value_parser!(u32).range(1..=2))]
+    pub seed_version: Option<u32>,
     #[command(flatten)]
     pub scatter: ScatterArgs,
+
+    #[command(flatten)]
+    pub settings_file: crate::settings_file::SettingsArgs,
+
+    #[command(flatten)]
+    pub nature: crate::nature_args::NatureArgs,
 
     /// Force a tree realm instead of picking one from the area's location: auto, afr, asn,
     /// aus, ena, eur, fl, ind, sam, wna or vanilla-plus. A forced realm skips the ecoregion
@@ -708,10 +957,34 @@ pub struct Args {
     #[arg(long = "cave-ores", value_enum)]
     pub cave_ores: Option<crate::caves::CaveOres>,
 
+    /// Vanilla underground structures in --caves land, 16 to 55 blocks under the ground and never
+    /// through the surface: `mineshaft`, `dungeon` (together the bare flag) and `trialchamber`,
+    /// which is always named and needs --structure-data. Needs --crust. Off by default; without
+    /// it the output is unchanged.
+    #[arg(long = "cave-structures", value_name = "LIST", num_args = 0..=1, default_missing_value = "mineshaft,dungeon")]
+    pub cave_structures: Option<String>,
+
+    /// Vanilla surface structures in wild land: `ruinedportal` (the bare flag). Needs --crust and
+    /// --structure-data. Its buried setups need --cave-structures, else they sit on the surface.
+    /// Off by default; without it the output is unchanged.
+    #[arg(long = "surface-structures", value_name = "LIST", num_args = 0..=1, default_missing_value = "ruinedportal")]
+    pub surface_structures: Option<String>,
+
+    /// Minecraft's own structure files: `auto` (your installation), your Minecraft folder, a jar,
+    /// or a folder made by tools/vanilla_extract.py. Needed by trial chambers and ruined portals.
+    #[arg(long = "structure-data", value_name = "DIR")]
+    pub structure_data: Option<PathBuf>,
+
     /// Seed for --caves and --cave-zone-map: each seed gives the same area a different cave
     /// layout. Omitted keeps the built-in seed, so an area always gets the same caves.
     #[arg(long = "cave-seed", value_name = "SEED")]
     pub cave_seed: Option<u64>,
+
+    /// With --mini-earth: how far under the sea, in blocks from the coast, --caves and the
+    /// underground structures reach. Past that the rock is plain stone and deepslate, without
+    /// ores or stone blobs. 200 suits 1:1000, 300 suits 1:500. Without it nothing changes.
+    #[arg(long = "cave-coast", value_name = "BLOCKS")]
+    pub cave_coast: Option<u32>,
 
     /// Y that stands for vanilla's world floor in the cave passes, a multiple of 16 from
     /// -2032 to 2016. One value for every run makes caves, the lava sea and the deepslate
@@ -722,11 +995,58 @@ pub struct Args {
     #[arg(long, value_enum, default_value_t = RoadDetail::Max)]
     pub road_detail: RoadDetail,
 
+    /// What asphalt roads are made of: arnis (gray concrete powder and cyan terracotta mixed),
+    /// concrete (gray concrete only), powder (gray concrete powder only) or terracotta (cyan
+    /// terracotta only). Cobbles, setts, brick, gravel and earth stay as they are.
+    #[arg(long, value_enum, default_value_t = RoadSurface::Arnis)]
+    pub road_surface: RoadSurface,
+
+    /// Half steps in the colour of the road, its lines and bike lanes wherever it climbs a
+    /// block, with or without --regional-style. Java worlds with --mc-version 26.3 get concrete
+    /// slabs and need Minecraft 26.3 or newer (older versions lose them); otherwise the nearest
+    /// older slabs are used.
+    #[arg(long)]
+    pub fit_road_slabs: bool,
+
+    /// Cycle paths and lanes: realistic (with --regional-style on, the country's paint; a
+    /// mapped colour wins), red (all red) or arnis (as before: paths red, no lanes painted).
+    #[arg(long, value_enum, default_value_t = BikeLanes::Realistic)]
+    pub bike_lanes: BikeLanes,
+
     /// Lay asphalt, concrete and paving mixes and built-up stone ground in patches a few
     /// blocks across instead of a per-block speckle, and give pitched clay roofs a full
     /// block in their stairs' colour, so no single block stands out as a dot.
     #[arg(long)]
     pub surface_patches: bool,
+
+    /// Build houses the way their region does, from bundled style kits: walls, roofs, windows,
+    /// storeys, balconies and shops by country, kind of quarter and age, wherever the map says
+    /// nothing. Off builds every place by the generator's broad regions.
+    #[arg(long, value_enum, default_value_t = RegionalStyle::Off)]
+    pub regional_style: RegionalStyle,
+
+    /// Keep houses out of the lanes and a block of pavement free between road and wall, by
+    /// narrowing the road there and, where that is not enough, stepping the wall back a block or
+    /// two. On with the regional style unless it says off.
+    #[arg(long, value_name = "on|off", action = clap::ArgAction::Set, num_args = 0..=1,
+          default_missing_value = "on", value_parser = on_off)]
+    pub street_room: Option<bool>,
+
+    /// Put our own finished models of famous buildings on the map, instead of the generator's
+    /// house or our older model there. On with the regional style unless it says off.
+    #[arg(long, value_name = "on|off", action = clap::ArgAction::Set, num_args = 0..=1,
+          default_missing_value = "on", value_parser = on_off)]
+    pub own_models: Option<bool>,
+
+    /// Also place the models in this folder, one folder each with model.json and model.schem:
+    /// for models that may stand in our own worlds but are never handed on.
+    #[arg(long, value_name = "FOLDER")]
+    pub own_use_models: Option<PathBuf>,
+
+    /// Put farm animals of the country on pastures and in villages. Needs the regional style;
+    /// at most six to 128 x 128 blocks, and they stay for good. Java only.
+    #[arg(long)]
+    pub regional_animals: bool,
 
     /// Leave out buildings: OSM buildings, building parts, doors and entrances, the
     /// Overture footprints, landmarks and Mapillary facades. Roads, rail, water, land cover
@@ -734,10 +1054,17 @@ pub struct Args {
     #[arg(long = "no-buildings", default_value_t = true, action = ArgAction::SetFalse)]
     pub buildings: bool,
 
+    /// Park no cars anywhere. By default they stand in the marked stalls of car parks and,
+    /// with --moving-vehicles and the regional style, as the same models along streets where
+    /// the map gives parking.
+    #[arg(long = "no-parked-cars", default_value_t = true, action = ArgAction::SetFalse)]
+    pub parked_cars: bool,
+
     /// Which 3D props to place: all, none, or a list of boat, car, crane, excavator,
     /// fountain, helicopter, jetbridge, landmark, lighthouse, plane, playground, starship,
     /// tombstone, tractor and windturbine. Given, it decides the props whatever --no-3d
-    /// says; left out, they follow --no-3d.
+    /// says; left out, they follow --no-3d, and --post-apocalyptic leaves out crane,
+    /// excavator, helicopter, jetbridge, starship and windturbine.
     #[arg(long, value_parser = crate::structures::PropSet::parse)]
     pub props: Option<crate::structures::PropSet>,
 
@@ -785,8 +1112,30 @@ pub struct Args {
 }
 
 /// Water options. Off unless asked for, so the GUI runs on `WaterArgs::default()`.
-#[derive(clap::Args, Debug, Default)]
+#[derive(clap::Args, Debug)]
 pub struct WaterArgs {
+    /// Underwater look. `vanilla` is like the game's own waters; `classic` is the bed up to 6
+    /// deep with patches.
+    #[arg(long, value_enum, default_value_t = crate::water_depth::WaterBed::Vanilla)]
+    pub water_bed: crate::water_depth::WaterBed,
+
+    /// The deepest water bed, in blocks under the surface block (3 to 30). The classic bed
+    /// never goes past 6.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i32).range(3..=30))]
+    pub water_max_depth: i32,
+
+    /// Vanilla bed: holes and cracks, in percent of the game's (0 to 200).
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(0..=200))]
+    pub water_holes: u32,
+
+    /// Vanilla bed: seagrass, kelp, pickles and lily pads, in percent (0 to 200).
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(0..=200))]
+    pub water_plants: u32,
+
+    /// Vanilla bed: coral reefs in warm seas, in percent (0 to 200).
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(0..=200))]
+    pub coral: u32,
+
     /// River bed shape. `v1` digs mapped rivers, canals and streams a U-shaped bed that
     /// deepens with their width, in patches of earth, sand and gravel; lakes and the sea
     /// keep their bed.
@@ -801,7 +1150,38 @@ pub struct WaterArgs {
     pub water_detail: crate::water_detail::WaterDetail,
 }
 
+impl Default for WaterArgs {
+    fn default() -> Self {
+        Self {
+            water_bed: Default::default(),
+            water_max_depth: 30,
+            water_holes: 100,
+            water_plants: 100,
+            coral: 100,
+            river_bed: Default::default(),
+            water_detail: Default::default(),
+        }
+    }
+}
+
 impl WaterArgs {
+    /// How the vanilla bed is built.
+    /// `shell` is the thickness of the ground and its bedrock where the world is a shell
+    /// (`--crust`, `--crust-bedrock`): the bed stays well over that floor.
+    pub fn bed_options(&self, shell: Option<(i32, i32)>) -> crate::water_depth::BedOptions {
+        let room = shell.map_or(i32::MAX, |(crust, bedrock)| (crust - bedrock - 6).max(0));
+        crate::water_depth::BedOptions {
+            max_depth: self
+                .water_max_depth
+                .min(crate::water_depth::DEEPEST)
+                .min(room),
+            holes: f64::from(self.water_holes) / 100.0,
+            plants: f64::from(self.water_plants) / 100.0,
+            coral: f64::from(self.coral) / 100.0,
+            ..Default::default()
+        }
+    }
+
     /// Whether a line waterway is piped under the roads at grade on its centreline, so a
     /// path along a stream leaves no strip of water on either side. Any water option.
     pub fn pipes_channels_under_roads(&self) -> bool {
@@ -857,6 +1237,25 @@ impl Default for ScatterArgs {
     }
 }
 
+fn parse_block_box(s: &str) -> Result<[i32; 4], String> {
+    let v: Vec<i32> = s
+        .split(',')
+        .map(|p| p.trim().parse::<i32>())
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("{s}: {e}"))?;
+    match v[..] {
+        [x0, z0, x1, z1] if x0 <= x1 && z0 <= z1 => Ok([x0, z0, x1, z1]),
+        _ => Err(format!("{s}: expected MIN_X,MIN_Z,MAX_X,MAX_Z")),
+    }
+}
+
+fn parse_cave_squeeze(s: &str) -> Result<f64, String> {
+    match s.trim().parse::<f64>() {
+        Ok(v) if (1.0..=4.0).contains(&v) => Ok(v),
+        _ => Err(format!("{s}: expected a factor from 1.0 to 4.0")),
+    }
+}
+
 fn parse_density(s: &str) -> Result<f64, String> {
     match s.trim().parse::<f64>() {
         Ok(v) if (0.0..=1.0).contains(&v) => Ok(v),
@@ -907,6 +1306,12 @@ pub struct UnitArgs {
           value_parser = clap::value_parser!(i32).range(0..=64))]
     pub margin_regions: i32,
 
+    /// Blocks a single --one-world run builds past every side of its area without writing
+    /// them, so trees and other features rooted in a neighbouring area, built by its own
+    /// run, reach in whole. A multiple of 16, up to 512; 0 (the default) builds the area only.
+    #[arg(long, value_name = "N", default_value_t = 0, value_parser = parse_halo_blocks)]
+    pub halo_blocks: i32,
+
     /// Skip the pieces of a --one-world job whose every chunk is already in the world, say
     /// from an earlier job over part of this one.
     #[arg(long)]
@@ -931,6 +1336,13 @@ pub struct UnitArgs {
     /// them); kept with the job, and an empty list builds every cell again.
     #[arg(long, hide = true, value_name = "N,N...", value_parser = parse_cells)]
     pub skip_cells: Option<std::collections::BTreeSet<u32>>,
+}
+
+fn parse_halo_blocks(s: &str) -> Result<i32, String> {
+    match s.parse::<i32>() {
+        Ok(n) if (0..=512).contains(&n) && n % 16 == 0 => Ok(n),
+        _ => Err(format!("{s}: a multiple of 16 from 0 to 512")),
+    }
 }
 
 /// `--skip-cells`: plan indexes, comma separated; empty for none.
@@ -1036,10 +1448,76 @@ fn parse_workers(s: &str) -> Result<Workers, String> {
     }
 }
 
+fn on_off(value: &str) -> Result<bool, String> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("on or off".to_string()),
+    }
+}
+
 impl Args {
+    /// `--seed-version`, or its default: 1 for Server Earth (the live land), else 2.
+    pub fn resolved_seed_version(&self) -> u32 {
+        self.seed_version
+            .unwrap_or(if self.server_earth.is_some() { 1 } else { 2 })
+    }
+
+    /// Whether houses and roads make room for each other (`--street-room`).
+    pub fn makes_street_room(&self) -> bool {
+        self.street_room
+            .unwrap_or(self.regional_style == RegionalStyle::On)
+    }
+
+    /// Whether our own finished models stand on the map (`--own-models`).
+    pub fn places_own_models(&self) -> bool {
+        self.own_models
+            .unwrap_or(self.regional_style == RegionalStyle::On)
+    }
+
+    /// The structures `--cave-structures` asks for, or `None` when the flag is absent.
+    pub fn cave_structure_kinds(&self) -> Option<crate::caves::structures::StructureKinds> {
+        let list = self.cave_structures.as_deref()?;
+        crate::caves::structures::StructureKinds::parse(list).ok()
+    }
+
+    /// The structures `--surface-structures` asks for, or `None` when the flag is absent.
+    pub fn surface_structure_kinds(&self) -> Option<crate::surface_structures::SurfaceKinds> {
+        crate::surface_structures::SurfaceKinds::parse(self.surface_structures.as_deref()?).ok()
+    }
+
+    pub fn stronghold_mode(&self) -> crate::vanilla::cities::Mode {
+        use crate::vanilla::cities::Mode;
+        self.structure
+            .strongholds
+            .as_deref()
+            .and_then(|s| Mode::parse(s).ok())
+            .unwrap_or(Mode::Off)
+    }
+
+    /// Percent per vanilla structure kind: the old list flags count as 100, `--structures` over them.
+    pub fn structure_rates(&self) -> crate::vanilla::Rates {
+        use crate::vanilla::{DUNGEON, MINESHAFT, RUINED_PORTAL, TRIAL_CHAMBER};
+        let mut r = crate::vanilla::Rates::default();
+        let mut on = |k: usize, yes: bool| r.0[k] = if yes { 100 } else { r.0[k] };
+        if let Some(k) = self.cave_structure_kinds() {
+            on(MINESHAFT, k.mineshaft);
+            on(DUNGEON, k.dungeon);
+            on(TRIAL_CHAMBER, k.trialchamber);
+        }
+        if let Some(k) = self.surface_structure_kinds() {
+            on(RUINED_PORTAL, k.ruinedportal);
+        }
+        if let Some(list) = &self.structure.structures {
+            // Checked by validate_args.
+            let _ = r.apply(list);
+        }
+        r
+    }
+
     /// The thread count asked for with --threads, if any.
     pub fn thread_count(&self) -> Option<usize> {
-        self.threads.map(|n| n as usize)
+        self.threads.map(|n| crate::phone::cap(n as usize))
     }
 
     /// Luanti or Hytale: no Minecraft packs, entities or block entities.
@@ -1060,12 +1538,31 @@ impl Args {
 /// Live tiles build with the stock settings only, so `--live` refuses every flag that would
 /// be dropped on its tiles. `--seed`, `--cave-seed` and `--cave-datum-y` travel in the
 /// world's manifest; `--no-update-check` and `--no-cache-sweep` act on this process only.
+const MINI_LIVE_FLAGS: [&str; 14] = [
+    // Set by --mini-earth itself (mini_earth::isolate).
+    "--climate-mode",
+    "--props",
+    "--road-surface",
+    "--fit-road-slabs",
+    "--offline",
+    "--regional-style",
+    "--villages",
+    "--villagers",
+    "--village-farms",
+    "--village-table",
+    "--village-places",
+    "--village-max-people",
+    "--structures",
+    "--structure-data",
+];
+
 pub fn refuse_live_extras(args: &Args) -> Result<(), String> {
     if !args.live.live {
         return Ok(());
     }
-    let (u, w, sc) = (&args.units, &args.water, &args.scatter);
-    let used: Vec<&str> = [
+    let (u, w, sc, v) = (&args.units, &args.water, &args.scatter, &args.villages);
+    use crate::village_args::VillageArgs;
+    let mut used: Vec<&str> = [
         (args.progress.is_some(), "--progress"),
         (args.threads.is_some(), "--threads"),
         (args.ram_budget_mb.is_some(), "--ram-budget-mb"),
@@ -1080,17 +1577,17 @@ pub fn refuse_live_extras(args: &Args) -> Result<(), String> {
         (u.only_pieces.is_some(), "--only-pieces"),
         (u.snap_regions.is_some(), "--snap-regions"),
         (u.margin_regions != 0, "--margin-regions"),
+        (u.halo_blocks != 0, "--halo-blocks"),
         (u.skip_built, "--skip-built"),
         (u.piece_order.is_some(), "--piece-order"),
         (u.plan_mask.is_some(), "--plan-mask"),
         (u.stitch_map, "--stitch-map"),
         (u.skip_cells.is_some(), "--skip-cells"),
+        // The city sets its own origin and has no parked cars.
         (
-            args.region_format != crate::output_args::RegionFormat::Mca,
-            "--region-format",
+            args.origin.is_some() && !args.infinite_city && args.mini_earth.is_none(),
+            "--origin",
         ),
-        (args.blinear_level != 6, "--blinear-level"),
-        (args.origin.is_some(), "--origin"),
         (args.world_border, "--world-border"),
         (args.map_item_only, "--map-item-only"),
         (args.dh_lod_only, "--dh-lod-only"),
@@ -1098,6 +1595,11 @@ pub fn refuse_live_extras(args: &Args) -> Result<(), String> {
         (args.bake_lighting_only, "--bake-lighting-only"),
         (args.voxy_lod, "--voxy-lod"),
         (args.dh_lod, "--dh-lod"),
+        (w.water_bed != Default::default(), "--water-bed"),
+        (w.water_max_depth != 30, "--water-max-depth"),
+        (w.water_holes != 100, "--water-holes"),
+        (w.water_plants != 100, "--water-plants"),
+        (w.coral != 100, "--coral"),
         (w.river_bed != Default::default(), "--river-bed"),
         (w.water_detail != Default::default(), "--water-detail"),
         (args.climate_mode != Default::default(), "--climate-mode"),
@@ -1123,9 +1625,56 @@ pub fn refuse_live_extras(args: &Args) -> Result<(), String> {
         (args.export_tree_packs.is_some(), "--export-tree-packs"),
         (args.cave_style.is_some(), "--cave-style"),
         (args.cave_ores.is_some(), "--cave-ores"),
+        (args.cave_structures.is_some(), "--cave-structures"),
+        (args.surface_structures.is_some(), "--surface-structures"),
+        (args.structure_data.is_some(), "--structure-data"),
+        (args.structure.structures.is_some(), "--structures"),
+        (args.structure.strongholds.is_some(), "--strongholds"),
+        (
+            args.structure.stronghold_places.is_some(),
+            "--stronghold-places",
+        ),
+        (args.structure.city_table.is_some(), "--city-table"),
+        (
+            args.structure.structure_min_distance.is_some(),
+            "--structure-min-distance",
+        ),
         (args.road_detail != RoadDetail::Max, "--road-detail"),
+        (args.road_surface != RoadSurface::Arnis, "--road-surface"),
+        (args.fit_road_slabs, "--fit-road-slabs"),
+        (args.bike_lanes != BikeLanes::Realistic, "--bike-lanes"),
         (args.surface_patches, "--surface-patches"),
+        (
+            args.regional_style != RegionalStyle::Off,
+            "--regional-style",
+        ),
+        (args.regional_animals, "--regional-animals"),
+        (v.field_water != Default::default(), "--field-water"),
+        (
+            v.field_water_where != Default::default(),
+            "--field-water-where",
+        ),
+        (v.field_crops != Default::default(), "--field-crops"),
+        (v.villages, "--villages"),
+        (v.villagers != 100, "--villagers"),
+        (!v.village_farms, "--village-farms"),
+        (v.village_table.is_some(), "--village-table"),
+        (
+            v.village_places != VillageArgs::default().village_places,
+            "--village-places",
+        ),
+        (
+            v.village_max_people != VillageArgs::default().village_max_people,
+            "--village-max-people",
+        ),
+        (v.village_dimension.is_some(), "--village-dimension"),
+        (args.mc_version != JavaVersion::default(), "--mc-version"),
+        (args.traffic_lights, "--traffic-lights"),
+        (args.street_room.is_some(), "--street-room"),
+        (args.own_models.is_some(), "--own-models"),
+        (args.own_use_models.is_some(), "--own-use-models"),
         (!args.buildings, "--no-buildings"),
+        (!args.parked_cars && !args.infinite_city, "--no-parked-cars"),
         (args.props.is_some(), "--props"),
         (args.props_min_scale.is_some(), "--props-min-scale"),
         (args.loot_table.is_some(), "--loot-table"),
@@ -1133,6 +1682,10 @@ pub fn refuse_live_extras(args: &Args) -> Result<(), String> {
         (args.osm_pbf.is_some(), "--osm-pbf"),
         (args.osm_pbf_url.is_some(), "--osm-pbf-url"),
         (!args.overpass_url.is_empty(), "--overpass-url"),
+        (
+            args.settings_file.save_settings.is_some(),
+            "--save-settings",
+        ),
         (args.offline, "--offline"),
         (args.prewarm, "--prewarm"),
         (args.prewarm_first, "--prewarm-first"),
@@ -1140,6 +1693,20 @@ pub fn refuse_live_extras(args: &Args) -> Result<(), String> {
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
     .collect();
+    // A Mini Earth is built the way it is built in one go: its tiles carry these.
+    if args.mini_earth.is_some() {
+        used.retain(|flag| !MINI_LIVE_FLAGS.contains(flag));
+    }
+    let used = [used, args.nature.changed()].concat();
+    // The server writes the region files itself, so only Leaf can be asked for B_Linear.
+    if args.region_format == crate::output_args::RegionFormat::Blinear
+        && !matches!(
+            args.live.server_kind(args),
+            ServerKind::Leaf | ServerKind::External
+        )
+    {
+        return Err("--region-format blinear needs --live-server leaf.".to_string());
+    }
     if used.is_empty() {
         return Ok(());
     }
@@ -1170,6 +1737,18 @@ pub fn capabilities_json() -> String {
 pub enum ProgressFormat {
     /// One JSON object per line.
     Json,
+}
+
+impl LiveArgs {
+    pub fn server_kind(&self, args: &Args) -> ServerKind {
+        self.server.unwrap_or(
+            if args.region_format == crate::output_args::RegionFormat::Blinear {
+                ServerKind::Leaf
+            } else {
+                ServerKind::Vanilla
+            },
+        )
+    }
 }
 
 /// Live mode: the One World on a local Minecraft server, generated around the players.
@@ -1204,7 +1783,26 @@ pub struct LiveArgs {
     #[arg(long = "live-lan", requires = "live")]
     pub lan: bool,
 
+    /// The server live mode runs: vanilla (default), the newest paper or leaf, or external
+    /// for your own Paper or Leaf server with the Arnis Live plugin. --region-format
+    /// blinear picks leaf by itself.
+    #[arg(long = "live-server", value_enum, requires = "live")]
+    pub server: Option<ServerKind>,
+
+    /// Download the newest Paper or Leaf server if it is not here yet.
+    #[arg(long = "live-download", requires = "live")]
+    pub download: bool,
+
+    /// Stop the Paper or Leaf server an earlier Arnis left running on this world.
+    #[arg(long = "live-stop-leftover", requires = "live")]
+    pub stop_leftover: bool,
+
     /// Internal: one tile of a live session.
+    /// Create the live world and stop: the app's Mini Earth does this in a run of its own,
+    /// as the data set of a run stays loaded for the whole process.
+    #[arg(long = "live-create-only", hide = true, requires = "live")]
+    pub create_only: bool,
+
     #[arg(long = "live-tile", hide = true)]
     pub tile: bool,
 }
@@ -1212,10 +1810,14 @@ pub struct LiveArgs {
 impl Default for LiveArgs {
     fn default() -> Self {
         Self {
+            create_only: false,
             live: false,
             accept_eula: false,
             version: None,
             view_distance: crate::live::DEFAULT_VIEW_DISTANCE,
+            server: None,
+            download: false,
+            stop_leftover: false,
             port: None,
             lan: false,
             tile: false,
@@ -1439,7 +2041,21 @@ impl Args {
         self.mode.skip_objects() || self.scale < OBJECT_SKIP_SCALE
     }
 
-    /// The prop families this run places: `--props`, else all or none by `--no-3d`;
+    /// Turns every map item and entity off, see `map_items`.
+    pub fn leave_out_map_items(&mut self) {
+        self.map_items = false;
+        self.map_item = false;
+        self.building_facades = false;
+        self.mapillary_facades = Some(false);
+    }
+
+    /// Whether props are built from plain blocks only: `--vanilla-props`, ruins or no map items.
+    pub fn vanilla_props(&self) -> bool {
+        self.vanilla_props || self.post_apocalyptic || !self.map_items
+    }
+
+    /// The prop families this run places: `--props`, else all
+    /// (`PropSet::RUINS` in ruins) or none by `--no-3d`;
     /// none in a blueprint, without objects or below `--props-min-scale`.
     pub fn props(&self) -> crate::structures::PropSet {
         use crate::structures::PropSet;
@@ -1451,11 +2067,18 @@ impl Args {
         {
             return PropSet::NONE;
         }
-        self.props.unwrap_or(if self.use_3d {
-            PropSet::ALL
+        let props = self
+            .props
+            .unwrap_or(match (self.use_3d, self.post_apocalyptic) {
+                (true, true) => PropSet::RUINS,
+                (true, false) => PropSet::ALL,
+                (false, _) => PropSet::NONE,
+            });
+        if self.parked_cars {
+            props
         } else {
-            PropSet::NONE
-        })
+            props.without(crate::structures::Prop::Car)
+        }
     }
 
     /// Whether objects are being skipped only because the scale is below `OBJECT_SKIP_SCALE`.
@@ -1704,11 +2327,19 @@ pub fn apply_feature_needs(args: &mut Args) {
     if !args.buildings {
         args.mapillary_facades = Some(false);
     }
-    if args.caves || args.disasters {
+    // A shell is ground of a given thickness; without the fill it would be hollow.
+    if args.caves || args.disasters || args.crust.is_some() {
         args.fillground = true;
     }
     if args.disasters {
         args.ground_level = args.ground_level.max(DISASTER_GROUND_LEVEL);
+    }
+    // At the default ground level a shell's floor would sit on the world's own: no empty
+    // space under it. A level that was chosen, and a One World's or a piece's, stays.
+    if let Some(level) = shell_ground_level(args) {
+        if args.ground_level == DEFAULT_GROUND_LEVEL {
+            args.ground_level = level;
+        }
     }
     if args.zombie_outbreak || args.disasters {
         args.mob_spawning = MobSpawning::Off;
@@ -1757,6 +2388,8 @@ pub fn apply_body_defaults(args: &mut Args) {
     args.winter = false;
     args.christmas = ChristmasMode::Off;
     args.post_apocalyptic = false;
+    args.style_decay = false;
+    args.style_decay2 = false;
     // The superflat template is a grass plain with villages.
     args.world_type = WorldType::Void;
     args.scale = args.body.world_scale();
@@ -1765,6 +2398,8 @@ pub fn apply_body_defaults(args: &mut Args) {
     args.canopy_height = false;
     args.use_3d = false;
     args.interior = false;
+    args.villages.villages = false;
+    args.villages.field_water = crate::village_args::FieldWater::Off;
     args.legacy_trees = false;
     args.aws_only_elevation = false;
     // The cave passes dress an Earth underground: lush moss, rivers, coral reefs.
@@ -1799,6 +2434,9 @@ pub fn apply_body_defaults(args: &mut Args) {
 /// A blueprint shows where buildings stand, not what they look like, so whatever
 /// dresses a building or stands in for one is off, and so is street furniture.
 fn apply_mode_defaults(args: &mut Args) {
+    if !args.map_items {
+        args.leave_out_map_items();
+    }
     if args.mode != GenerationMode::Blueprint {
         return;
     }
@@ -1843,6 +2481,66 @@ pub fn resolve_shapes(args: &mut Args) -> Result<(), String> {
     Ok(())
 }
 
+/// The lowest ground level that leaves 24 empty blocks under a shell's floor, where the run
+/// is free to choose it.
+pub fn shell_ground_level(args: &Args) -> Option<i32> {
+    let crust = args
+        .crust
+        .filter(|_| !args.one_world && !args.units.coordinates())?;
+    Some(crate::world_editor::DEFAULT_MIN_Y + crust + args.crust_bedrock.clamp(1, 16) + 24)
+}
+
+pub(crate) fn check_shell(args: &Args) -> Result<(), String> {
+    let Some(crust) = args.crust else {
+        return Ok(());
+    };
+    if args.infinite_city {
+        return Err("A shell world is not available in Arnis Infinite.".to_string());
+    }
+    if args.luanti || args.hytale {
+        return Err("A shell world is only available for Java and Bedrock worlds.".to_string());
+    }
+    // Under 64 there is no room between the floor and the 16 blocks kept under the ground.
+    let strongholds = args
+        .structure
+        .strongholds
+        .as_deref()
+        .map(crate::vanilla::cities::Mode::parse);
+    if crust < 64
+        && matches!(strongholds, Some(Ok(mode)) if mode != crate::vanilla::cities::Mode::Off)
+    {
+        return Err("Strongholds need a shell of 64 blocks or more.".to_string());
+    }
+    Ok(())
+}
+
+fn check_strongholds(args: &Args) -> Result<(), String> {
+    use crate::vanilla::cities::{parse_places, Mode};
+    let places = &args.structure.stronghold_places;
+    let Some(mode) = &args.structure.strongholds else {
+        return match places {
+            Some(_) => Err(
+                "--stronghold-places needs --strongholds (list, or another mode to add to)."
+                    .to_string(),
+            ),
+            None => Ok(()),
+        };
+    };
+    let mode = Mode::parse(mode).map_err(|e| format!("--strongholds: {e}"))?;
+    parse_places(places.as_deref().unwrap_or(""))
+        .map_err(|e| format!("--stronghold-places: {e}"))?;
+    if mode == Mode::Off {
+        return Ok(());
+    }
+    if mode == Mode::List && places.is_none() {
+        return Err("--strongholds list needs --stronghold-places.".to_string());
+    }
+    if !args.fillground && !args.caves {
+        return Err("--strongholds needs --fillground or --caves.".to_string());
+    }
+    Ok(())
+}
+
 pub fn validate_args(args: &Args) -> Result<(), String> {
     let cave_preview = args.cave_zone_map.is_some();
     if (args.cave_style.is_some() || args.cave_seed.is_some()) && !args.caves && !cave_preview {
@@ -1850,8 +2548,52 @@ pub fn validate_args(args: &Args) -> Result<(), String> {
             "--cave-style and --cave-seed only apply to --caves or --cave-zone-map.".to_string(),
         );
     }
+    if args.villages.villages && !args.interior {
+        return Err(
+            "--villages needs --interior: villagers sleep in furnished houses.".to_string(),
+        );
+    }
+    let by_village = args.villages.villages
+        || args.villages.field_water != crate::village_args::FieldWater::Off
+            && args.villages.field_water_where == crate::village_args::FieldWaterWhere::Villages;
+    if by_village
+        && args.one_world
+        && args.villages.village_table.is_none()
+        && args.mini_earth.is_none()
+    {
+        return Err(
+            "Villages in a One World need --village-table: each job counts only its own \
+             houses, so two jobs can disagree about the same village."
+                .to_string(),
+        );
+    }
     if args.cave_ores.is_some() && !args.caves {
         return Err("--cave-ores only applies to --caves.".to_string());
+    }
+    if let Some(list) = &args.cave_structures {
+        crate::caves::structures::StructureKinds::parse(list)
+            .map_err(|e| format!("--cave-structures: {e}"))?;
+        if !args.caves {
+            return Err("--cave-structures only applies to --caves.".to_string());
+        }
+        crate::caves::structures::check_data(args)?;
+    }
+    if let Some(list) = &args.surface_structures {
+        crate::surface_structures::SurfaceKinds::parse(list)
+            .map_err(|e| format!("--surface-structures: {e}"))?;
+        let Some(dir) = &args.structure_data else {
+            return Err("--surface-structures needs --structure-data DIR.".to_string());
+        };
+        crate::surface_structures::load_templates(dir)
+            .map_err(|e| format!("--structure-data: {e}"))?;
+    }
+    check_strongholds(args)?;
+    check_shell(args)?;
+    if let Some(list) = &args.structure.structures {
+        crate::vanilla::Rates::parse(list).map_err(|e| format!("--structures: {e}"))?;
+        if args.structure_rates().underground() && !args.caves {
+            return Err("--structures: the underground ones only apply to --caves.".to_string());
+        }
     }
     if let Some(y) = args.cave_datum_y {
         if !args.caves {
@@ -1913,6 +2655,14 @@ pub fn validate_args(args: &Args) -> Result<(), String> {
     if args.units.only_pieces.is_some() && !args.units.coordinates() {
         return Err(
             "--only-pieces only applies to a job built in pieces (--unit-regions).".to_string(),
+        );
+    }
+    if args.units.halo_blocks != 0
+        && (!args.one_world || planned || args.units.one_world_unit.is_some())
+    {
+        return Err(
+            "--halo-blocks only applies to a single --one-world run; a job built in pieces has its own halo."
+                .to_string(),
         );
     }
     if args.units.skip_cells.is_some() && !args.units.coordinates() {
@@ -2037,7 +2787,7 @@ pub fn validate_args(args: &Args) -> Result<(), String> {
         ));
     }
 
-    if args.mc_version != JavaVersion::default() {
+    if !args.mc_version.is_current() {
         if !args.java() {
             return Err("--mc-version only applies to Java worlds.".to_string());
         }
@@ -2103,7 +2853,7 @@ pub fn validate_args(args: &Args) -> Result<(), String> {
         if args.mapillary_probe {
             return Err("--one-world and --mapillary-probe do not combine.".to_string());
         }
-    } else if args.world_name.is_some() {
+    } else if args.world_name.is_some() && args.mini_earth.is_none() {
         return Err("--world-name only applies to --one-world.".to_string());
     }
     if args.projection == crate::projection::ProjectionKind::WebMercator && !args.one_world {
@@ -2453,6 +3203,132 @@ mod tests {
     }
 
     #[test]
+    fn stronghold_flags() {
+        let p = |x: &[&str]| {
+            Args::try_parse_from(
+                [&["arnis", "--output-dir", ".", "--bbox", "1,2,3,4"][..], x].concat(),
+            )
+            .unwrap()
+        };
+        let ok = |x: &[&str]| check_strongholds(&p(x));
+        assert!(ok(&[
+            "--caves",
+            "--strongholds",
+            "list",
+            "--stronghold-places",
+            "1,2"
+        ])
+        .is_ok());
+        assert!(ok(&["--strongholds", "off"]).is_ok());
+        assert!(ok(&["--caves", "--strongholds", "capitals"]).is_ok());
+        assert!(ok(&["--strongholds", "one"])
+            .unwrap_err()
+            .contains("--fillground"));
+        assert!(ok(&["--caves", "--strongholds", "list"]).is_err());
+        assert!(ok(&["--stronghold-places", "1,2"]).is_err());
+        assert!(ok(&["--caves", "--strongholds", "some"]).is_err());
+    }
+
+    #[test]
+    fn structures_flag() {
+        let p = |x: &[&str]| {
+            Args::try_parse_from(
+                ["arnis", "--output-dir", ".", "--bbox", "1,2,3,4"]
+                    .iter()
+                    .chain(x),
+            )
+            .unwrap()
+        };
+        assert!(!p(&[]).structure_rates().any());
+        assert_eq!(
+            p(&["--caves", "--cave-structures"]).structure_rates().0[..4],
+            [100, 100, 0, 0]
+        );
+        assert_eq!(
+            p(&[
+                "--caves",
+                "--cave-structures",
+                "--structures",
+                "dungeon=0,ruinedportal=50"
+            ])
+            .structure_rates()
+            .0[..4],
+            [100, 0, 0, 50]
+        );
+        let ok = |x: &[&str]| validate_args(&p(x));
+        assert!(ok(&["--structures", "ruinedportal"]).is_ok());
+        assert!(ok(&["--structures", "mineshaft"]).is_err());
+        assert!(ok(&["--caves", "--structures", "all"]).is_ok());
+        assert!(ok(&["--structures", "stronghold"]).is_err());
+        assert!(
+            refuse_live_extras(&p(&["--live", "--one-world", "--structures", "none"])).is_err()
+        );
+    }
+
+    #[test]
+    fn an_infinite_world_can_be_live() {
+        let base = [
+            "arnis",
+            "--output-dir",
+            ".",
+            "--live",
+            "--one-world",
+            "--infinite",
+            "--seed",
+            "7",
+        ];
+        let mut args = Args::try_parse_from(base).unwrap();
+        crate::infinite_city::live_settings(&mut args).unwrap();
+        refuse_live_extras(&args).unwrap();
+        assert_eq!(args.live.server_kind(&args), ServerKind::Vanilla);
+    }
+
+    #[test]
+    fn blinear_live_picks_leaf_and_refuses_paper() {
+        let base = [
+            "arnis",
+            "--output-dir",
+            ".",
+            "--live",
+            "--one-world",
+            "--region-format",
+            "blinear",
+        ];
+        let args = Args::try_parse_from(base).unwrap();
+        assert_eq!(args.live.server_kind(&args), ServerKind::Leaf);
+        refuse_live_extras(&args).unwrap();
+        let args =
+            Args::try_parse_from(base.iter().copied().chain(["--live-server", "paper"])).unwrap();
+        assert!(refuse_live_extras(&args).is_err());
+    }
+
+    #[test]
+    fn live_refuses_the_village_options_and_the_version() {
+        for extra in [
+            &["--field-water", "hidden"][..],
+            &["--villages"],
+            &["--villagers", "50"],
+            &["--village-farms", "false"],
+            &["--field-crops", "climate"],
+            &["--mc-version", "26.3"],
+            &["--traffic-lights"],
+        ] {
+            let base = [
+                "arnis",
+                "--output-dir",
+                ".",
+                "--bbox",
+                "1,2,3,4",
+                "--live",
+                "--one-world",
+            ];
+            let args = Args::try_parse_from(base.iter().chain(extra)).unwrap();
+            let message = refuse_live_extras(&args).unwrap_err();
+            assert!(message.contains(extra[0]), "{message}");
+        }
+    }
+
+    #[test]
     fn cave_datum_stays_inside_the_world() {
         let p = |x: &[&str]| {
             Args::try_parse_from(
@@ -2522,6 +3398,14 @@ mod tests {
         assert!(p(&["--snap-regions", "square"]).is_err());
         assert!(p(&["--margin-regions", "-1"]).is_err());
         assert_eq!(p(&[]).unwrap().units.margin_regions, 0);
+        // --halo-blocks: a single One World run only, whole chunks.
+        assert!(!refused(&with(&["--halo-blocks", "32"]), "--halo-blocks"));
+        assert!(refused(
+            &with(&["--halo-blocks", "32", "--unit-regions", "2"]),
+            "--halo-blocks"
+        ));
+        assert!(p(&["--halo-blocks", "20"]).is_err() && p(&["--halo-blocks", "528"]).is_err());
+        assert_eq!(p(&[]).unwrap().units.halo_blocks, 0);
         assert!(refused(&with(&["--skip-built"]), "--skip-built"));
         assert!(!refused(
             &with(&["--unit-regions", "2", "--skip-built"]),
@@ -3285,6 +4169,18 @@ mod tests {
     }
 
     #[test]
+    fn ruins_force_vanilla_props() {
+        let parse = |extra: &[&str]| {
+            let mut cmd = vec!["arnis", "--output-dir", "out", "--bbox", "1,2,3,4"];
+            cmd.extend_from_slice(extra);
+            Args::parse_from(cmd)
+        };
+        assert!(!parse(&[]).vanilla_props());
+        assert!(parse(&["--vanilla-props"]).vanilla_props());
+        assert!(parse(&["--post-apocalyptic"]).vanilla_props());
+    }
+
+    #[test]
     fn winter_and_ruins_stay_on_earth() {
         let parse = |extra: &[&str]| {
             let mut cmd = vec!["arnis", "--output-dir", "out", "--bbox", "1,2,3,4"];
@@ -3646,6 +4542,25 @@ mod tests {
     }
 
     #[test]
+    fn mini_live_takes_what_mini_earth_sets_itself() {
+        let data = tempfile::tempdir().unwrap();
+        for file in ["archives.json", "manifest.json"] {
+            std::fs::write(data.path().join(file), "{}").unwrap();
+        }
+        std::fs::write(data.path().join("heights.pmtiles"), "").unwrap();
+        let mut args = Args::parse_from([
+            "arnis",
+            "--output-dir",
+            data.path().to_str().unwrap(),
+            "--live",
+            "--one-world",
+            &format!("--mini-earth={}", data.path().display()),
+        ]);
+        crate::mini_earth::isolate(&mut args).unwrap();
+        refuse_live_extras(&args).unwrap();
+    }
+
+    #[test]
     fn live_with_advanced_flags_is_refused() {
         let tmpdir = tempfile::tempdir().unwrap();
         let tmp_path = tmpdir.path().to_str().unwrap();
@@ -3791,9 +4706,10 @@ mod tests {
         };
         let bl = ["--region-format", "blinear"];
         assert!(validate_args(&parse(&bl)).is_ok());
+        assert!(validate_args(&parse(&[bl[0], bl[1], "--one-world"])).is_ok());
         assert_eq!(parse(&bl).blinear_level(), Some(6));
         assert_eq!(parse(&[]).blinear_level(), None);
-        for refused in ["--dh-lod", "--voxy-lod", "--one-world", "--bedrock"] {
+        for refused in ["--dh-lod", "--voxy-lod", "--bedrock"] {
             let args = parse(&[bl[0], bl[1], refused]);
             assert!(validate_args(&args).is_err(), "{refused}");
         }
@@ -3845,6 +4761,20 @@ mod tests {
     }
 
     #[test]
+    fn this_fork_pins_christmas_and_published_models_off() {
+        let parse =
+            |extra: &[&str]| Args::parse_from(["arnis", "--bbox", "1,2,3,4"].iter().chain(extra));
+        let args = parse(&[]);
+        assert_eq!(args.christmas, ChristmasMode::Off);
+        assert!(
+            !args.published_models
+                && args.use_3d
+                && parse(&[]).props() == crate::structures::PropSet::ALL
+        );
+        assert!(parse(&["--published-models"]).published_models);
+    }
+
+    #[test]
     fn laser_downloads_require_a_feature_the_mode_uses() {
         let features = |extra: &[&str]| {
             Args::parse_from(["arnis", "--lidar=true"].iter().chain(extra)).lidar_features()
@@ -3870,6 +4800,15 @@ mod tests {
             |extra: &[&str]| Args::parse_from(["arnis", "--bbox", "1,2,3,4"].iter().chain(extra));
         assert_eq!(parse(&[]).props(), PropSet::ALL);
         assert_eq!(parse(&["--no-3d"]).props(), PropSet::NONE);
+        let no_cars = parse(&["--no-parked-cars"]).props();
+        assert!(!no_cars.has(Prop::Car) && no_cars.has(Prop::Boat));
+        let ruins = parse(&["--post-apocalyptic"]).props();
+        for gone in [Prop::Crane, Prop::Windturbine, Prop::Starship] {
+            assert!(!ruins.has(gone));
+        }
+        assert!(ruins.has(Prop::Car) && ruins.has(Prop::Landmark));
+        let forced = parse(&["--post-apocalyptic", "--props", "all"]).props();
+        assert_eq!(forced, PropSet::ALL);
         let car = parse(&["--no-3d", "--props", "car"]).props();
         assert!(car.has(Prop::Car) && !car.has(Prop::Boat));
         assert_eq!(parse(&["--props", "none"]).props(), PropSet::NONE);
@@ -3949,5 +4888,20 @@ mod tests {
         let args = resolved(&["--polygon-file", file, "--polygon", tri]).unwrap();
         assert_eq!(args.shapes.unwrap().polygons().len(), 2);
         assert!(resolved(&["--polygon-file", "/no/such/file.geojson"]).is_err());
+    }
+
+    #[test]
+    fn a_shell_world_gets_room_under_its_floor() {
+        let level = |extra: &[&str]| {
+            let mut cmd = vec!["arnis", "--output-dir", ".", "--bbox", "1,2,3,4"];
+            cmd.extend_from_slice(extra);
+            let mut args = Args::try_parse_from(cmd).unwrap();
+            apply_feature_needs(&mut args);
+            assert_eq!(args.fillground, args.crust.is_some());
+            args.ground_level
+        };
+        assert_eq!(level(&[]), DEFAULT_GROUND_LEVEL);
+        assert_eq!(level(&["--crust", "64"]), 29);
+        assert_eq!(level(&["--crust", "64", "--ground-level", "-40"]), -40);
     }
 }

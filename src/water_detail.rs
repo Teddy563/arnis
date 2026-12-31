@@ -155,22 +155,18 @@ impl CarveDepth {
     }
 }
 
-/// Bowl depth for one cell: a block deeper per block inward past a 1-block shoal, up to a
-/// target set by the body's half-width. Distances are chamfer-3-4 units (3 per block).
-pub fn bowl_depth(x: i32, z: i32, dt_units: u16, component_max_units: u16, scale: f64) -> i32 {
+/// Bowl depth for one cell: a block deeper per block inward past a 1-block shoal. Distances are chamfer-3-4 units (3 per block).
+pub fn bowl_depth(x: i32, z: i32, dt_units: u8, scale: f64) -> i32 {
     // The bank wobble shrinks with scale so it never swamps a body a few blocks wide.
     let s = scale.min(1.0);
     let wavelength = (12.0 / s).round().max(12.0) as i32;
     let wobble = (crate::ground_generation::value_noise_01(x, z, wavelength) - 0.5) * (4.0 * s);
-    let d_blocks = (f64::from(dt_units) + wobble) / 3.0;
-    bowl_steps(d_blocks, f64::from(component_max_units) / 3.0)
+    bowl_steps((f64::from(dt_units) + wobble) / 3.0)
 }
 
-fn bowl_steps(d_blocks: f64, hw_blocks: f64) -> i32 {
+fn bowl_steps(d_blocks: f64) -> i32 {
     const SHOAL_BLOCKS: f64 = 1.0;
-    let run = (hw_blocks - SHOAL_BLOCKS).max(0.0);
-    let target = ((hw_blocks * 0.7).round().min(run.floor()) as i32).clamp(0, BOWL_MAX_DEPTH);
-    ((d_blocks - SHOAL_BLOCKS).floor() as i32).clamp(0, target)
+    ((d_blocks - SHOAL_BLOCKS).floor() as i32).clamp(0, BOWL_MAX_DEPTH)
 }
 
 #[cfg(test)]
@@ -240,15 +236,15 @@ mod tests {
     #[test]
     fn bowl_climbs_one_block_per_block_and_caps() {
         // A wide body: depth grows by one per block past the shoal, then caps.
-        let steps: Vec<i32> = (0..10).map(|d| bowl_steps(f64::from(d), 20.0)).collect();
+        let steps: Vec<i32> = (0..10).map(|d| bowl_steps(f64::from(d))).collect();
         assert_eq!(steps, vec![0, 0, 1, 2, 3, 4, 5, 5, 5, 5]);
         for w in steps.windows(2) {
             assert!(w[1] - w[0] <= 1);
         }
         // A 5-wide river (hw 2.5) still carves, but only as deep as its run allows.
-        assert_eq!(bowl_steps(2.5, 2.5), 1);
+        assert_eq!(bowl_steps(2.5), 1);
         // A 1-wide trickle stays surface-only.
-        assert_eq!(bowl_steps(0.5, 0.5), 0);
+        assert_eq!(bowl_steps(0.5), 0);
     }
 
     #[test]
@@ -289,8 +285,8 @@ mod tests {
     #[test]
     fn bowl_depth_is_a_pure_function_of_position() {
         for (x, z) in [(0, 0), (-1000, 77), (123_456, -9)] {
-            let a = bowl_depth(x, z, 12, 30, 0.25);
-            assert_eq!(a, bowl_depth(x, z, 12, 30, 0.25));
+            let a = bowl_depth(x, z, 12, 0.25);
+            assert_eq!(a, bowl_depth(x, z, 12, 0.25));
             assert!((0..=BOWL_MAX_DEPTH).contains(&a));
         }
     }

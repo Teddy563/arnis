@@ -9,11 +9,17 @@
 //! areas. We use HTTP Range requests to read only the portions we need, avoiding
 //! downloading the full ~500MB tiles.
 
+pub mod area_channels;
+pub mod bridge_passage;
 pub mod bridge_repair;
+pub mod calm_steps;
+pub mod coast;
 pub mod naturalize;
 pub mod osm_land_override;
 pub mod osm_water_override;
+pub mod river_water;
 mod shoreline;
+pub mod streams;
 pub mod unmapped_water;
 pub mod walled_basins;
 
@@ -157,6 +163,11 @@ pub struct InlandWater {
     bits: Vec<u64>,
     width: usize,
     height: usize,
+    /// The water OSM maps itself, short of what the inland mark spread to: polygons and
+    /// channels, with the bays, harbours and docks the mark leaves out.
+    mapped: Option<Box<InlandWater>>,
+    /// The mark spread only a little (`NEAR_BLOCKS`), so every job finds the same.
+    near: Option<Box<InlandWater>>,
 }
 
 impl InlandWater {
@@ -165,7 +176,48 @@ impl InlandWater {
             bits: Vec::new(),
             width,
             height,
+            mapped: None,
+            near: None,
         }
+    }
+
+    /// Marks every cell `other` does.
+    pub fn join(&mut self, other: &InlandWater) {
+        if self.bits.is_empty() {
+            self.bits.clone_from(&other.bits);
+        } else {
+            self.bits
+                .iter_mut()
+                .zip(&other.bits)
+                .for_each(|(a, b)| *a |= b);
+        }
+    }
+
+    pub fn set_mapped(&mut self, mapped: InlandWater) {
+        self.mapped = Some(Box::new(mapped));
+    }
+
+    pub fn set_near(&mut self, near: InlandWater) {
+        self.near = Some(Box::new(near));
+    }
+
+    pub fn near_mut(&mut self) -> Option<&mut InlandWater> {
+        self.near.as_deref_mut()
+    }
+
+    /// The inland mark as two overlapping jobs both find it: hardly past the mapped water
+    /// itself. Without one, the whole mark.
+    #[inline]
+    pub fn near(&self, x: usize, z: usize) -> bool {
+        self.near
+            .as_ref()
+            .map_or_else(|| self.get(x, z), |n| n.get(x, z))
+    }
+
+    /// Whether OSM itself maps water here, inland or open to the sea.
+    #[inline]
+    pub fn mapped(&self, x: usize, z: usize) -> bool {
+        self.mapped.as_ref().is_some_and(|m| m.get(x, z))
     }
 
     #[inline]
@@ -180,8 +232,22 @@ impl InlandWater {
         self.bits[i / 64] |= 1 << (i % 64);
     }
 
+    /// Takes the inland mark off a cell, and the near mark with it.
+    pub fn unset(&mut self, x: usize, z: usize) {
+        if x < self.width && z < self.height && !self.bits.is_empty() {
+            let i = z * self.width + x;
+            self.bits[i / 64] &= !(1 << (i % 64));
+        }
+        if let Some(near) = self.near.as_deref_mut() {
+            near.unset(x, z);
+        }
+    }
+
     #[inline]
     pub fn clear(&mut self, x: usize, z: usize) {
+        for part in [&mut self.mapped, &mut self.near].into_iter().flatten() {
+            part.clear(x, z);
+        }
         if x >= self.width || z >= self.height || self.bits.is_empty() {
             return;
         }
@@ -438,6 +504,56 @@ struct CogInfo {
 
 // ─── Public API ───────────────────────────────────────────────────────────
 
+/// Whether each point of a lattice is land, straight from ESA's pixels, row by row from
+/// `lats` and `lngs`: no smoothing and no repair, so every job reads the same. Sea without
+/// a tile is water. None where a tile could not be read.
+pub(crate) fn raw_land(lats: &[f64], lngs: &[f64]) -> Option<Vec<bool>> {
+    let span = |v: &[f64]| {
+        v.iter()
+            .fold((f64::MAX, f64::MIN), |s, &x| (s.0.min(x), s.1.max(x)))
+    };
+    let ((south, north), (west, east)) = (span(lats), span(lngs));
+    let bbox = LLBBox::new(south, west, north, east).ok()?;
+    let cache_dir = get_cache_dir();
+    std::fs::create_dir_all(&cache_dir).ok()?;
+    let client = crate::phone::http()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .ok()?;
+    let mut raster: Option<EsaPixelRaster> = None;
+    for (tile_lat, tile_lng, url) in get_esa_tile_specs(&bbox) {
+        if let Err(e) = read_esa_tile_into_raster(
+            &client,
+            &url,
+            &cache_dir,
+            tile_lat,
+            tile_lng,
+            &bbox,
+            &mut raster,
+        ) {
+            crate::net::note_uncached("land cover (ESA WorldCover)");
+            eprintln!("Warning: Failed to read ESA tile {url}: {e}");
+            return None;
+        }
+    }
+    let r = raster?;
+    let mut out = Vec::with_capacity(lats.len() * lngs.len());
+    for lat in lats {
+        let y = ((90.0 - lat) * r.ppd).floor() as i64 - r.y0;
+        for lng in lngs {
+            let x = ((lng + 180.0) * r.ppd).floor() as i64 - r.x0;
+            let inside = x >= 0 && y >= 0 && (x as usize) < r.width && (y as usize) < r.height;
+            let class = if inside {
+                r.data[y as usize * r.width + x as usize]
+            } else {
+                0
+            };
+            out.push(class != 0 && class != LC_WATER);
+        }
+    }
+    Some(out)
+}
+
 /// Fetches ESA WorldCover land cover data for the given bounding box and
 /// builds a classification grid matching the specified dimensions.
 ///
@@ -448,6 +564,9 @@ pub fn fetch_land_cover_data(
     grid_height: usize,
     frame_m_per_cell: Option<f64>,
 ) -> Option<LandCoverData> {
+    if let Some(mini) = crate::mini_earth::get() {
+        return mini_land_cover(mini, bbox, grid_width, grid_height, frame_m_per_cell);
+    }
     println!("Fetching land cover data (ESA WorldCover 2021)...");
     emit_gui_progress_update(9.0, "Downloading data...");
 
@@ -459,7 +578,7 @@ pub fn fetch_land_cover_data(
         }
     }
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::phone::http()
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .ok()?;
@@ -527,6 +646,74 @@ pub fn fetch_land_cover_data(
     }
     let raster = raster?;
     let mapping = GridMapping::new(bbox, raster.ppd, grid_width, grid_height)?;
+    finish_land_cover(raster, mapping, cells_per_meter)
+}
+
+/// `--mini-earth`: the classes of `cover.bin` in place of ESA WorldCover's, one raster pixel
+/// per cover cell.
+fn mini_land_cover(
+    mini: &crate::mini_earth::MiniEarth,
+    bbox: &LLBBox,
+    grid_width: usize,
+    grid_height: usize,
+    frame_m_per_cell: Option<f64>,
+) -> Option<LandCoverData> {
+    println!("Reading land cover (mini earth)...");
+    let f = mini.cover_frame();
+    let ppd = 1.0 / f.step;
+    // The west and north edges of the grid, and this box in cells east and south of them.
+    let (west, north) = (f.lon0 - f.step / 2.0, f.lat0 + f.step / 2.0);
+    let x0 = ((bbox.min().lng() - west) * ppd).floor() as i64;
+    let x1 = ((bbox.max().lng() - west) * ppd).floor() as i64;
+    let y0 = ((north - bbox.max().lat()) * ppd).floor() as i64;
+    let y1 = ((north - bbox.min().lat()) * ppd).floor() as i64;
+    let (width, height) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
+    let data = match mini.cover_window(x0, y0, width, height) {
+        Ok(data) => data,
+        Err(e) => {
+            eprintln!("Warning: cover.bin could not be read: {e}");
+            return None;
+        }
+    };
+    let mut data = data;
+    // Where the landscape says more than the cover: rock and bushes take no trees.
+    for (i, class) in data.iter_mut().enumerate() {
+        if matches!(*class, LC_WATER | LC_BUILT_UP | LC_CROPLAND) {
+            continue;
+        }
+        let lat = north - ((y0 + (i / width) as i64) as f64 + 0.5) * f.step;
+        let lon = west + ((x0 + (i % width) as i64) as f64 + 0.5) * f.step;
+        *class = match mini.biome(lat, lon) {
+            crate::mini_earth::biome::BUSHLAND => LC_SHRUBLAND,
+            crate::mini_earth::biome::SAVANNA if *class != LC_TREE_COVER => LC_GRASSLAND,
+            crate::mini_earth::biome::STONE_DESERT | crate::mini_earth::biome::SALT_FLAT => LC_BARE,
+            _ => *class,
+        };
+    }
+    let raster = EsaPixelRaster {
+        x0,
+        y0,
+        width,
+        height,
+        ppd,
+        data,
+    };
+    let mut mapping = GridMapping::new(bbox, ppd, grid_width, grid_height)?;
+    mapping.x_origin = (bbox.min().lng() - west) * ppd;
+    mapping.y_origin = (north - bbox.max().lat()) * ppd;
+    mapping.north = north;
+    let cells_per_meter =
+        frame_m_per_cell.map_or_else(|| cells_per_meter(bbox, grid_width), |m| 1.0 / m);
+    finish_land_cover(raster, mapping, cells_per_meter)
+}
+
+/// The grid of a raster: resampled, its shore straightened, gaps filled and smoothed.
+fn finish_land_cover(
+    raster: EsaPixelRaster,
+    mapping: GridMapping,
+    cells_per_meter: f64,
+) -> Option<LandCoverData> {
+    let (grid_width, grid_height) = (mapping.grid_w, mapping.grid_h);
     let mut grid = raster.sample_grid(&mapping);
 
     // Straighten the shore before anything else reads the water mask.
@@ -809,6 +996,11 @@ pub(crate) struct GridMapping {
     pub sy: f64,
     pub grid_w: usize,
     pub grid_h: usize,
+    /// One World rows at equal Mercator steps: pixels per degree, Mercator y (m) of the
+    /// top row and the span to the bottom row. `None`: rows at equal latitude steps.
+    pub merc: Option<(f64, f64, f64)>,
+    /// The latitude pixel row 0 starts at: 90 in ESA's pixel grid.
+    pub north: f64,
 }
 
 impl GridMapping {
@@ -825,6 +1017,12 @@ impl GridMapping {
             sy: (grid_h - 1) as f64 / lat_px,
             grid_w,
             grid_h,
+            north: 90.0,
+            merc: crate::elevation::providers::mercator_rows().then(|| {
+                use crate::projection::web_mercator::mercator_y_m;
+                let top = mercator_y_m(bbox.max().lat());
+                (ppd, top, mercator_y_m(bbox.min().lat()) - top)
+            }),
         })
     }
 
@@ -837,6 +1035,11 @@ impl GridMapping {
     /// Grid z coordinate of global pixel y.
     #[inline(always)]
     pub(crate) fn gz(&self, px_y: f64) -> f64 {
+        if let Some((ppd, top, span)) = self.merc {
+            let lat = self.north - px_y / ppd;
+            return (crate::projection::web_mercator::mercator_y_m(lat) - top) / span
+                * (self.grid_h - 1) as f64;
+        }
         (px_y - self.y_origin) * self.sy
     }
 

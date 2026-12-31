@@ -404,6 +404,10 @@ pub struct Archive {
 }
 
 impl Archive {
+    pub fn max_zoom(&self) -> u8 {
+        self.header.max_zoom
+    }
+
     /// Open the archive at `url`, caching the header and root directory under
     /// `cache_dir`.
     ///
@@ -683,6 +687,11 @@ fn fetch_range(
             .map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok(bytes);
     }
+    let slot = crate::mini_ranges::slot(url, offset, length);
+    if let Some(bytes) = slot.as_ref().and_then(crate::mini_ranges::Slot::read) {
+        stats::record_cached(bytes.len() as u64);
+        return Ok(bytes);
+    }
     crate::net::ensure_online(what)?;
     let mut last_error = String::new();
 
@@ -725,9 +734,22 @@ fn fetch_range(
             continue;
         }
 
+        let header = |name: &str| {
+            let value = response.headers().get(name);
+            value
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string()
+        };
+        let total = header("content-range");
+        let total = total.rsplit('/').next().unwrap_or("").to_string();
+        let etag = header("etag");
         match response.bytes() {
             Ok(body) => {
                 stats::record_network(body.len() as u64);
+                if let Some(slot) = &slot {
+                    slot.store(&total, &etag, &body);
+                }
                 return Ok(body.to_vec());
             }
             Err(e) => {
@@ -736,6 +758,10 @@ fn fetch_range(
                 crate::tile_mirror::failed(target, None, &kind);
             }
         }
+    }
+    if slot.is_some() {
+        eprintln!("{last_error}");
+        crate::mini_ranges::stop(crate::mini_ranges::NO_INTERNET);
     }
     Err(last_error)
 }
@@ -765,7 +791,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.pmtiles");
         std::fs::write(&path, (0u8..100).collect::<Vec<_>>()).unwrap();
-        let client = Client::new();
+        let client = crate::phone::client();
         let url = path.to_str().unwrap();
         assert_eq!(
             fetch_range(&client, url, "test", 10, 3).unwrap(),

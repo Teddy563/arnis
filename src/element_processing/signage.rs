@@ -68,6 +68,10 @@ pub struct SignageContext {
     pub scale: f64,
     /// Placement tally for the end-of-run summary.
     report: Mutex<PlacementReport>,
+    /// Where street name posts would stand, in a run without map items.
+    names: Mutex<BTreeSet<crate::streets::Point>>,
+    /// The lines of the named streets, in the same run.
+    pub lines: Vec<crate::streets::Part>,
 }
 
 /// Sign kind -> how many were placed, plus a few sample positions for `--debug`.
@@ -92,6 +96,8 @@ impl SignageContext {
             town: Default::default(),
             scale: 1.0,
             report: Mutex::new(PlacementReport::new()),
+            names: Mutex::default(),
+            lines: Vec::new(),
         }
     }
 
@@ -114,6 +120,18 @@ impl SignageContext {
         }
     }
 
+    /// `kerb_side` of the country the sign stands in, which in a Mini Earth may differ
+    /// from the run's.
+    fn kerb_side_at(&self, (x, z): (i32, i32), dir: (f64, f64)) -> (f64, f64) {
+        let here = self.region.at_block(x, z);
+        if here == self.region || here.drives_on_left() == self.drives_on_left {
+            self.kerb_side(dir)
+        } else {
+            let (px, pz) = self.kerb_side(dir);
+            (-px, -pz)
+        }
+    }
+
     /// Records one placed sign of `kind` at an absolute position.
     pub(crate) fn note(&self, kind: &'static str, x: i32, y: i32, z: i32) {
         if let Ok(mut r) = self.report.lock() {
@@ -123,6 +141,11 @@ impl SignageContext {
                 samples.insert((x, y, z));
             }
         }
+    }
+
+    /// The names collected so far.
+    pub fn names(&self) -> BTreeSet<crate::streets::Point> {
+        self.names.lock().map(|n| n.clone()).unwrap_or_default()
     }
 
     /// One-line summary of what was placed, plus sample teleport targets when `verbose`.
@@ -171,7 +194,7 @@ impl NameSign {
 
 // Decision functions, shared by the pre-pass and the placement handlers.
 
-fn clean_name(raw: &str) -> Option<String> {
+pub(crate) fn clean_name(raw: &str) -> Option<String> {
     let name: String = raw
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -298,7 +321,7 @@ fn shield_style(highway: &str, reference: &str, region: SignRegion) -> ShieldSty
                 ShieldStyle::White
             }
         }
-        SignRegion::UkIreland => {
+        SignRegion::UkIreland | SignRegion::Ireland => {
             // Primary routes are trunk roads in Britain and N roads in Ireland.
             if reference.starts_with('M') || highway.starts_with("motorway") {
                 ShieldStyle::Blue
@@ -462,12 +485,14 @@ pub fn bus_stop_name(tags: &HashMap<String, String>) -> Option<NameSign> {
 /// Poster keys for an advertising node.
 pub fn advertising_keys(tags: &HashMap<String, String>, id: u64) -> Vec<DecalKey> {
     match tags.get("advertising").map(String::as_str) {
-        Some("billboard") => vec![DecalKey::Poster((id % 6) as u8)],
+        Some("billboard") => vec![DecalKey::Poster(
+            (crate::deterministic_rng::seeded_v2(id) % 6) as u8,
+        )],
         Some("column") => (0..4u64)
             .map(|f| DecalKey::ColumnPoster(((id + f) % 5) as u8))
             .collect(),
         Some("poster_box") => vec![
-            DecalKey::ColumnPoster((id % 5) as u8),
+            DecalKey::ColumnPoster((crate::deterministic_rng::seeded_v2(id) % 5) as u8),
             DecalKey::ColumnPoster(((id + 2) % 5) as u8),
         ],
         _ => Vec::new(),
@@ -557,8 +582,25 @@ fn way_direction_at(nodes: &[ProcessedNode], i: usize) -> Option<(f64, f64)> {
     (len > 0.0).then_some((dx / len, dz / len))
 }
 
+/// The name of a way that is a named street above ground.
+pub(crate) fn street_name(way: &ProcessedWay) -> Option<String> {
+    let highway = way.tags.get("highway")?;
+    if !is_named_street(highway)
+        || way.tags.get("area").map(String::as_str) == Some("yes")
+        || way.tags.get("tunnel").is_some_and(|t| t != "no")
+        || way.tags.get("indoor").map(String::as_str) == Some("yes")
+    {
+        return None;
+    }
+    clean_name(way.tags.get("name")?)
+}
+
 /// Builds the street name index: nodes shared by ways with at least two distinct names.
-pub fn build_intersection_index(elements: &[ProcessedElement], scale: f64) -> IntersectionIndex {
+pub fn build_intersection_index(
+    elements: &[ProcessedElement],
+    scale: f64,
+    any_script: bool,
+) -> IntersectionIndex {
     struct Hit<'a> {
         way_id: u64,
         name: &'a str,
@@ -572,20 +614,10 @@ pub fn build_intersection_index(elements: &[ProcessedElement], scale: f64) -> In
         let ProcessedElement::Way(way) = element else {
             continue;
         };
-        let Some(highway) = way.tags.get("highway") else {
+        let (Some(highway), Some(name)) = (way.tags.get("highway"), street_name(way)) else {
             continue;
         };
-        if !is_named_street(highway)
-            || way.tags.get("area").map(String::as_str) == Some("yes")
-            || way.tags.get("tunnel").is_some_and(|t| t != "no")
-            || way.tags.get("indoor").map(String::as_str) == Some("yes")
-        {
-            continue;
-        }
-        let Some(name) = way.tags.get("name").and_then(|n| clean_name(n)) else {
-            continue;
-        };
-        if !font::supports(&name) {
+        if !any_script && !font::supports(&name) {
             continue;
         }
         let half_width = highway_block_range(highway, &way.tags, scale);
@@ -1037,16 +1069,31 @@ pub fn build_context(
     bounds: &crate::coordinate_system::cartesian::XZBBox,
 ) -> Result<SignageContext, String> {
     let level = args.signage;
-    let lat = (llbbox.min().lat() + llbbox.max().lat()) / 2.0;
-    let lon = (llbbox.min().lng() + llbbox.max().lng()) / 2.0;
-    let region = SignRegion::detect(lat, lon);
-    let intersections = build_intersection_index(elements, args.scale);
+    let (lat, lon) = crate::mini_earth::centre(&llbbox);
+    let region = SignRegion::of_place(lat, lon);
+    let intersections = build_intersection_index(elements, args.scale, false);
     let node_headings = build_node_headings(elements, level, args.scale);
     let crossing_rails = build_crossing_rails(elements);
 
     let mut keys: BTreeSet<DecalKey> = BTreeSet::new();
+    let mut regions = vec![region];
     for element in elements {
-        keys_for_element(element, level, region, &mut keys);
+        // A Mini Earth's signs follow the country they stand in: the decals of each.
+        let mut own = vec![region];
+        match element {
+            ProcessedElement::Node(n) => own = vec![region.at_block(n.x, n.z)],
+            ProcessedElement::Way(w) => {
+                own.extend(w.nodes.iter().map(|n| region.at_block(n.x, n.z)));
+                own.dedup();
+            }
+            ProcessedElement::Relation(_) => {}
+        }
+        for &r in &own {
+            keys_for_element(element, level, r, &mut keys);
+            if !regions.contains(&r) {
+                regions.push(r);
+            }
+        }
         // Ski runs read the region the run index does, so their boards match its keys.
         keys.extend(crate::element_processing::pistes::decal_keys(
             element,
@@ -1065,11 +1112,9 @@ pub fn build_context(
     keys.extend(town.keys());
     for post in intersections.values() {
         for blade in &post.blades {
-            keys.insert(DecalKey::text(
-                TextStyle::StreetName(region),
-                &blade.name,
-                1,
-            ));
+            for r in &regions {
+                keys.insert(DecalKey::text(TextStyle::StreetName(*r), &blade.name, 1));
+            }
         }
     }
 
@@ -1085,7 +1130,35 @@ pub fn build_context(
         town,
         scale: args.scale,
         report: Mutex::new(PlacementReport::new()),
+        names: Mutex::default(),
+        lines: Vec::new(),
     })
+}
+
+/// The context of a run without map items: no decals, only the junctions whose names
+/// `record_street_names` collects, in any script.
+pub fn build_name_collector(
+    elements: &[ProcessedElement],
+    args: &Args,
+    llbbox: LLBBox,
+) -> SignageContext {
+    let (lat, lon) = crate::mini_earth::centre(&llbbox);
+    SignageContext {
+        registry: DecalRegistry::from_keys_starting_at(BTreeSet::new(), 0)
+            .expect("no keys take no ids"),
+        level: SignageLevel::None,
+        region: SignRegion::of_place(lat, lon),
+        drives_on_left: SignRegion::of_place(lat, lon).drives_on_left(),
+        intersections: build_intersection_index(elements, args.scale, true),
+        node_headings: HashMap::new(),
+        crossing_rails: HashMap::new(),
+        guide: Default::default(),
+        town: Default::default(),
+        scale: args.scale,
+        report: Mutex::new(PlacementReport::new()),
+        names: Mutex::new(crate::streets::places(elements)),
+        lines: crate::streets::parts(elements),
+    }
 }
 
 // Placement helpers.
@@ -1388,7 +1461,7 @@ fn place_wall_panel(
 }
 
 /// Splits text into at most `max_lines` lines of about `max_len` characters at spaces.
-fn split_lines(text: &str, max_len: usize, max_lines: usize) -> Vec<String> {
+pub(crate) fn split_lines(text: &str, max_len: usize, max_lines: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for word in text.split_whitespace() {
@@ -1579,7 +1652,7 @@ pub fn generate_power_signage(
         return;
     };
     let (x, z) = (node.x, node.z);
-    if editor.on_carriageway(x, z) || !editor.owns(x, z) {
+    if editor.kept_clear(x, z) || !editor.owns(x, z) {
         return;
     }
     let ground = editor.get_absolute_y(x, 0, z);
@@ -1645,7 +1718,7 @@ pub fn generate_parking_signage(
         return;
     };
     let (x, z) = (node.x, node.z);
-    if editor.on_carriageway(x, z) || !editor.owns(x, z) {
+    if editor.kept_clear(x, z) || !editor.owns(x, z) {
         return;
     }
     // A row along the street is paved with it; its post stands at the nearest cell off it.
@@ -1668,6 +1741,61 @@ pub fn generate_parking_signage(
     editor.place_decal(x, head, z, opposite(facing), &key);
 }
 
+/// Whether signs stand along the way: posts stand on the terrain, so elevated decks and
+/// tunnels get nothing.
+fn takes_signs(way: &ProcessedWay) -> bool {
+    let set = |k: &str| way.tags.get(k).is_some_and(|v| v != "no");
+    way.nodes.len() >= 2
+        && way.tags.get("area").map(String::as_str) != Some("yes")
+        && !set("bridge")
+        && !set("tunnel")
+        && way
+            .tags
+            .get("layer")
+            .and_then(|l| l.parse::<i32>().ok())
+            .is_none_or(|l| l == 0)
+}
+
+/// The named intersections this way owns, with its direction there.
+fn for_owned_junctions(
+    editor: &mut WorldEditor,
+    ctx: &SignageContext,
+    way: &ProcessedWay,
+    mut f: impl FnMut(&mut WorldEditor, &ProcessedNode, (f64, f64), &IntersectionPost),
+) {
+    for (i, node) in way.nodes.iter().enumerate() {
+        let Some(post) = ctx.intersections.get(&node.id) else {
+            continue;
+        };
+        if post.owner_way != way.id || !editor.owns(node.x, node.z) {
+            continue;
+        }
+        if let Some(dir) = way_direction_at(&way.nodes, i) {
+            f(editor, node, dir, post);
+        }
+    }
+}
+
+/// Without map items: notes where the way's street name posts would stand.
+pub fn record_street_names(
+    editor: &mut WorldEditor,
+    way: &ProcessedWay,
+    footprints: &BuildingFootprintBitmap,
+) {
+    let Some(ctx) = editor.name_collector().filter(|_| takes_signs(way)) else {
+        return;
+    };
+    for_owned_junctions(editor, &ctx, way, |editor, node, dir, post| {
+        // No room for a post is no reason to hide the name: it floats over the junction.
+        let (x, z) = street_post_spot(editor, node, dir, post, footprints, &[], 1)
+            .map_or((node.x, node.z), |(x, z, _)| (x, z));
+        let names: Vec<&str> = post.blades.iter().map(|b| b.name.as_str()).collect();
+        if let Ok(mut out) = ctx.names.lock() {
+            out.insert((x, z, "street", names.join("\n")));
+        }
+    });
+}
+
 /// Speed limit signs, route shields and street name posts along a highway way.
 pub fn generate_highway_way_signage(
     editor: &mut WorldEditor,
@@ -1679,37 +1807,20 @@ pub fn generate_highway_way_signage(
         return;
     };
     let highway = way.tags.get("highway").map(String::as_str).unwrap_or("");
-    if way.nodes.len() < 2 || way.tags.get("area").map(String::as_str) == Some("yes") {
-        return;
-    }
-    // Posts stand on the terrain, so elevated decks and tunnels get nothing.
-    if way.tags.get("bridge").is_some_and(|b| b != "no")
-        || way.tags.get("tunnel").is_some_and(|t| t != "no")
-        || way
-            .tags
-            .get("layer")
-            .and_then(|l| l.parse::<i32>().ok())
-            .is_some_and(|l| l != 0)
-    {
+    if !takes_signs(way) {
         return;
     }
     let half_width = highway_block_range(highway, &way.tags, ctx.scale);
 
-    // Street name posts at intersections this way owns.
-    for (i, node) in way.nodes.iter().enumerate() {
-        let Some(post) = ctx.intersections.get(&node.id) else {
-            continue;
-        };
-        if post.owner_way != way.id || !editor.owns(node.x, node.z) {
-            continue;
-        }
-        let Some(dir) = way_direction_at(&way.nodes, i) else {
-            continue;
-        };
-        place_street_name_post(editor, &ctx, node, dir, post, footprints);
-    }
+    for_owned_junctions(editor, &ctx, way, |editor, node, dir, post| {
+        place_street_name_post(editor, &ctx, node, dir, post, footprints)
+    });
 
-    let signs = highway_way_signs(&way.tags, ctx.region);
+    let region = way
+        .nodes
+        .get(way.nodes.len() / 2)
+        .map_or(ctx.region, |n| ctx.region.at_block(n.x, n.z));
+    let signs = highway_way_signs(&way.tags, region);
     if signs.speed.is_none()
         && signs.shield.is_none()
         && signs.no_entry.is_none()
@@ -1884,7 +1995,7 @@ fn place_roadside_sign(
     // the road where a side street or its parking rows fill the kerb; or else the first
     // free one here.
     let facing = facing_for_dir(-dx, -dz);
-    let (px, pz) = ctx.kerb_side((dx, dz));
+    let (px, pz) = ctx.kerb_side_at((x, z), (dx, dz));
     let free_beside = |(cx, cz): (i32, i32)| -> Vec<(i32, i32, i32)> {
         (0..5)
             .map(|k| {
@@ -1935,37 +2046,17 @@ fn blade_along_x((dx, dz): (f64, f64)) -> bool {
     dx.abs() > dz.abs() || (dx.abs() == dz.abs() && dx * dz >= 0.0)
 }
 
-/// Street name blades on a post at a corner of the intersection.
-fn place_street_name_post(
-    editor: &mut WorldEditor,
-    ctx: &SignageContext,
+/// The corner of the intersection a name post stands on, and its ground height: clear for
+/// every map of `signs`, each a level, its two faces and its key.
+fn street_post_spot(
+    editor: &WorldEditor,
     node: &ProcessedNode,
     own_dir: (f64, f64),
     post: &IntersectionPost,
     footprints: &BuildingFootprintBitmap,
-) {
-    // Two perpendicular streets share a row. A third name, or two streets
-    // running on the same axis, need another row on the post.
-    let style = TextStyle::StreetName(ctx.region);
-    let mut signs = Vec::with_capacity(post.blades.len());
-    let (mut x_rows, mut z_rows) = (0, 0);
-    for blade in &post.blades {
-        let key = DecalKey::text(style, &blade.name, 1);
-        if !ctx.has(&key) {
-            continue;
-        }
-        let (row, faces) = if blade_along_x(blade.dir) {
-            (&mut x_rows, [2, 3])
-        } else {
-            (&mut z_rows, [4, 5])
-        };
-        signs.push((*row, faces, key));
-        *row += 1;
-    }
-    let levels = x_rows.max(z_rows);
-    if levels == 0 {
-        return;
-    }
+    signs: &[(i32, [i8; 2], DecalKey)],
+    levels: i32,
+) -> Option<(i32, i32, i32)> {
     let widest = post.blades.iter().map(|b| b.half_width).max().unwrap_or(1);
     // Kerb distance per axis: streets running north-south take up x, east-west ones z.
     let width_along = |axis_x: bool| {
@@ -1989,7 +2080,7 @@ fn place_street_name_post(
     // Preferred corner first: the nearest cell off the road and outside buildings wins.
     let mut offsets: Vec<(i32, i32)> = (1..=9).flat_map(|d| (1..=9).map(move |e| (d, e))).collect();
     offsets.sort_by_key(|(d, e)| d * d + e * e);
-    let Some((px, pz, ground)) = [(qx, qz), (qx, -qz), (-qx, qz), (-qx, -qz)]
+    [(qx, qz), (qx, -qz), (-qx, qz), (-qx, -qz)]
         .into_iter()
         .flat_map(|(sx, sz)| {
             offsets
@@ -2009,6 +2100,41 @@ fn place_street_name_post(
             });
             clear.then_some((px, pz, g))
         })
+}
+
+/// Street name blades on a post at a corner of the intersection.
+fn place_street_name_post(
+    editor: &mut WorldEditor,
+    ctx: &SignageContext,
+    node: &ProcessedNode,
+    own_dir: (f64, f64),
+    post: &IntersectionPost,
+    footprints: &BuildingFootprintBitmap,
+) {
+    // Two perpendicular streets share a row. A third name, or two streets
+    // running on the same axis, need another row on the post.
+    let style = TextStyle::StreetName(ctx.region.at_block(node.x, node.z));
+    let mut signs = Vec::with_capacity(post.blades.len());
+    let (mut x_rows, mut z_rows) = (0, 0);
+    for blade in &post.blades {
+        let key = DecalKey::text(style, &blade.name, 1);
+        if !ctx.has(&key) {
+            continue;
+        }
+        let (row, faces) = if blade_along_x(blade.dir) {
+            (&mut x_rows, [2, 3])
+        } else {
+            (&mut z_rows, [4, 5])
+        };
+        signs.push((*row, faces, key));
+        *row += 1;
+    }
+    let levels = x_rows.max(z_rows);
+    if levels == 0 {
+        return;
+    }
+    let Some((px, pz, ground)) =
+        street_post_spot(editor, node, own_dir, post, footprints, &signs, levels)
     else {
         return;
     };
@@ -2191,7 +2317,7 @@ fn kerb_beside(
     footprints: &BuildingFootprintBitmap,
     key: &DecalKey,
 ) -> Option<(i32, i32)> {
-    let (sx, sz) = ctx.kerb_side(heading.dir);
+    let (sx, sz) = ctx.kerb_side_at((x, z), heading.dir);
     let cell = |k: i32| {
         (
             x + (sx * k as f64).round() as i32,
@@ -2202,11 +2328,11 @@ fn kerb_beside(
     // where the road stops short of its kerb, as at a verge, next to where it stops.
     let edge = (heading.kerb.max(0) + 1..=heading.kerb.max(0) + 12).find(|&k| {
         let (cx, cz) = cell(k);
-        !editor.on_carriageway(cx, cz)
+        !editor.kept_clear(cx, cz)
     })?;
     let open = |k: i32| {
         let (cx, cz) = cell(k);
-        !editor.on_carriageway(cx, cz) && !editor.surface_is_sealed(cx, cz)
+        !editor.kept_clear(cx, cz) && !editor.surface_is_sealed(cx, cz)
     };
     let edge = if editor.knows_sealed_surface() && open(edge) {
         (1..edge)
@@ -2260,7 +2386,7 @@ fn post_ground(
     z: i32,
     height: i32,
 ) -> Option<i32> {
-    if editor.on_carriageway(x, z) || footprints.contains(x, z) || editor.is_lc_water(x, z) {
+    if editor.kept_clear(x, z) || footprints.contains(x, z) || editor.is_lc_water(x, z) {
         return None;
     }
     let ground = editor.get_absolute_y(x, 0, z);
@@ -2276,7 +2402,8 @@ pub fn generate_railway_node_signage(
     let Some(ctx) = editor.signage() else {
         return;
     };
-    let Some(signs) = railway_node_signs(&node.tags, ctx.region).filter(|s| ctx.has(&s.pictogram))
+    let Some(signs) = railway_node_signs(&node.tags, ctx.region.at_block(node.x, node.z))
+        .filter(|s| ctx.has(&s.pictogram))
     else {
         return;
     };
@@ -2317,7 +2444,7 @@ pub fn generate_railway_node_signage(
         return;
     }
     // Metro entrance / tram stop: a lit logo on all four faces of a post.
-    if editor.on_carriageway(x, z) {
+    if editor.kept_clear(x, z) {
         return;
     }
     let Some(head) = traffic_sign_post(editor, x, ground, z) else {
@@ -2385,7 +2512,7 @@ pub fn generate_billboard(
     let Some(ctx) = editor.signage() else {
         return false;
     };
-    let key = DecalKey::Poster((node.id % 6) as u8);
+    let key = DecalKey::Poster((crate::deterministic_rng::seeded_v2(node.id) % 6) as u8);
     if !ctx.has(&key) {
         return false;
     }
@@ -2463,8 +2590,9 @@ pub fn place_poster_box_posters(editor: &mut WorldEditor, node: &ProcessedNode) 
     };
     let (x, z) = (node.x, node.z);
     let ground = editor.get_absolute_y(x, 0, z);
-    let a = DecalKey::ColumnPoster((node.id % 5) as u8);
-    let b = DecalKey::ColumnPoster(((node.id + 2) % 5) as u8);
+    let a = DecalKey::ColumnPoster((crate::deterministic_rng::seeded_v2(node.id) % 5) as u8);
+    let b =
+        DecalKey::ColumnPoster(((crate::deterministic_rng::seeded_v2(node.id) % 5 + 2) % 5) as u8);
     if !ctx.has(&a) || !ctx.has(&b) {
         return;
     }
@@ -2753,7 +2881,7 @@ mod tests {
             ),
             way(12, "Main Street", vec![node(3, 40, 0), node(6, 60, 0)]),
         ];
-        let idx = build_intersection_index(&elements, 1.0);
+        let idx = build_intersection_index(&elements, 1.0, false);
         assert_eq!(idx.len(), 1);
         let post = &idx[&2];
         assert_eq!(post.owner_way, 10);

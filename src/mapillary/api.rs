@@ -125,7 +125,7 @@ impl RawImage {
 }
 
 fn client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    crate::phone::http()
         .timeout(timeout)
         .user_agent(crate::retrieve_data::osm_user_agent())
         .build()

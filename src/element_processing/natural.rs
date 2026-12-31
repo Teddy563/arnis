@@ -113,6 +113,15 @@ fn natural_area(
                 return;
             }
 
+            let parcels = editor
+                .parcels()
+                .zip(super::landuse::yields_to_parcels(&way.tags));
+            let left_to_parcels = |x, z| parcels.as_ref().is_some_and(|(p, y)| p.takes(*y, x, z));
+
+            // A bridge seals the surface like any road, but its water goes on below.
+            let under_deck =
+                |x: i32, z: i32| block_type == WATER && bridge_surface.flows_under(x, z);
+
             // Process natural nodes to fill the area
             for node in &way.nodes {
                 let x: i32 = node.x;
@@ -125,7 +134,9 @@ fn natural_area(
                     for (bx, _, bz) in bresenham_points {
                         // Don't overwrite road blocks with natural ground, nor run through a hole
                         if !edge_in_hole(holes, bx, bz)
-                            && !editor.surface_is_sealed(bx, bz)
+                            && !left_to_parcels(bx, bz)
+                            && (!editor.surface_is_sealed(bx, bz) || under_deck(bx, bz))
+                            && !(block_type == WATER && editor.is_built_bank(bx, bz))
                             && !editor.check_for_block(
                                 bx,
                                 0,
@@ -238,8 +249,24 @@ fn natural_area(
                     natural_type.as_str(),
                     "wood" | "scrub" | "grassland" | "heath" | "wetland"
                 );
+                let by_cell = crate::mini_earth::get().is_some();
                 for &(x, z) in filled_area.iter() {
-                    if in_hole(holes, x, z) {
+                    if by_cell {
+                        // As in landuse.rs: a piece draws what the whole area would.
+                        rng = coord_rng(x, z, way.id);
+                    }
+                    if in_hole(holes, x, z) || block_type == WATER && editor.is_built_bank(x, z) {
+                        continue;
+                    }
+                    let grows = matches!(
+                        natural_type.as_str(),
+                        "wood" | "scrub" | "grassland" | "heath" | "wetland" | "shrubbery"
+                    );
+                    if grows && editor.mini_snowed(x, z) {
+                        continue;
+                    }
+                    if left_to_parcels(x, z) {
+                        editor.leave_to_parcels(x, z);
                         continue;
                     }
                     // Nothing lands outside this editor, and no draw happens before the
@@ -275,7 +302,7 @@ fn natural_area(
                     };
                     // Roads, paths and paved areas keep their own surface. Checked
                     // by mask because a gravel or dirt road is not in the block list.
-                    let sealed = editor.surface_is_sealed(x, z);
+                    let sealed = editor.surface_is_sealed(x, z) && !under_deck(x, z);
                     let wood_floor = (natural_type == "wood")
                         .then(|| editor.forest_floor_at(x, z))
                         .flatten();
@@ -333,8 +360,10 @@ fn natural_area(
                         }
                         continue;
                     }
-                    // A piece's halo cells take their draws but root no trees or bushes.
                     let roots = plants_here(x, z);
+                    if woods_by_cell {
+                        rng = cell_rng(x, z, way.id);
+                    }
                     match natural_type.as_str() {
                         "scrub" | "grassland" | "heath"
                             if dry_ground
@@ -391,6 +420,15 @@ fn natural_area(
                                 continue;
                             }
                             let random_choice = rng.random_range(0..500);
+                            if roots && editor.land_cover_backs_trees(x, z) {
+                                Tree::create_extra(
+                                    editor,
+                                    (x, 1, z),
+                                    1.0 / 500.0,
+                                    Some(building_footprints),
+                                    Some(bridge_surface),
+                                );
+                            }
                             if random_choice == 0 && editor.land_cover_backs_trees(x, z) {
                                 if roots {
                                     Tree::create(
@@ -430,6 +468,17 @@ fn natural_area(
                             let floor = wood_floor.is_some();
                             let density = crate::ground_generation::value_noise_01(x, z, 32);
                             let tree_threshold = ((60.0 - density * 45.0) as i32).max(5);
+                            if roots || woods_by_cell {
+                                Tree::create_extra_of(
+                                    editor,
+                                    (x, 1, z),
+                                    1.0 / f64::from(tree_threshold),
+                                    &trees_ok_to_generate,
+                                    leaf_type_tagged,
+                                    Some(building_footprints),
+                                    Some(bridge_surface),
+                                );
+                            }
                             let mut cell = woods_by_cell.then(|| coord_rng(x, z, way.id));
                             let spawn_tree = cell
                                 .as_mut()
@@ -532,6 +581,22 @@ fn natural_area(
                                 }
                                 "swamp" | "mangrove" => {
                                     let r: i32 = rng.random_range(0..40);
+                                    if roots {
+                                        let types: &[TreeType] = if wetland_type == "mangrove" {
+                                            &[TreeType::Mangrove]
+                                        } else {
+                                            &[TreeType::Willow, TreeType::Mangrove]
+                                        };
+                                        Tree::create_extra_of(
+                                            editor,
+                                            (x, 1, z),
+                                            1.0 / 40.0,
+                                            types,
+                                            true,
+                                            Some(building_footprints),
+                                            Some(bridge_surface),
+                                        );
+                                    }
                                     if r == 0 {
                                         let tree_type = if wetland_type == "mangrove" {
                                             TreeType::Mangrove
@@ -667,6 +732,15 @@ fn natural_area(
                                 continue;
                             }
                             let hill_chance = rng.random_range(0..1000);
+                            if roots && editor.land_cover_backs_trees(x, z) {
+                                Tree::create_extra(
+                                    editor,
+                                    (x, 1, z),
+                                    1.0 / 1000.0,
+                                    Some(building_footprints),
+                                    Some(bridge_surface),
+                                );
+                            }
                             if hill_chance == 0 && editor.land_cover_backs_trees(x, z) {
                                 // 0.1% chance for rare trees
                                 if roots {
@@ -833,16 +907,20 @@ pub fn generate_natural_from_relation(
     }
 }
 
-/// Whether a tree or bush drawn from an area's running random sequence may root at a cell. In a
-/// piece of a job a halo cell still takes its draws but plants none: the neighbour that owns
-/// it draws its sequence in another order, so the two would not plant the same tree.
-pub(crate) fn piece_plants_at(args: &Args) -> impl Fn(i32, i32) -> bool {
-    let own = args
-        .one_world_run
-        .as_ref()
-        .and_then(|run| run.unit.as_ref())
-        .map(|unit| unit.rect);
-    move |x, z| own.is_none_or(|[x0, z0, x1, z1]| (x0..=x1).contains(&x) && (z0..=z1).contains(&z))
+/// Whether a tree or bush drawn for an area may root at a cell. Always: a run that builds past
+/// what it writes (a piece of a job, `--halo-blocks`) draws per cell (`cell_rng`), so its halo
+/// plants the same trees the neighbour that owns it does, and their crowns reach in whole.
+pub(crate) fn piece_plants_at(_args: &Args) -> impl Fn(i32, i32) -> bool {
+    |_, _| true
+}
+
+/// Salt of an area's per-cell stream, apart from the woods' own `coord_rng(x, z, id)`.
+const CELL_SALT: u64 = 0x5EA3_C311_0000_0000;
+
+/// An area's draws at one cell, the same in every run that builds it: what a run with a halo
+/// uses instead of the area's running sequence, whose order depends on how much it builds.
+pub(crate) fn cell_rng(x: i32, z: i32, id: u64) -> rand::rngs::ChaCha8Rng {
+    coord_rng(x, z, id ^ CELL_SALT)
 }
 
 /// In a piece of a job, the trees of woods and forests are drawn per cell, so the pieces on
@@ -851,7 +929,7 @@ pub(crate) fn piece_plants_at(args: &Args) -> impl Fn(i32, i32) -> bool {
 pub(crate) fn woods_by_cell(args: &Args) -> bool {
     args.one_world_run
         .as_ref()
-        .is_some_and(|run| run.unit.is_some())
+        .is_some_and(|run| run.own_rect().is_some())
 }
 
 /// A manicured bed keeps one species and one pruning height throughout.
@@ -1225,6 +1303,7 @@ mod tests {
                 job: [0, 0, 59, 59],
                 tiled: false,
             }),
+            own: None,
         });
         let way = rect_way(9, 5, 5, 54, 54, tags);
         generate_natural(

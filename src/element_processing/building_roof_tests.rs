@@ -643,7 +643,7 @@ fn gable_chimneys_stand_on_the_ridge_ends() {
     let party: FnvHashSet<(i32, i32)> = (10..19).flat_map(|z| [(9, z), (26, z)]).collect();
     let placed = (0..20u64).any(|id| {
         let mut e = test_editor(&xz);
-        generate_gable_chimneys(&mut e, &surface, 0, id, BRICK, &party, 1.0)
+        generate_gable_chimneys(&mut e, &surface, 0, id, BRICK, &party, 1.0, &mut Vec::new())
             && [(10, 14), (25, 14)]
                 .iter()
                 .any(|&(x, z)| e.get_block_absolute(x, ridge + 1, z) == Some(BRICK))
@@ -651,8 +651,8 @@ fn gable_chimneys_stand_on_the_ridge_ends() {
     assert!(placed);
     let mut a = test_editor(&xz);
     let mut b = test_editor(&xz);
-    generate_gable_chimneys(&mut a, &surface, 0, 1, BRICK, &party, 1.0);
-    generate_gable_chimneys(&mut b, &surface, 0, 99, BRICK, &party, 1.0);
+    generate_gable_chimneys(&mut a, &surface, 0, 1, BRICK, &party, 1.0, &mut Vec::new());
+    generate_gable_chimneys(&mut b, &surface, 0, 99, BRICK, &party, 1.0, &mut Vec::new());
     for x in [10, 25] {
         assert_eq!(
             a.get_block_absolute(x, ridge + 1, 14),
@@ -694,8 +694,8 @@ fn mirrored_neighbours_build_one_shared_stack() {
     let mut shared = 0;
     for (id_a, id_b) in [(1u64, 2u64), (7, 40), (13, 99), (21, 5)] {
         let (mut ea, mut eb) = (test_editor(&xz), test_editor(&xz));
-        generate_gable_chimneys(&mut ea, &a, 0, id_a, BRICK, &party_a, 1.0);
-        generate_gable_chimneys(&mut eb, &b, 0, id_b, BRICK, &party_b, 1.0);
+        generate_gable_chimneys(&mut ea, &a, 0, id_a, BRICK, &party_a, 1.0, &mut Vec::new());
+        generate_gable_chimneys(&mut eb, &b, 0, id_b, BRICK, &party_b, 1.0, &mut Vec::new());
         // Both halves of the stack on the shared wall, or neither, and of one height.
         assert_eq!(column(&ea, 21), column(&eb, 22), "{id_a} {id_b}");
         assert!(column(&ea, 21).is_none_or(|y| y == ridge + 2));
@@ -738,23 +738,25 @@ fn house_chimneys_show_at_most_two_blocks_under_the_cap() {
         let mut counts = [0; 3];
         for id in 0..30u64 {
             let mut e = test_editor(&xz);
-            generate_chimney(&mut e, &surface, BASE, 0, id, None, BRICK);
+            let none = FnvHashSet::default();
+            generate_chimney(&mut e, &surface, BASE, 0, id, None, BRICK, &none);
             for (c, cap) in caps(&e) {
-                assert_eq!(cap, surface[&c] + 2, "ridge stack {id} at {c:?}");
+                let over = surface[&c] + 1..=ridge + 2;
+                assert!(over.contains(&cap), "stack {id} at {c:?}: {cap}");
                 counts[0] += 1;
             }
             if hipped {
                 continue;
             }
             let mut e = test_editor(&xz);
-            generate_gable_chimneys(&mut e, &surface, 0, id, BRICK, &free, 1.0);
+            generate_gable_chimneys(&mut e, &surface, 0, id, BRICK, &free, 1.0, &mut Vec::new());
             for (c, cap) in caps(&e) {
                 assert_eq!(cap, ridge + 2, "gable stack {id} at {c:?}");
                 counts[1] += 1;
             }
             // A block more on a party wall, to clear a neighbour's roof a block higher.
             let mut e = test_editor(&xz);
-            generate_gable_chimneys(&mut e, &surface, 0, id, BRICK, &walls, 1.0);
+            generate_gable_chimneys(&mut e, &surface, 0, id, BRICK, &walls, 1.0, &mut Vec::new());
             for (c, cap) in caps(&e) {
                 assert_eq!(cap, ridge + 3, "shared stack {id} at {c:?}");
                 counts[2] += 1;
@@ -783,9 +785,17 @@ fn a_turned_ridge_still_finds_its_gable_ends() {
     let xz = editor_box();
     let placed = (0..20u64).any(|id| {
         let mut e = test_editor(&xz);
-        generate_gable_chimneys(&mut e, &surface, 0, id, BRICK, &FnvHashSet::default(), 1.0)
-            && (e.get_block_absolute(10, 31, 14) == Some(BRICK)
-                || e.get_block_absolute(26, 31, 17) == Some(BRICK))
+        generate_gable_chimneys(
+            &mut e,
+            &surface,
+            0,
+            id,
+            BRICK,
+            &FnvHashSet::default(),
+            1.0,
+            &mut Vec::new(),
+        ) && (e.get_block_absolute(10, 31, 14) == Some(BRICK)
+            || e.get_block_absolute(26, 31, 17) == Some(BRICK))
     });
     assert!(placed);
 }
@@ -918,7 +928,7 @@ fn turned_row_house(deg: f64, ends: bool) -> RoofWithParty {
 fn a_turned_row_house_keeps_its_party_walls() {
     let (cells, party) = turned_row_house(30.0, true);
     let footprint: FnvHashSet<(i32, i32)> = cells.iter().copied().collect();
-    let (dist, walled) = turned_hip_distances(&cells, &footprint, &party);
+    let (dist, walled) = turned_hip_distances(&cells, &footprint, &party, 1.0);
     assert!(walled);
     // Along the party walls the roof stands as high as mid-roof: no hip runs down to them.
     let at_party = cells
@@ -932,12 +942,30 @@ fn a_turned_row_house_keeps_its_party_walls() {
         .max()
         .unwrap();
     assert!(at_party >= 3, "{at_party}");
-    let plain = eave_distances(&cells);
+    let plain = eave_distances(&cells, 1.0);
     assert!(cells.iter().any(|c| plain[c] < dist[c]));
     // Party walls turning a corner leave the hips, as on the grid.
     let (cells, party) = turned_row_house(30.0, false);
     let footprint: FnvHashSet<(i32, i32)> = cells.iter().copied().collect();
-    assert!(!turned_hip_distances(&cells, &footprint, &party).1);
+    assert!(!turned_hip_distances(&cells, &footprint, &party, 1.0).1);
+}
+
+// A slope off the grid takes one step with each block along it, none skipped or doubled.
+#[test]
+fn a_turned_slope_climbs_evenly() {
+    let turn = 30.0_f64.to_radians();
+    let (cells, party) = turned_row_house(30.0, true);
+    let footprint: FnvHashSet<(i32, i32)> = cells.iter().copied().collect();
+    let uneven = |run: f64| {
+        let dist = turned_hip_distances(&cells, &footprint, &party, run).0;
+        let step = |&&(x, z): &&(i32, i32)| {
+            let (a, b) = (dist.get(&(x, z)), dist.get(&(x, z + 1)));
+            matches!((a, b), (Some(a), Some(b)) if a == b)
+        };
+        cells.iter().filter(step).count()
+    };
+    let (even, plain) = (uneven(1.0 / turn.cos()), uneven(1.0));
+    assert!(even < plain, "{even} of {plain}");
 }
 
 // Rows a pitch over 1:1 bares are cut from the stone of the stairs beside them.
@@ -1030,7 +1058,7 @@ fn every_roofs_full_block_is_cut_like_its_stairs() {
     roofs.extend([HAY_BALE, GLASS, CYAN_STAINED_GLASS]);
     let mut cut = 0;
     for roof in roofs {
-        let full = full_block_like_its_stairs(roof);
+        let full = full_block_like_its_stairs(roof, false);
         if roof_block_is_its_look(roof) {
             assert_eq!(full, roof, "{roof:?}");
         } else if let Some(stone) = stone_of_stairless(roof) {
@@ -1041,8 +1069,11 @@ fn every_roofs_full_block_is_cut_like_its_stairs() {
         }
     }
     assert!(cut > 0);
-    assert_eq!(full_block_like_its_stairs(BROWN_TERRACOTTA), MUD_BRICKS);
-    assert_eq!(full_block_like_its_stairs(HAY_BALE), HAY_BALE);
+    assert_eq!(
+        full_block_like_its_stairs(BROWN_TERRACOTTA, false),
+        MUD_BRICKS
+    );
+    assert_eq!(full_block_like_its_stairs(HAY_BALE, false), HAY_BALE);
 }
 
 // Roof storeys steepen a roof laid in one pitch; a rambling outline keeps its roof.

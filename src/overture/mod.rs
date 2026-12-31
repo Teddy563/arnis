@@ -25,12 +25,13 @@
 //! transport downloads is cached under the release it came from (see [`cache`])
 //! and never needs revalidating.
 
-mod cache;
-mod mvt;
+pub(crate) mod cache;
+pub(crate) mod mvt;
 pub(crate) mod pmtiles;
 mod tiles;
 pub(crate) use tiles::cache_files as tile_cache_files;
 
+#[cfg(feature = "gui")]
 pub use cache::{cache_root, clear_overture_cache};
 
 /// What a fetch actually cost, so the two transports can be compared on
@@ -253,6 +254,15 @@ impl OvertureHints {
         self.hints.len()
     }
 
+    /// A storey count from another source, for the check of the build height.
+    pub(crate) fn add_floors(&mut self, kind: &'static str, id: u64, floors: i32) {
+        let hint = OsmAttributeHint {
+            height_m: None,
+            num_floors: Some(floors),
+        };
+        self.insert(OsmRef { kind, id }, hint);
+    }
+
     fn insert(&mut self, key: OsmRef, hint: OsmAttributeHint) {
         self.insert_capped(key, hint, MAX_OSM_HINTS);
     }
@@ -346,7 +356,7 @@ impl OvertureHints {
 }
 
 /// A building without a vertical tag of its own.
-fn takes_hint(tags: &HashMap<String, String>) -> bool {
+pub(crate) fn takes_hint(tags: &HashMap<String, String>) -> bool {
     // Only buildings; Overture's building theme has no other feature type.
     // Any existing vertical tag means OSM already knows better. A bridge support
     // stands up to its deck instead: a height read off the top would be the road's.
@@ -629,6 +639,8 @@ pub struct OvertureData {
     /// Every vertex of the footprints above whose height may reach past the vanilla build
     /// height, for the terrain fit to check.
     pub tall_structures: Vec<crate::elevation::TallModel>,
+    /// Open height tiles, for what neither OSM nor Overture gives a height.
+    pub heights: crate::open_heights::Heights,
 }
 
 /// Fetch Overture Maps building data for the given bbox.
@@ -661,32 +673,43 @@ pub fn fetch_overture_buildings(
 
 /// Remove Overture buildings that spatially overlap existing OSM buildings.
 ///
-/// For each Overture building, checks if its centroid falls within the bounding
-/// box of any existing OSM building. This catches remaining duplicates that
-/// slipped through the source-based filtering (e.g., buildings mapped differently
-/// in OSM vs ML sources).
+/// Source-based filtering lets a few duplicates through (e.g. a building mapped differently in
+/// OSM and ML sources). One goes when its centroid lies in an OSM building's outline, or when
+/// outlines cover [`DUPLICATE_PERCENT`] of it or more (an L's centroid lies outside the L). The
+/// outline's bounding box alone would also take the neighbour standing in the corner of an L.
 pub fn deduplicate_against_osm(
+    // Regional style: market stalls on mapped squares are left out.
+    stalls: bool,
     overture_elements: Vec<ProcessedElement>,
     osm_elements: &[ProcessedElement],
 ) -> Vec<ProcessedElement> {
-    // Collect bounding boxes of all OSM buildings
-    let osm_building_bboxes: Vec<(i32, i32, i32, i32)> = osm_elements
-        .iter()
-        .filter_map(|el| {
-            if let ProcessedElement::Way(way) = el {
-                if (way.tags.contains_key("building") || way.tags.contains_key("building:part"))
-                    && way.nodes.len() >= 3
-                {
-                    let min_x = way.nodes.iter().map(|n| n.x).min().unwrap();
-                    let max_x = way.nodes.iter().map(|n| n.x).max().unwrap();
-                    let min_z = way.nodes.iter().map(|n| n.z).min().unwrap();
-                    let max_z = way.nodes.iter().map(|n| n.z).max().unwrap();
-                    return Some((min_x, min_z, max_x, max_z));
-                }
+    let mut outlines: Vec<Outline> = Vec::new();
+    for el in osm_elements {
+        let building = |tags: &HashMap<String, String>| {
+            tags.contains_key("building") || tags.contains_key("building:part")
+        };
+        match el {
+            ProcessedElement::Way(way) if building(&way.tags) => {
+                outlines.extend(Outline::new(std::slice::from_ref(&way.nodes)));
             }
-            None
-        })
-        .collect();
+            ProcessedElement::Relation(rel) if building(&rel.tags) => {
+                // Outer and inner ways join into rings; a hole is inside two of them.
+                let mut rings = Vec::new();
+                for role in [ProcessedMemberRole::Outer, ProcessedMemberRole::Inner] {
+                    let mut pieces: Vec<Vec<ProcessedNode>> = rel
+                        .members
+                        .iter()
+                        .filter(|m| m.role == role)
+                        .map(|m| m.way.nodes.clone())
+                        .collect();
+                    crate::element_processing::merge_way_segments(&mut pieces);
+                    rings.append(&mut pieces);
+                }
+                outlines.extend(Outline::new(&rings));
+            }
+            _ => {}
+        }
+    }
 
     // Buildings mapped as gone, by their ring: such a tag may sit on a large plot.
     type Boxed = (((i32, i32), (i32, i32)), Vec<(f64, f64)>);
@@ -715,69 +738,165 @@ pub fn deduplicate_against_osm(
         })
         .collect();
 
-    if osm_building_bboxes.is_empty() && gone.is_empty() {
+    // Mapped pedestrian squares, by their outer rings. A small footprint standing in one that the
+    // map does not know is a market stall, a tent or a parasol the imagery took for a roof.
+    let square = |tags: &HashMap<String, String>| {
+        let is = |k: &str, v: &str| tags.get(k).is_some_and(|t| t == v);
+        is("highway", "pedestrian") && (is("area", "yes") || is("type", "multipolygon"))
+            || is("place", "square")
+    };
+    let squares: Vec<Outline> = osm_elements
+        .iter()
+        .filter(|_| stalls)
+        .filter_map(|el| match el {
+            ProcessedElement::Way(way) if square(&way.tags) => {
+                Outline::new(std::slice::from_ref(&way.nodes))
+            }
+            ProcessedElement::Relation(rel) if square(&rel.tags) => {
+                let mut rings: Vec<Vec<ProcessedNode>> = rel
+                    .members
+                    .iter()
+                    .filter(|m| m.role == ProcessedMemberRole::Outer)
+                    .map(|m| m.way.nodes.clone())
+                    .collect();
+                crate::element_processing::merge_way_segments(&mut rings);
+                Outline::new(&rings)
+            }
+            _ => None,
+        })
+        .collect();
+
+    if outlines.is_empty() && gone.is_empty() && squares.is_empty() {
         return overture_elements;
     }
 
-    // Build a simple spatial grid for fast overlap checks.
-    // Grid cell size of 64 blocks keeps the grid manageable while providing
-    // good spatial filtering.
+    // A coarse grid of the outlines, so each footprint is weighed against its neighbours only.
     const CELL_SIZE: i32 = 64;
-
-    let grid_min_x = osm_building_bboxes.iter().map(|b| b.0).min().unwrap_or(0);
-    let grid_min_z = osm_building_bboxes.iter().map(|b| b.1).min().unwrap_or(0);
-
+    let cells = |lo: (i32, i32), hi: (i32, i32)| {
+        (lo.0.div_euclid(CELL_SIZE)..=hi.0.div_euclid(CELL_SIZE)).flat_map(move |x| {
+            (lo.1.div_euclid(CELL_SIZE)..=hi.1.div_euclid(CELL_SIZE)).map(move |z| (x, z))
+        })
+    };
     let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
-    for (idx, &(min_x, min_z, max_x, max_z)) in osm_building_bboxes.iter().enumerate() {
-        let cell_x_start = (min_x - grid_min_x) / CELL_SIZE;
-        let cell_z_start = (min_z - grid_min_z) / CELL_SIZE;
-        let cell_x_end = (max_x - grid_min_x) / CELL_SIZE;
-        let cell_z_end = (max_z - grid_min_z) / CELL_SIZE;
-
-        for cx in cell_x_start..=cell_x_end {
-            for cz in cell_z_start..=cell_z_end {
-                grid.entry((cx, cz)).or_default().push(idx);
-            }
+    for (idx, o) in outlines.iter().enumerate() {
+        for cell in cells(o.lo, o.hi) {
+            grid.entry(cell).or_default().push(idx);
         }
     }
 
     overture_elements
         .into_iter()
         .filter(|el| {
-            if let ProcessedElement::Way(way) = el {
-                if way.nodes.is_empty() {
-                    return false;
-                }
-                // Compute centroid
-                let cx = way.nodes.iter().map(|n| n.x as i64).sum::<i64>() / way.nodes.len() as i64;
-                let cz = way.nodes.iter().map(|n| n.z as i64).sum::<i64>() / way.nodes.len() as i64;
-                let cx = cx as i32;
-                let cz = cz as i32;
-                let inside = |((lo, hi), ring): &Boxed| {
-                    (lo.0..=hi.0).contains(&cx)
-                        && (lo.1..=hi.1).contains(&cz)
-                        && point_in_ring(cz as f64, cx as f64, ring)
-                };
-                if gone.iter().any(inside) {
-                    return false;
-                }
-
-                // Look up grid cell
-                let cell_key = ((cx - grid_min_x) / CELL_SIZE, (cz - grid_min_z) / CELL_SIZE);
-                if let Some(candidates) = grid.get(&cell_key) {
-                    for &idx in candidates {
-                        let (min_x, min_z, max_x, max_z) = osm_building_bboxes[idx];
-                        if cx >= min_x && cx <= max_x && cz >= min_z && cz <= max_z {
-                            return false; // Overlaps with existing OSM building
-                        }
-                    }
-                }
-                true
-            } else {
-                true
+            let ProcessedElement::Way(way) = el else {
+                return true;
+            };
+            let Some(own) = Outline::new(std::slice::from_ref(&way.nodes)) else {
+                return !way.nodes.is_empty();
+            };
+            // Compute centroid
+            let cx = way.nodes.iter().map(|n| n.x as i64).sum::<i64>() / way.nodes.len() as i64;
+            let cz = way.nodes.iter().map(|n| n.z as i64).sum::<i64>() / way.nodes.len() as i64;
+            let cx = cx as i32;
+            let cz = cz as i32;
+            let inside = |((lo, hi), ring): &Boxed| {
+                (lo.0..=hi.0).contains(&cx)
+                    && (lo.1..=hi.1).contains(&cz)
+                    && point_in_ring(cz as f64, cx as f64, ring)
+            };
+            if gone.iter().any(inside) {
+                return false;
             }
+            if squares.iter().any(|s| s.holds(cx as f64, cz as f64))
+                && temporary_size(&way.nodes, &way.tags)
+            {
+                return false;
+            }
+
+            let near: Vec<&Outline> = cells(own.lo, own.hi)
+                .filter_map(|cell| grid.get(&cell))
+                .flatten()
+                .map(|&idx| &outlines[idx])
+                .filter(|o| o.meets(&own))
+                .collect();
+            let covered = |x: f64, z: f64| near.iter().any(|o| o.holds(x, z));
+            near.is_empty() || !(covered(cx as f64, cz as f64) || own.mostly_in(&covered))
         })
         .collect()
+}
+
+/// Small and low enough for a stall or a tent: a footprint under `STALL_BLOCKS` blocks with no
+/// more than one storey known.
+fn temporary_size(nodes: &[ProcessedNode], tags: &HashMap<String, String>) -> bool {
+    let number = |k: &str| tags.get(k).and_then(|v| v.parse::<f64>().ok());
+    if number("building:levels").is_some_and(|l| l > 1.0)
+        || number("height").is_some_and(|h| h > 5.0)
+    {
+        return false;
+    }
+    let twice: i64 = nodes
+        .windows(2)
+        .map(|w| w[0].x as i64 * w[1].z as i64 - w[1].x as i64 * w[0].z as i64)
+        .sum();
+    twice.abs() / 2 <= STALL_BLOCKS
+}
+
+const STALL_BLOCKS: i64 = 300;
+
+/// Share of an Overture footprint, in percent, that OSM outlines must cover to make it a
+/// duplicate of them.
+const DUPLICATE_PERCENT: usize = 30;
+
+/// A building's rings as (z, x) points, for `point_in_ring`, and their bounding box as (x, z).
+struct Outline {
+    lo: (i32, i32),
+    hi: (i32, i32),
+    rings: Vec<Vec<(f64, f64)>>,
+}
+
+impl Outline {
+    fn new(rings: &[Vec<ProcessedNode>]) -> Option<Outline> {
+        let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        let rings: Vec<Vec<(f64, f64)>> = rings
+            .iter()
+            .filter(|r| r.len() >= 3)
+            .map(|r| {
+                for n in r {
+                    lo = (lo.0.min(n.x), lo.1.min(n.z));
+                    hi = (hi.0.max(n.x), hi.1.max(n.z));
+                }
+                r.iter().map(|n| (n.z as f64, n.x as f64)).collect()
+            })
+            .collect();
+        (!rings.is_empty()).then_some(Outline { lo, hi, rings })
+    }
+
+    fn meets(&self, o: &Outline) -> bool {
+        self.lo.0 <= o.hi.0 && o.lo.0 <= self.hi.0 && self.lo.1 <= o.hi.1 && o.lo.1 <= self.hi.1
+    }
+
+    /// Inside an odd number of rings: in an outer one and in none of its holes.
+    fn holds(&self, x: f64, z: f64) -> bool {
+        let in_box = (self.lo.0 as f64..=self.hi.0 as f64).contains(&x)
+            && (self.lo.1 as f64..=self.hi.1 as f64).contains(&z);
+        in_box && self.rings.iter().filter(|r| point_in_ring(z, x, r)).count() % 2 == 1
+    }
+
+    /// Whether `covered` takes [`DUPLICATE_PERCENT`] of this outline, on a 10 by 10 sample.
+    fn mostly_in(&self, covered: &impl Fn(f64, f64) -> bool) -> bool {
+        let step =
+            |lo: i32, hi: i32, i: i32| lo as f64 + (hi - lo) as f64 * (i as f64 + 0.5) / 10.0;
+        let (mut own, mut hit) = (0usize, 0usize);
+        for i in 0..10 {
+            for j in 0..10 {
+                let (x, z) = (step(self.lo.0, self.hi.0, i), step(self.lo.1, self.hi.1, j));
+                if self.holds(x, z) {
+                    own += 1;
+                    hit += usize::from(covered(x, z));
+                }
+            }
+        }
+        own > 0 && hit * 100 >= own * DUPLICATE_PERCENT
+    }
 }
 
 /// Drops the footprints Overture added that stand out on open water, once the land
@@ -937,7 +1056,7 @@ pub(crate) fn overture_client() -> Result<Client, Box<dyn std::error::Error>> {
 }
 
 fn client_waiting(secs: u64) -> Result<Client, Box<dyn std::error::Error>> {
-    Ok(Client::builder()
+    Ok(crate::phone::http()
         .timeout(Duration::from_secs(secs))
         .user_agent(concat!(
             "Arnis/",
@@ -999,6 +1118,42 @@ fn collect_by_transport(
     max_buildings: usize,
     debug: bool,
 ) -> Result<OvertureCollection, Box<dyn std::error::Error>> {
+    // --local-data / --overture-pmtiles: the release on this machine. What it cannot serve comes
+    // from the same release online, tile by tile (no listing, no newer release, no Parquet);
+    // with ARNIS_LOCAL_FALLBACK=0 a broken local file fails the run instead.
+    if crate::local_data::overture_named() {
+        if !tiles::covers_area(bbox) {
+            return Err(format!(
+                "the local Overture archive is read tile by tile, and this area needs more than \
+                 {} tiles",
+                tiles::MAX_TILES
+            )
+            .into());
+        }
+        let path = crate::local_data::overture();
+        let collection = if crate::local_fallback::enabled() {
+            tiles::collect_local_with_fallback(client, bbox, path, max_buildings, debug)
+        } else {
+            let path = path.ok_or("the local Overture file is missing")?;
+            tiles::collect_from_archive(
+                client,
+                bbox,
+                &path.to_string_lossy(),
+                None,
+                max_buildings,
+                debug,
+            )
+            .map_err(|e| format!("local Overture archive {}: {e}", path.display()))
+        }?;
+        if debug {
+            println!(
+                "Using Overture release {} (local file)",
+                crate::local_data::overture_release()
+            );
+        }
+        return Ok(collection);
+    }
+
     let candidates = release_candidates(client, debug);
 
     // Tiles first, unless the caller pinned Parquet or the area is large enough
@@ -1286,6 +1441,7 @@ fn fetch_overture_buildings_inner(
         elements,
         hints,
         tall_structures,
+        heights: Default::default(),
     })
 }
 
@@ -3377,6 +3533,71 @@ mod tests {
     }
 
     #[test]
+    fn a_neighbour_in_the_corner_of_an_l_stays_and_duplicates_go() {
+        use crate::element_processing::building_test_support::rect_way;
+        // An L: 40 by 40 blocks without its north east 30 by 30.
+        let l = |id: u64| {
+            let mut way = rect_way(id, 0, 0, 40, 40, &[("building", "yes")]);
+            way.nodes = [
+                (0, 0),
+                (10, 0),
+                (10, 30),
+                (40, 30),
+                (40, 40),
+                (0, 40),
+                (0, 0),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, z))| ProcessedNode {
+                id: id * 100 + i as u64,
+                tags: Default::default(),
+                x,
+                z,
+            })
+            .collect();
+            ProcessedElement::Way(way)
+        };
+        let house = |x0, z0, x1, z1| {
+            ProcessedElement::Way(rect_way(7, x0, z0, x1, z1, &[("building", "yes")]))
+        };
+        let osm = [l(1)];
+        let kept = |found| deduplicate_against_osm(true, vec![found], &osm).len();
+        assert_eq!(kept(house(20, 5, 35, 20)), 1, "the neighbour in the corner");
+        assert_eq!(kept(house(1, 5, 9, 20)), 0, "a duplicate of one wing");
+        assert_eq!(kept(l(2)), 0, "the same L, its centroid outside it");
+        // A third of it over the wing, its centroid beside it.
+        assert_eq!(kept(house(6, 5, 18, 20)), 0);
+        assert_eq!(kept(house(9, 5, 30, 20)), 1);
+    }
+
+    #[test]
+    fn a_stall_on_a_mapped_square_is_no_house() {
+        use crate::element_processing::building_test_support::rect_way;
+        let way = |id: u64, x0, z0, x1, z1, tags: &[(&str, &str)]| {
+            ProcessedElement::Way(rect_way(id, x0, z0, x1, z1, tags))
+        };
+        let osm = [way(
+            1,
+            0,
+            0,
+            200,
+            200,
+            &[("highway", "pedestrian"), ("area", "yes")],
+        )];
+        let kept = |found| deduplicate_against_osm(true, vec![found], &osm).len();
+        let house = &[("building", "yes")][..];
+        assert_eq!(kept(way(2, 20, 20, 28, 26, house)), 0, "a stall");
+        assert_eq!(kept(way(3, 20, 20, 60, 50, house)), 1, "a hall");
+        assert_eq!(
+            kept(way(4, 20, 20, 28, 26, &[("building:levels", "3")])),
+            1,
+            "three storeys"
+        );
+        assert_eq!(kept(way(5, 220, 20, 228, 26, house)), 1, "off the square");
+    }
+
+    #[test]
     fn a_building_mapped_as_gone_stays_gone() {
         use crate::element_processing::building_test_support::rect_way;
         let way = |id: u64, x: i32, tags: &[(&str, &str)]| {
@@ -3387,7 +3608,7 @@ mod tests {
                 way(1, 10, &[("building", "yes")]),
                 way(2, 40, &[("building", "yes")]),
             ];
-            deduplicate_against_osm(found, &[way(3, 10, osm)]).len()
+            deduplicate_against_osm(true, found, &[way(3, 10, osm)]).len()
         };
         assert_eq!(kept(&[(crate::osm_parser::BUILDING_GONE_TAG, "yes")]), 1);
         assert_eq!(kept(&[("amenity", "parking")]), 2);
@@ -3422,7 +3643,7 @@ mod tests {
                 cz + 12,
                 &[("building", "yes")],
             ));
-            deduplicate_against_osm(vec![hall], &parsed).len()
+            deduplicate_against_osm(true, vec![hall], &parsed).len()
         };
         assert_eq!(on_grounds("no"), 1);
         assert_eq!(on_grounds("demolished"), 0);

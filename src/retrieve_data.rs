@@ -6,7 +6,6 @@ use crate::telemetry::{send_log, LogLevel};
 use colored::Colorize;
 use rand::prelude::SliceRandom;
 use reqwest::blocking::Client;
-use reqwest::blocking::ClientBuilder;
 use serde::Deserialize;
 use serde_json::Value;
 use std::fs::File;
@@ -72,7 +71,7 @@ fn download_with_reqwest(
     timeout_secs: u64,
 ) -> Result<String, Box<dyn std::error::Error>> {
     // reqwest's `gzip` feature sets Accept-Encoding and decodes; setting it here disables that.
-    let client: Client = ClientBuilder::new()
+    let client: Client = crate::phone::http()
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent(osm_user_agent())
         .build()?;
@@ -397,6 +396,8 @@ pub fn fetch_osm_data(
                 }
                 return Ok(data);
             }
+            // The Mini Earth's coordinates are made up: nobody else has its data.
+            Err(e) if crate::mini_earth::on() => return Err(e.into()),
             Err(e) => {
                 eprintln!(
                     "{}",
@@ -409,6 +410,28 @@ pub fn fetch_osm_data(
                     LogLevel::Warning,
                     &format!("tile_archive_fallback: {}", fallback_reason(&e)),
                 );
+                // A local archive folder that could not serve the area: counted like a tile.
+                if crate::overture::pmtiles::local_path(tiles_url).is_some()
+                    && crate::local_fallback::enabled()
+                {
+                    use crate::local_fallback::{event, Outcome, Source};
+                    let reason = if e.contains("has no data") {
+                        "no-tile-data"
+                    } else {
+                        "archive-failed"
+                    };
+                    crate::net::note_uncached(
+                        "OpenStreetMap data from Overpass (its answers are never cached)",
+                    );
+                    let r = fetch_data_from_overpass(bbox, debug, download_method, save_file);
+                    let result = if r.is_ok() {
+                        Outcome::Ok
+                    } else {
+                        Outcome::Failed
+                    };
+                    event(Source::Osm, "area", reason, result, &e);
+                    return r;
+                }
             }
         }
     }
@@ -741,7 +764,7 @@ pub fn fetch_area_name(lat: f64, lon: f64) -> Result<Option<String>, Box<dyn std
     if crate::net::offline() {
         return Ok(None);
     }
-    let client = Client::builder()
+    let client = crate::phone::http()
         .timeout(Duration::from_secs(20))
         .user_agent(osm_user_agent())
         .build()?;

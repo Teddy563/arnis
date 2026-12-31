@@ -45,7 +45,8 @@ const LEFT_HAND: &[&str] = &[
     "GB", "IE", "JP", "AU", "NZ", "IN", "PK", "BD", "LK", "NP", "TH", "MY", "SG", "ID", "ZA", "KE",
     "TZ", "UG", "ZM", "ZW", "MZ", "BW", "NA", "MW", "CY", "MT", "HK", "MO", "BN", "JM", "TT", "BS",
     "GY", "SR", "FJ", "PG", "TL", "SZ", "LS", "BT", "FK", "SB", "MU", "BB", "MV", "SC", "WS", "TO",
-    "KI", "LC", "VC", "GD", "AG", "DM", "KN",
+    "KI", "LC", "VC", "GD", "AG", "DM", "KN", "TV", "NR", "VI", "VG", "AI", "BM", "KY", "MS", "TC",
+    "CK", "NU", "TK", "PN", "IM", "GG", "JE", "SH", "NF", "CX", "CC",
 ];
 
 // Small left-driving territories missing from the 1:110m map. Rectangular
@@ -108,10 +109,21 @@ impl Style {
         Style::for_country(country, region.drives_on_left())
     }
 
+    /// The style at a place by the finer borders of `--regional-style on`.
+    pub fn of_place(lat: f64, lon: f64) -> Style {
+        let region = SignRegion::detect(lat, lon);
+        Style::for_country(crate::country::of_place(lat, lon), region.drives_on_left())
+    }
+
+    /// In a Mini Earth the style of the country under block (x, z), else `self`, the area's.
+    pub fn here(self, x: i32, z: i32) -> Style {
+        crate::mini_earth::place_at(x, z).map_or(self, |(lat, lon)| Self::of_place(lat, lon))
+    }
+
     pub(crate) fn for_country(country: Option<&'static str>, region_left: bool) -> Style {
         let c = country.unwrap_or("");
         let layout = match c {
-            "US" | "CA" | "MX" | "PR" => Layout::NorthAmerica,
+            "US" | "CA" | "MX" | "PR" | "VI" | "GU" | "MP" | "AS" => Layout::NorthAmerica,
             "GB" | "IE" => Layout::Britain,
             "" => Layout::NorthAmerica,
             _ if GREEN_MOTORWAYS.contains(&c) || EUROPE.contains(&c) => Layout::Europe,
@@ -689,7 +701,9 @@ pub fn plan(elements: &[ProcessedElement], style: Style, scale: f64) -> GuidePla
             };
             let right = (-d_in.1, d_in.0);
             let two_way = roads[ar].flow == Flow::Both;
-            let near_side_right = !style.drives_on_left;
+            let near_side_right = !style
+                .here(roads[ar].way.nodes[ai].x, roads[ar].way.nodes[ai].z)
+                .drives_on_left;
             let branch = leaving
                 .iter()
                 .filter(|(r, _, _, d)| {
@@ -737,7 +751,13 @@ pub fn plan(elements: &[ProcessedElement], style: Style, scale: f64) -> GuidePla
                 forward: b_forward,
                 side,
             };
-            let content = content(&exit, &roads, &at_node, &named_at, style);
+            let content = content(
+                &exit,
+                &roads,
+                &at_node,
+                &named_at,
+                style.here(node.x, node.z),
+            );
             exits.push((approach, exit, content));
         }
     }
@@ -753,7 +773,15 @@ pub fn plan(elements: &[ProcessedElement], style: Style, scale: f64) -> GuidePla
         signed[e] = Some(
             !before[e].iter().any(|&o| signed[o] == Some(true))
                 && add_sites(
-                    &mut plan, approach, exit, &roads, &at_node, content, style, scale, reach,
+                    &mut plan,
+                    approach,
+                    exit,
+                    &roads,
+                    &at_node,
+                    content,
+                    style.here(exit.node.x, exit.node.z),
+                    scale,
+                    reach,
                 ),
         );
     }
@@ -1497,7 +1525,7 @@ pub(crate) fn put(editor: &mut WorldEditor, block: Block, x: i32, y: i32, z: i32
 /// Whether a sign post may stand at (x, z): off footways, cycle paths, rail beds and sunk
 /// streets as well as the carriageway.
 pub(crate) fn clear_of_ways(editor: &WorldEditor, x: i32, z: i32) -> bool {
-    !editor.on_carriageway(x, z)
+    !editor.kept_clear(x, z)
         && !editor.on_mapped_path(x, z)
         && !editor.on_rail_bed(x, z)
         && !editor.on_sunk_street(x, z)
@@ -2221,6 +2249,23 @@ mod tests {
         assert_eq!(s("JP").motorway, Tint::Green);
         assert!(s("GB").drives_on_left && s("JP").drives_on_left && s("AU").drives_on_left);
         assert!(!s("DE").drives_on_left && !s("US").drives_on_left);
+        let left = |lat, lon| Style::of_place(lat, lon).drives_on_left;
+        for (lat, lon) in [
+            (26.21, 127.68),
+            (49.185, -2.11),
+            (18.34, -64.93),
+            (32.29, -64.78),
+        ] {
+            assert!(left(lat, lon), "{lat} {lon}");
+        }
+        for (lat, lon) in [
+            (22.485, 113.915),
+            (16.565, 104.752),
+            (18.31, -65.30),
+            (12.52, -70.03),
+        ] {
+            assert!(!left(lat, lon), "{lat} {lon}");
+        }
         // At sea: plain green, the most common.
         assert_eq!(Style::for_country(None, false).motorway, Tint::Green);
     }

@@ -16,7 +16,7 @@ globalThis.localStorage = {
 globalThis.CSS = { escape: String };
 globalThis.document = Object.assign(new EventTarget(), {
   getElementById: (id) => controls.get(id),
-  querySelector: () => scroll,
+  querySelector: (s) => (s.startsWith('.mini-looks') ? null : scroll),
   createElement: () => button(),
 });
 function button() {

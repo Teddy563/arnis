@@ -1,0 +1,85 @@
+/* Arnis Infinite (js/infinite-mode.js in the window page, js/infinite-map.js in the map frame).
+   Nothing here applies while the mode is off. */
+
+/* ---- the window page ---- */
+body:not(.infinite-on) #infinite-card,
+body:not(.infinite-on) #settings-section-infinite,
+body:not(.infinite-on) .settings-nav-item[data-target="settings-section-infinite"] { display: none; }
+#settings-section-infinite { flex: none; margin-top: 8px; }
+
+body.infinite-on .controls-top > :not(#infinite-card),
+body.infinite-on .controls-content > .progress-section,
+body.infinite-on .controls-box > #live-players,
+body.infinite-on .controls-box > .world-promo:not(#promo-discord),
+body.infinite-on .settings-content > section:not(#settings-section-infinite, #settings-section-application, #settings-section-about),
+body.infinite-on .settings-nav-item:not([data-target="settings-section-infinite"], [data-target="settings-section-application"], [data-target="settings-section-about"]),
+body.infinite-on #arnis-logo,
+body.infinite-on #mini-title { display: none !important; }
+
+/* as wide as the Mini Earth's title */
+#infinite-title { display: block; width: 221px; height: auto; margin: 0 auto; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7)); }
+#infinite-title[hidden] { display: none; }
+.phone #infinite-title { width: 111px; }
+
+#infinite-card { display: flex; flex-direction: column; gap: 8px; }
+#infinite-card button { min-height: 40px; white-space: nowrap; }
+#infinite-card .infinite-editions[hidden], #infinite-card .infinite-stop[hidden] { display: none; }
+#infinite-card .button-block-row .format-toggle-btn { font-size: 14px; }
+#infinite-card .card-side { display: flex; }
+#infinite-card .settings-button { border-radius: 0 8px 8px 0; }
+#infinite-card .start-button { padding-bottom: 0; min-height: 40px; }
+#infinite-card .infinite-live-note[hidden] { display: none; }
+#infinite-card .infinite-live-note { font-size: 13px; overflow-wrap: anywhere; text-align: center; }
+#infinite-card .infinite-size { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+/* five dots on the slider's line, one for each size; the thumb is 18px */
+#infinite-card .infinite-size input { flex: 1; min-width: 0; height: 32px; margin: 0; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer;
+  --dot: #e8e4ee 0 2px, transparent 3px;
+  --line: radial-gradient(circle at 9px 50%, var(--dot)), radial-gradient(circle at calc(25% + 4.5px) 50%, var(--dot)), radial-gradient(circle at 50% 50%, var(--dot)),
+    radial-gradient(circle at calc(75% - 4.5px) 50%, var(--dot)), radial-gradient(circle at calc(100% - 9px) 50%, var(--dot)); }
+#infinite-card .infinite-size input::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--line), #555; }
+#infinite-card .infinite-size input::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -5px; border: 0; border-radius: 50%; background: #fecc44; }
+#infinite-card .infinite-size input::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line), #555; }
+#infinite-card .infinite-size input::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fecc44; }
+#infinite-card .infinite-size input:focus-visible { outline: 2px solid #fecc44; outline-offset: 1px; }
+#infinite-card .infinite-size input:disabled { opacity: 0.55; cursor: default; }
+#infinite-card .infinite-size output { min-width: 6.5em; display: flex; flex-direction: column; text-align: right; line-height: 1.3; }
+#infinite-card .infinite-size output small { color: #b9b4c4; font-size: 11px; }
+.phone #infinite-card .infinite-size input { height: 44px; }
+#infinite-card .start-button:disabled { opacity: 0.55; cursor: default; }
+#infinite-card .world-name-label { font-size: 13px; overflow-wrap: anywhere; }
+#infinite-card .progress-row { display: flex; align-items: center; gap: 8px; }
+#infinite-card .progress-bar-container { flex: 1; }
+#infinite-card .progress-bar { width: 0; }
+#infinite-card .bbox-selection-text { font-size: 13px; }
+#infinite-card .bbox-selection-text.is-error { color: #ff9aac; }
+#infinite-card .infinite-stop { margin: 0; border: 0; border-radius: 8px; background: #3a3a3a; color: #fff; font: inherit; cursor: pointer; }
+.phone #infinite-card { gap: 0; }
+.phone #infinite-card button { min-height: 44px; }
+.phone #infinite-card .infinite-stop { margin-top: 8px; }
+
+/* ---- the map frame: no map and no tools, the start of the city in a void ---- */
+body.infinite #map { background: #0f0b17; }
+body.infinite .leaflet-draw, body.infinite .bbox-hint-overlay, body.infinite .leaflet-control-zoom { display: none !important; }
+#infinite-void { position: absolute; inset: 0; z-index: 450; width: 100%; height: 100%; touch-action: none; }
+#infinite-void.is-live { cursor: grab; }
+#infinite-void.is-live:active { cursor: grabbing; }
+#infinite-void:focus-visible { outline: 2px solid #fecc44; outline-offset: -2px; }
+/* the players look as on the live map (bbox.css) */
+#infinite-players { position: absolute; inset: 0; z-index: 451; overflow: hidden; pointer-events: none; }
+#infinite-players .live-player-marker { position: absolute; left: 0; top: 0; width: 18px; height: 18px; }
+#infinite-grain { position: absolute; inset: -128px; z-index: 451; pointer-events: none; animation: infinite-drift 24s linear infinite; }
+@keyframes infinite-drift { to { transform: translate(128px, 64px); } }
+#infinite-home { position: absolute; z-index: 452; left: 0; right: 0; bottom: 56px; margin: 0 auto; width: max-content; min-width: 88px; min-height: 32px; padding: 0 16px; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 8px; background: #2e2e2e; color: #fff; font: 13px/18px Inter, Avenir, Helvetica, Arial, sans-serif; cursor: pointer; }
+#infinite-home[hidden] { display: none; }
+#infinite-home:hover { background: #454545; }
+#infinite-home:focus-visible { outline: 2px solid #fecc44; outline-offset: 1px; }
+.phone #infinite-home { bottom: 66px; min-height: 44px; }
+@media (prefers-reduced-motion: reduce) { #infinite-grain { animation: none; } }
+
+/* The seed, in the place search's bar: grey while its world is being built. */
+body.infinite #search-box:has(:disabled) { opacity: 0.55; }
+body.infinite #search-btn:disabled { cursor: default; }
+#search-btn[hidden] { display: none !important; }
+
+/* over the map frame until its first picture */
+.infinite-waiting { position: fixed; inset: 0; z-index: 0; display: flex; align-items: center; justify-content: center; background: #0f0b17; color: #d9d3e6; }

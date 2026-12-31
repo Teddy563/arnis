@@ -1,5 +1,6 @@
 //! Schematic tree feature: .schem loader, region selection, bundled packs, and size tiers.
 
+pub mod kinds;
 pub mod mapped;
 pub mod pack_dir;
 pub mod region;

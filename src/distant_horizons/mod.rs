@@ -2,6 +2,7 @@
 //! the database DH keeps in the overworld's data folder so it needn't rebuild them from
 //! the regions. Tables follow DH's `sqlScripts/`, rows its `FullDataSourceV2DTO`.
 
+pub(crate) mod dhs;
 mod encode;
 mod existing;
 mod lod;

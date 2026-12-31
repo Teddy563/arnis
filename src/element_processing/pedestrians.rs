@@ -734,6 +734,7 @@ type Mark = (f64, Option<u8>, bool, Option<u32>);
 impl WalkNetwork {
     /// `surface_y` is the height of a way's surface block at a column; `rail` where the
     /// railway crossings trains close are.
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         elements: &[ProcessedElement],
         scale: f64,
@@ -741,6 +742,8 @@ impl WalkNetwork {
         signals: bool,
         rail: &[WalkStop],
         world: &XZBBox,
+        // Where real villagers live instead.
+        keep_out: impl Fn(i32, i32) -> bool,
         surface_y: impl Fn(&ProcessedWay, i32, i32) -> i32,
     ) -> Self {
         let size = scale.clamp(0.4, 3.0);
@@ -748,6 +751,10 @@ impl WalkNetwork {
             .iter()
             .filter_map(|e| match e {
                 ProcessedElement::Way(w) if w.nodes.len() >= 2 => {
+                    let mid = &w.nodes[w.nodes.len() / 2];
+                    if keep_out(mid.x, mid.z) {
+                        return None;
+                    }
                     let density = walk_density(&w.tags)?;
                     let half = highway_block_range(&w.tags["highway"], &w.tags, scale);
                     Some((w, (half, density)))
@@ -1993,7 +2000,16 @@ mod tests {
     }
 
     fn build(elements: &[ProcessedElement], signals: bool) -> WalkNetwork {
-        WalkNetwork::build(elements, 1.0, false, signals, &[], &world(), |_, _, _| 64)
+        WalkNetwork::build(
+            elements,
+            1.0,
+            false,
+            signals,
+            &[],
+            &world(),
+            |_, _| false,
+            |_, _, _| 64,
+        )
     }
 
     #[test]
@@ -2733,7 +2749,16 @@ mod tests {
             at: (0.5, 0.5),
             track: (1.0, 0.0),
         }];
-        let net = WalkNetwork::build(&elements, 1.0, false, false, &stops, &world(), |_, _, _| 64);
+        let net = WalkNetwork::build(
+            &elements,
+            1.0,
+            false,
+            false,
+            &stops,
+            &world(),
+            |_, _| false,
+            |_, _, _| 64,
+        );
         let lanes: Vec<&Lane> = net.lanes.iter().filter(|l| l.points.len() >= 2).collect();
         assert_eq!(lanes.len(), 2);
         for lane in lanes {
@@ -2762,7 +2787,16 @@ mod tests {
             at: (40.5, 0.5),
             ..stops[0]
         }];
-        let net = WalkNetwork::build(&elements, 1.0, false, false, &far, &world(), |_, _, _| 64);
+        let net = WalkNetwork::build(
+            &elements,
+            1.0,
+            false,
+            false,
+            &far,
+            &world(),
+            |_, _| false,
+            |_, _, _| 64,
+        );
         assert!(net
             .lanes
             .iter()
@@ -2773,7 +2807,16 @@ mod tests {
             at: (1.5, 0.5),
             ..stops[0]
         }];
-        let net = WalkNetwork::build(&elements, 1.0, false, false, &along, &world(), |_, _, _| 64);
+        let net = WalkNetwork::build(
+            &elements,
+            1.0,
+            false,
+            false,
+            &along,
+            &world(),
+            |_, _| false,
+            |_, _, _| 64,
+        );
         assert!(net
             .lanes
             .iter()

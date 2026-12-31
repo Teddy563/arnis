@@ -68,7 +68,11 @@ impl ElevationProvider for Mapterhorn {
         grid_width: usize,
         grid_height: usize,
     ) -> Result<RawElevationGrid, Box<dyn std::error::Error>> {
-        let zoom = choose_zoom(bbox, grid_width, grid_height);
+        let wanted = choose_zoom(bbox, grid_width, grid_height);
+        // A local planet stops at z12; where the grid wants finer, z12 is read as the GLO-30
+        // fallback it would be online (see `source_pixel_m`), so both paths agree there.
+        let local = crate::local_data::elevation();
+        let zoom = local.map_or(wanted, |l| l.zoom_for(bbox, wanted));
 
         let cache_dir = get_cache_dir(self.name());
         std::fs::create_dir_all(&cache_dir)?;
@@ -77,12 +81,30 @@ impl ElevationProvider for Mapterhorn {
         // the tiles fail, so an outage reaches the fallback as soon as before. Otherwise
         // waited for to the end, so a run comes out the same whenever the coverage arrives;
         // its short timeouts bound that.
+        // A local planet is the fork's own data: it asks for no coverage, so its run reads no
+        // file that may or may not be cached.
         let (send, coverage) = std::sync::mpsc::channel();
-        std::thread::spawn({
-            let (bbox, dir) = (*bbox, cache_dir.clone());
-            move || send.send(super::mapterhorn_coverage::fetch(&bbox, &dir))
-        });
-        let outcome = fetch_tile_pyramid(bbox, zoom, &cache_dir)?;
+        if local.is_some() {
+            let _ = send.send(Ok(Default::default()));
+        } else {
+            std::thread::spawn({
+                let (bbox, dir) = (*bbox, cache_dir.clone());
+                move || send.send(super::mapterhorn_coverage::fetch(&bbox, &dir))
+            });
+        }
+        let outcome = fetch_tile_pyramid(bbox, zoom, &cache_dir, local);
+        // A local planet that could not be opened: this run reads elevation online, said once.
+        if let Some((reason, detail)) = crate::local_data::elevation_trouble() {
+            static LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                use crate::local_fallback::{event, Outcome, Source};
+                let ok = outcome.as_ref().is_ok_and(|o| o.failed_downloads == 0);
+                let result = if ok { Outcome::Ok } else { Outcome::Failed };
+                event(Source::Elevation, "file", reason, result, detail);
+            }
+        }
+        let outcome = outcome?;
 
         if outcome.available.is_empty() && outcome.failed_downloads > 0 {
             return Err(format!(
@@ -102,8 +124,15 @@ impl ElevationProvider for Mapterhorn {
             grid_height
         );
 
-        let (height_grid, mut source_pixels) =
-            sample_grid(bbox, zoom, &outcome, &cache_dir, grid_width, grid_height);
+        let (height_grid, mut source_pixels) = sample_grid(
+            bbox,
+            zoom,
+            wanted.max(zoom),
+            &outcome,
+            &cache_dir,
+            grid_width,
+            grid_height,
+        );
         match coverage
             .recv()
             .unwrap_or_else(|_| Err("its download stopped".to_string()))
@@ -132,7 +161,7 @@ impl ElevationProvider for Mapterhorn {
 // ─── Zoom selection ────────────────────────────────────────────────────
 
 /// Smallest zoom whose pixels match the grid cell size, within budget.
-fn choose_zoom(bbox: &LLBBox, grid_width: usize, grid_height: usize) -> u8 {
+pub(crate) fn choose_zoom(bbox: &LLBBox, grid_width: usize, grid_height: usize) -> u8 {
     // Finer axis wins so thin strips don't get under-resolved.
     let cell_m = grid_cell_m(bbox, grid_width, grid_height);
 
@@ -275,6 +304,8 @@ fn tile_key_at(z: u8, norm_x: f64, norm_y: f64) -> TileKey {
 enum TileFetch {
     /// Tile validated and present in the disk cache; sampling decodes it later.
     Hit,
+    /// Tile read from the local planet archive (its WebP bytes).
+    Local(Vec<u8>),
     /// 404; `cached` when answered from a fresh negative-cache marker.
     Missing {
         cached: bool,
@@ -288,6 +319,8 @@ struct FetchOutcome {
     /// Server-confirmed 404s; distinguishes ocean (0.0 fill) from failures (NaN).
     confirmed_missing: FnvHashSet<TileKey>,
     failed_downloads: usize,
+    /// Tiles of the local planet archive, as WebP bytes; the rest are in the disk cache.
+    local: FnvHashMap<TileKey, Vec<u8>>,
 }
 
 struct PyramidState {
@@ -298,6 +331,8 @@ struct PyramidState {
     saw_network_success: std::sync::atomic::AtomicBool,
     failed_downloads: usize,
     consecutive_failures: usize,
+    local: FnvHashMap<TileKey, Vec<u8>>,
+    local_dem: Option<&'static crate::local_data::LocalDem>,
 }
 
 /// Fetch a batch of keys in chunks; errors out when the breaker trips.
@@ -316,7 +351,13 @@ fn fetch_level(
                 .map(|key| {
                     (
                         *key,
-                        fetch_tile(client, key, cache_dir, &state.saw_network_success),
+                        fetch_tile(
+                            client,
+                            key,
+                            cache_dir,
+                            &state.saw_network_success,
+                            state.local_dem,
+                        ),
                     )
                 })
                 .collect()
@@ -327,6 +368,10 @@ fn fetch_level(
             match result {
                 TileFetch::Hit => {
                     state.available.insert(key);
+                }
+                TileFetch::Local(bytes) => {
+                    state.available.insert(key);
+                    state.local.insert(key, bytes);
                 }
                 TileFetch::Missing { cached } => {
                     state.confirmed_missing.insert(key);
@@ -370,8 +415,9 @@ fn fetch_tile_pyramid(
     bbox: &LLBBox,
     zoom: u8,
     cache_dir: &Path,
+    local_dem: Option<&'static crate::local_data::LocalDem>,
 ) -> Result<FetchOutcome, Box<dyn std::error::Error>> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::phone::http()
         .user_agent(concat!(
             "Arnis/",
             env!("CARGO_PKG_VERSION"),
@@ -382,7 +428,7 @@ fn fetch_tile_pyramid(
         .build()?;
 
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(MAX_CONCURRENT_DOWNLOADS)
+        .num_threads(crate::phone::cap(MAX_CONCURRENT_DOWNLOADS))
         .build()
         .map_err(|e| format!("Failed to create tile-fetch thread pool: {e}"))?;
 
@@ -393,6 +439,8 @@ fn fetch_tile_pyramid(
         saw_network_success: std::sync::atomic::AtomicBool::new(false),
         failed_downloads: 0,
         consecutive_failures: 0,
+        local: FnvHashMap::default(),
+        local_dem,
     };
 
     let floor = MIN_ZOOM.min(zoom);
@@ -401,9 +449,13 @@ fn fetch_tile_pyramid(
 
     // Serial canary detects a total outage in one request instead of thousands.
     if let Some(first) = level_keys.first() {
-        if let TileFetch::Failed(e) =
-            fetch_tile(&client, first, cache_dir, &state.saw_network_success)
-        {
+        if let TileFetch::Failed(e) = fetch_tile(
+            &client,
+            first,
+            cache_dir,
+            &state.saw_network_success,
+            local_dem,
+        ) {
             return Err(format!("Mapterhorn tile service unreachable: {e}").into());
         }
     }
@@ -493,8 +545,9 @@ fn fetch_tile_pyramid(
             &KNOWN_LAND_TILE,
             cache_dir,
             &state.saw_network_success,
+            local_dem,
         ) {
-            TileFetch::Hit => {}
+            TileFetch::Hit | TileFetch::Local(_) => {}
             TileFetch::Missing { .. } | TileFetch::Failed(_) => {
                 return Err(
                     "Mapterhorn returned no tiles and the known-land sanity tile also failed"
@@ -533,11 +586,74 @@ fn fetch_tile_pyramid(
         available: state.available,
         confirmed_missing: state.confirmed_missing,
         failed_downloads: state.failed_downloads,
+        local: state.local,
     })
 }
 
-/// Resolve one tile: negative-cache marker, disk cache, then download.
+/// Resolve one tile: the local planet for the levels it holds, else negative-cache marker,
+/// disk cache, then download. A planet tile that cannot be read is resolved online instead
+/// (logged as a fallback). A tile the planet lacks is open sea or a level built only where a
+/// finer source is, as a 404 online: looked up through the marker, cache and download path
+/// once (offline only marker and cache, never a miss of the run), so a tile the planet lost
+/// still comes in; with no answer it stays the hole it always was.
 fn fetch_tile(
+    client: &reqwest::blocking::Client,
+    key: &TileKey,
+    cache_dir: &Path,
+    net_ok: &std::sync::atomic::AtomicBool,
+    local: Option<&crate::local_data::LocalDem>,
+) -> TileFetch {
+    use crate::local_fallback::{event, zxy, Outcome, Source};
+    let Some(l) = local.filter(|l| l.holds(key.z)) else {
+        return fetch_online_tile(client, key, cache_dir, net_ok);
+    };
+    let fallback = crate::local_fallback::enabled();
+    let (reason, detail) = match l.tile(key.z, key.x, key.y) {
+        Ok(Some(bytes)) => match image::load_from_memory(&bytes) {
+            Ok(_) => return TileFetch::Local(bytes),
+            Err(e) => ("tile-unreadable", format!("local tile unreadable: {e}")),
+        },
+        Ok(None) if !fallback => return TileFetch::Missing { cached: true },
+        Ok(None) => {
+            let _peek = crate::net::peek();
+            return match fetch_online_tile(client, key, cache_dir, net_ok) {
+                TileFetch::Hit => {
+                    event(
+                        Source::Elevation,
+                        &zxy(key.z, key.x, key.y),
+                        "absent-local",
+                        Outcome::Ok,
+                        "",
+                    );
+                    TileFetch::Hit
+                }
+                TileFetch::Failed(_) => TileFetch::Missing { cached: true },
+                other => other,
+            };
+        }
+        Err(e) => ("archive-read-failed", format!("local archive: {e}")),
+    };
+    if !fallback {
+        return TileFetch::Failed(detail);
+    }
+    let r = fetch_online_tile(client, key, cache_dir, net_ok);
+    let (result, why) = match &r {
+        TileFetch::Hit | TileFetch::Local(_) => (Outcome::Ok, String::new()),
+        TileFetch::Missing { .. } => (Outcome::Hole, String::new()),
+        TileFetch::Failed(e) => (Outcome::Failed, format!("; online: {e}")),
+    };
+    event(
+        Source::Elevation,
+        &zxy(key.z, key.x, key.y),
+        reason,
+        result,
+        &format!("{detail}{why}"),
+    );
+    r
+}
+
+/// Marker, disk cache, then download.
+fn fetch_online_tile(
     client: &reqwest::blocking::Client,
     key: &TileKey,
     cache_dir: &Path,
@@ -661,12 +777,60 @@ fn download_tile(
     ))
 }
 
+// ─── Coarse heights ────────────────────────────────────────────────────
+
+/// Heights in metres at `points` (lat, lon), read bilinearly from level `zoom` alone (its
+/// parents where it has no tile, open sea 0), so every run reads the same value at a place
+/// whatever its own grid picked. `None` when the tiles cannot be had.
+pub(crate) fn coarse_heights(points: &[(f64, f64)], zoom: u8) -> Option<Vec<f64>> {
+    let (mut s, mut w, mut n, mut e) = (90.0f64, 180.0f64, -90.0f64, -180.0f64);
+    for &(lat, lon) in points {
+        (s, n, w, e) = (s.min(lat), n.max(lat), w.min(lon), e.max(lon));
+    }
+    // A margin past the outermost point, so its bilinear taps always find their tiles.
+    let m = 0.01;
+    let bbox = LLBBox::new(
+        (s - m).max(-85.0),
+        (w - m).max(-180.0),
+        (n + m).min(85.0),
+        (e + m).min(180.0),
+    )
+    .ok()?;
+    let cache_dir = get_cache_dir(Mapterhorn.name());
+    std::fs::create_dir_all(&cache_dir).ok()?;
+    let outcome =
+        fetch_tile_pyramid(&bbox, zoom, &cache_dir, crate::local_data::elevation()).ok()?;
+    if outcome.failed_downloads > 0 {
+        return None;
+    }
+    let tiles = load_chunk_tiles(
+        &outcome,
+        &cache_dir,
+        &bbox,
+        zoom,
+        MIN_ZOOM.min(zoom),
+        0,
+        2,
+        2,
+        &mut FnvHashSet::default(),
+        FnvHashMap::default(),
+    );
+    Some(
+        points
+            .iter()
+            .map(|&(lat, lon)| {
+                sample_height(&tiles, zoom, 0, (lon + 180.0) / 360.0, norm_y_for_lat(lat))
+                    .map_or(0.0, |(h, _)| h)
+            })
+            .collect(),
+    )
+}
+
 // ─── Sampling ──────────────────────────────────────────────────────────
 
 #[inline]
 fn row_lat(bbox: &LLBBox, gy: usize, grid_height: usize) -> f64 {
-    bbox.max().lat()
-        - (gy as f64 / (grid_height - 1).max(1) as f64) * (bbox.max().lat() - bbox.min().lat())
+    super::row_lat(bbox.max().lat(), bbox.min().lat(), gy, grid_height)
 }
 
 fn norm_y_for_lat(lat: f64) -> f64 {
@@ -738,9 +902,11 @@ fn mark_surface_model(
 
 /// Sample the grid in row chunks, decoding only the tiles each chunk needs,
 /// so decoded-tile memory stays at a few tile rows instead of the whole fetch.
+#[allow(clippy::too_many_arguments)]
 fn sample_grid(
     bbox: &LLBBox,
     zoom: u8,
+    wanted_zoom: u8,
     outcome: &FetchOutcome,
     cache_dir: &Path,
     grid_width: usize,
@@ -752,7 +918,7 @@ fn sample_grid(
     let mut unreadable: FnvHashSet<TileKey> = FnvHashSet::default();
     let mut source: Vec<SourceRow> = Vec::with_capacity(grid_height);
     let level_m: Vec<f32> = (0..=zoom)
-        .map(|z| source_pixel_m(bbox, z, zoom) as f32)
+        .map(|z| source_pixel_m(bbox, z, wanted_zoom) as f32)
         .collect();
 
     let mut tiles = FnvHashMap::default();
@@ -882,7 +1048,11 @@ fn load_chunk_tiles(
         .into_par_iter()
         .filter(|key| !tiles.contains_key(key))
         .map(|key| {
-            let tile = image::open(key.cache_path(cache_dir)).map(|img| img.to_rgb8());
+            let tile = match outcome.local.get(&key) {
+                Some(bytes) => image::load_from_memory(bytes),
+                None => image::open(key.cache_path(cache_dir)),
+            }
+            .map(|img| img.to_rgb8());
             (key, tile)
         })
         .collect();
@@ -1280,10 +1450,11 @@ mod tests {
             available,
             confirmed_missing: FnvHashSet::default(),
             failed_downloads: 0,
+            local: FnvHashMap::default(),
         };
 
         // 2500 rows forces three sampling chunks.
-        let (grid, _) = sample_grid(&bbox, 8, &outcome, tmp.path(), 64, 2500);
+        let (grid, _) = sample_grid(&bbox, 8, 8, &outcome, tmp.path(), 64, 2500);
         assert_eq!(grid.len(), 2500);
         for row in &grid {
             for &v in row {
@@ -1306,6 +1477,7 @@ mod tests {
             available: [north, south].into_iter().collect(),
             confirmed_missing: FnvHashSet::default(),
             failed_downloads: 0,
+            local: FnvHashMap::default(),
         };
         let mut unreadable = FnvHashSet::default();
         let mut load = |rows: std::ops::Range<usize>, carried| {
@@ -1352,9 +1524,10 @@ mod tests {
             available,
             confirmed_missing: FnvHashSet::default(),
             failed_downloads: 0,
+            local: FnvHashMap::default(),
         };
 
-        let (grid, _) = sample_grid(&bbox, 6, &outcome, tmp.path(), 32, 2500);
+        let (grid, _) = sample_grid(&bbox, 6, 6, &outcome, tmp.path(), 32, 2500);
         assert!(
             (grid[0][0] - 300.0).abs() < 0.51,
             "north row got {}",
@@ -1384,16 +1557,18 @@ mod tests {
             available: FnvHashSet::default(),
             confirmed_missing,
             failed_downloads: 0,
+            local: FnvHashMap::default(),
         };
-        let (grid, _) = sample_grid(&bbox, 8, &ocean, tmp.path(), 8, 8);
+        let (grid, _) = sample_grid(&bbox, 8, 8, &ocean, tmp.path(), 8, 8);
         assert!(grid.iter().flatten().all(|v| *v == 0.0));
 
         let failed = FetchOutcome {
             available: FnvHashSet::default(),
             confirmed_missing: FnvHashSet::default(),
             failed_downloads: 3,
+            local: FnvHashMap::default(),
         };
-        let (grid, _) = sample_grid(&bbox, 8, &failed, tmp.path(), 8, 8);
+        let (grid, _) = sample_grid(&bbox, 8, 8, &failed, tmp.path(), 8, 8);
         assert!(grid.iter().flatten().all(|v| v.is_nan()));
     }
 
@@ -1423,15 +1598,16 @@ mod tests {
             available: keys.iter().copied().collect(),
             confirmed_missing: FnvHashSet::default(),
             failed_downloads: 0,
+            local: FnvHashMap::default(),
         };
 
         let only = |px: &SourcePixels, want: f32| {
             px.height() == 40 && (0..40).all(|gz| px.row(gz).runs() == [(0, want)])
         };
-        let (_, px) = sample_grid(&bbox, 13, &outcome(&[lidar, glo30]), tmp.path(), 40, 40);
+        let (_, px) = sample_grid(&bbox, 13, 13, &outcome(&[lidar, glo30]), tmp.path(), 40, 40);
         assert!(only(&px, pixel_m(&bbox, 13, TILE_PX) as f32));
 
-        let (_, px) = sample_grid(&bbox, 13, &outcome(&[glo30]), tmp.path(), 40, 40);
+        let (_, px) = sample_grid(&bbox, 13, 13, &outcome(&[glo30]), tmp.path(), 40, 40);
         assert!(only(&px, GLO30_M as f32));
 
         // Ocean has no source: its blocks stay unknown.
@@ -1445,15 +1621,16 @@ mod tests {
             .into_iter()
             .collect(),
             failed_downloads: 0,
+            local: FnvHashMap::default(),
         };
-        let (_, px) = sample_grid(&bbox, 13, &ocean, tmp.path(), 40, 40);
+        let (_, px) = sample_grid(&bbox, 13, 13, &ocean, tmp.path(), 40, 40);
         assert!(only(&px, f32::INFINITY));
     }
 
     #[test]
     #[ignore]
     fn test_live_tile_fetch_and_decode() {
-        let client = reqwest::blocking::Client::new();
+        let client = crate::phone::client();
         // z12 tile containing Zermatt.
         let key = TileKey {
             z: 12,

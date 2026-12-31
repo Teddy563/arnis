@@ -250,7 +250,12 @@ fn family(stem: &str) -> Option<Family> {
             "Rock_Basalt_Half",
             "Rock_Basalt_Cobble_Wall"
         ),
-        "polished_basalt" | "smooth_basalt" | "polished_tuff" => rock!(
+        "polished_basalt"
+        | "smooth_basalt"
+        | "polished_tuff"
+        | "chiseled_tuff"
+        | "tuff_brick"
+        | "chiseled_tuff_brick" => rock!(
             "Rock_Basalt_Brick_Smooth",
             "Rock_Basalt_Brick_Stairs",
             "Rock_Basalt_Brick_Smooth_Half",
@@ -511,6 +516,7 @@ fn full_stem(name: &str) -> &str {
 
 /// Maps an Arnis block to a Hytale cell. `props` are the block's Minecraft states.
 pub fn to_hytale(block: Block, props: Option<&Value>) -> HytaleCell {
+    let block = crate::block_definitions::export_stand_in(block);
     match (props, TABLE.get(block.id() as usize)) {
         (None, Some(&cell)) => cell,
         _ => with_water(block.try_name().unwrap_or("stone"), props),
@@ -532,6 +538,10 @@ static TABLE: Lazy<Vec<HytaleCell>> = Lazy::new(|| {
     (0..1024u16)
         .map(|id| {
             let block = Block::from_raw_id(id);
+            if block.try_name().is_none() {
+                return STONE;
+            }
+            let block = crate::block_definitions::export_stand_in(block);
             let Some(name) = block.try_name() else {
                 return STONE;
             };
@@ -604,7 +614,7 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
     };
     Some(match name {
         "air" | "cave_air" | "void_air" => HytaleCell::of(EMPTY),
-        "water" => HytaleCell::fluid(WATER),
+        "water" | "bubble_column" => HytaleCell::fluid(WATER),
         "lava" => HytaleCell::fluid(LAVA),
 
         // Ground and nature.
@@ -619,8 +629,12 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
         "clay" => HytaleCell::of("Soil_Clay"),
         "terracotta" => HytaleCell::of("Soil_Clay"),
         "brown_glazed_terracotta" => HytaleCell::of("Soil_Clay_Red"),
-        "gravel" => HytaleCell::of("Soil_Gravel"),
-        "sand" => HytaleCell::of("Soil_Sand"),
+        "gravel" | "suspicious_gravel" => HytaleCell::of("Soil_Gravel"),
+        "sand" | "suspicious_sand" => HytaleCell::of("Soil_Sand"),
+        "tnt" => HytaleCell::of("Soil_Clay_Red"),
+        "purple_glazed_terracotta" => HytaleCell::of("Soil_Clay"),
+        "infested_stone_bricks" => HytaleCell::of("Rock_Stone_Brick"),
+        "end_portal_frame" | "sticky_piston" => HytaleCell::of("Rock_Stone_Cobble"),
         "red_sand" => HytaleCell::of("Soil_Sand_Red"),
         "soul_sand" => HytaleCell::of("Soil_Mud_Dry"),
         "snow_block" | "powder_snow" => HytaleCell::of("Soil_Snow"),
@@ -628,8 +642,10 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
         "ice" | "packed_ice" | "blue_ice" => HytaleCell::of("Rock_Ice"),
         "moss_block" => HytaleCell::of("Plant_Moss_Block_Green"),
         "moss_carpet" => HytaleCell::of("Plant_Moss_Rug_Green"),
+        // No fallen leaves there: a rug of moss is the nearest.
+        "leaf_litter" => HytaleCell::of("Plant_Moss_Rug_Green"),
         "bedrock" => HytaleCell::of("Rock_Bedrock"),
-        "obsidian" | "coal_block" => HytaleCell::of("Rock_Magma_Cooled"),
+        "obsidian" | "crying_obsidian" | "coal_block" => HytaleCell::of("Rock_Magma_Cooled"),
         "magma_block" => HytaleCell::of("Rock_Volcanic_Cracked_Lava"),
         "netherrack" | "nether_wart_block" => HytaleCell::of("Soil_Clay_Smooth_Red"),
         "dripstone_block" => HytaleCell::of("Rock_Sandstone_Cobble"),
@@ -664,6 +680,23 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
         | "waxed_exposed_cut_copper"
         | "waxed_exposed_copper_grate" => HytaleCell::of("Metal_Copper"),
         "waxed_oxidized_copper" | "waxed_oxidized_cut_copper" => HytaleCell::of("Metal_Zinc"),
+        "copper_block"
+        | "waxed_chiseled_copper"
+        | "waxed_copper_bulb"
+        | "waxed_copper_grate"
+        | "waxed_exposed_copper_bulb"
+        | "waxed_weathered_copper_bulb" => HytaleCell::of("Metal_Copper"),
+        "oxidized_cut_copper"
+        | "waxed_oxidized_chiseled_copper"
+        | "waxed_oxidized_copper_bulb"
+        | "waxed_oxidized_copper_grate" => HytaleCell::of("Metal_Zinc"),
+        "bone_block" => HytaleCell::of("Rock_Chalk"),
+        "red_glazed_terracotta" => HytaleCell::of("Soil_Clay_Smooth_Red"),
+        "mangrove_wood" | "mangrove_roots" | "muddy_mangrove_roots" => {
+            HytaleCell::of("Wood_Banyan_Trunk")
+        }
+        "vault" | "trial_spawner" => HytaleCell::of("Rock_Shale"),
+        "iron_chain" => HytaleCell::of("Deco_Iron_Chains_Vertical"),
         "amethyst_block" | "budding_amethyst" => HytaleCell::of("Rock_Crystal_Purple_Block"),
         "amethyst_cluster" | "large_amethyst_bud" => HytaleCell::of("Rock_Crystal_Purple_Large"),
         "medium_amethyst_bud" => HytaleCell::of("Rock_Crystal_Purple_Medium"),
@@ -695,9 +728,7 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
         "mangrove_log" => HytaleCell::of("Wood_Banyan_Trunk"),
         "mushroom_stem" => HytaleCell::of("Wood_Birch_Trunk"),
         "stripped_warped_stem" | "stripped_warped_hyphae" => HytaleCell::of("Wood_Spiral_Trunk"),
-        "mangrove_wood" => HytaleCell::of("Wood_Banyan_Trunk"),
         "stripped_birch_wood" => HytaleCell::of("Wood_Lightwood_Planks"),
-        "bone_block" => HytaleCell::of("Rock_Chalk"),
         "oak_leaves" | "acacia_leaves" => HytaleCell::of("Plant_Leaves_Oak"),
         "birch_leaves" => HytaleCell::of("Plant_Leaves_Birch"),
         "spruce_leaves" => HytaleCell::of("Plant_Leaves_Fir"),
@@ -750,7 +781,9 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
         "carrots" => HytaleCell::of("Plant_Crop_Carrot_Block"),
         "potatoes" => HytaleCell::of("Plant_Crop_Potato_Block"),
         "beetroots" => HytaleCell::of("Plant_Crop_Turnip_Block"),
-        "pumpkin" | "melon" => HytaleCell::of("Plant_Crop_Pumpkin_Block"),
+        "pumpkin" | "melon" | "pumpkin_stem" | "melon_stem" => {
+            HytaleCell::of("Plant_Crop_Pumpkin_Block")
+        }
         "hay_block" => HytaleCell::of("Plant_Hay_Bundle"),
         "sugar_cane" => HytaleCell::of("Plant_Reeds_Water"),
         "cactus" => HytaleCell::of("Plant_Cactus_2"),
@@ -791,6 +824,10 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
         | "lectern"
         | "loom"
         | "smithing_table"
+        | "bell"
+        | "fletching_table"
+        | "cartography_table"
+        | "stonecutter"
         | "grindstone"
         | "hopper"
         | "lever"
@@ -805,6 +842,13 @@ fn special(name: &str, props: Option<&Value>) -> Option<HytaleCell> {
         | "sculk_vein"
         | "redstone_torch"
         | "redstone_wall_torch"
+        | "spawner"
+        | "wall_torch"
+        | "torch"
+        | "repeater"
+        | "decorated_pot"
+        | "redstone_wire"
+        | "tripwire"
         | "oak_sign"
         | "spruce_wall_sign" => HytaleCell::of(EMPTY),
         _ if name.starts_with("potted_")
@@ -848,7 +892,11 @@ mod tests {
     #[test]
     fn every_arnis_block_has_a_hytale_cell() {
         let missing: Vec<String> = all_blocks()
-            .map(|b| b.name().to_string())
+            .map(|b| {
+                crate::block_definitions::export_stand_in(b)
+                    .name()
+                    .to_string()
+            })
             .filter(|n| mapped(n, None).is_none())
             .collect();
         assert!(missing.is_empty(), "unmapped: {missing:?}");

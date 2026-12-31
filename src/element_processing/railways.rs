@@ -19,13 +19,15 @@ use crate::element_processing::rail_track::{
     rail_profile, rail_shapes, straight_cells, track_cells, TrackEnd, TrackLevel, TunnelBore,
 };
 use crate::element_processing::tunnel_grade::{
-    chains, grade_line, pin_area_edges, planning_order, portal_cuttings, Beside, Bore, CUTTING_GAP,
+    chains, dive, grade_line, pin_area_edges, planning_order, portal_cuttings, Beside, Bore,
+    CUTTING_GAP, DIP_RUN,
 };
 use crate::floodfill_cache::CoordinateBitmap;
 use crate::osm_parser::{ProcessedElement, ProcessedWay};
 use crate::world_editor::WorldEditor;
 use fnv::{FnvHashMap, FnvHashSet};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 const CATENARY_MAST_INTERVAL: usize = 16;
 const CATENARY_MAST_OFFSET: i32 = 3;
@@ -67,10 +69,14 @@ const RAIL_TRACK_TYPES: &[&str] = &[
 const WALL_RADIUS: i32 = 2;
 
 /// Half-width of the interior air space (total air width = 2 * AIR_RADIUS + 1 = 3).
-const AIR_RADIUS: i32 = 1;
+pub(crate) const AIR_RADIUS: i32 = 1;
 
 /// Number of interior Y-levels (rail + 3 air = 4 blocks for minecart clearance).
 const INTERIOR_HEIGHT: i32 = 4;
+/// A tunnel's floor to its roof.
+pub(crate) const RAIL_TUNNEL_ROOF: i32 = INTERIOR_HEIGHT + 1;
+/// A tunnel's floor to that of one crossing under it.
+const RAIL_DIVE_ROOM: f64 = (INTERIOR_HEIGHT + 2) as f64;
 
 /// Interval in centerline points between ceiling lights.
 const LIGHT_INTERVAL: usize = 8;
@@ -111,7 +117,8 @@ fn rail_tunnel_shell_block(x: i32, y: i32, z: i32) -> Block {
     let h = (x as u32)
         .wrapping_mul(73856093)
         .wrapping_add((y as u32).wrapping_mul(19349663))
-        .wrapping_add((z as u32).wrapping_mul(83492791));
+        .wrapping_add((z as u32).wrapping_mul(83492791))
+        .wrapping_add(crate::deterministic_rng::seeded_v2(0) as u32);
     let v = h % 100;
     if v < 15 {
         CRACKED_STONE_BRICKS
@@ -177,6 +184,13 @@ fn renders_as_rail_tunnel(way: &ProcessedWay) -> bool {
         return false;
     }
     wants_rail_tunnel(way)
+}
+
+/// Whether tags alone mark a track as a tunnel, as far as its shape does not matter.
+pub(crate) fn is_rail_tunnel(tags: &HashMap<String, String>) -> bool {
+    tags.get("railway")
+        .is_some_and(|r| RAIL_TRACK_TYPES.contains(&r.as_str()))
+        && (tags.get("tunnel").map(String::as_str) == Some("yes") || subway_under_ground(tags))
 }
 
 fn wants_rail_tunnel(way: &ProcessedWay) -> bool {
@@ -353,14 +367,14 @@ pub(crate) fn level_in(way: &ProcessedWay, joins: &RailJoins) -> Option<TrackLev
 
 /// Track laid on the ground.
 pub(crate) fn is_at_grade_track(way: &ProcessedWay) -> bool {
-    let Some(railway_type) = way.tags.get("railway").map(String::as_str) else {
-        return false;
-    };
-    way.nodes.len() >= 2
-        && RAIL_TRACK_TYPES.contains(&railway_type)
-        && way.tags.get("area").map(String::as_str) != Some("yes")
-        && !is_rail_bridge(way)
-        && !wants_rail_tunnel(way)
+    way.nodes.len() >= 2 && lays_track(&way.tags) && !is_rail_bridge(way) && !wants_rail_tunnel(way)
+}
+
+/// Whether a way's tags lay a track, at any level.
+pub(crate) fn lays_track(tags: &HashMap<String, String>) -> bool {
+    tags.get("railway")
+        .is_some_and(|r| RAIL_TRACK_TYPES.contains(&r.as_str()))
+        && tags.get("area").map(String::as_str) != Some("yes")
 }
 
 /// Track `generate_railways` lays on the ground here, with the tunnels that are laid open.
@@ -420,9 +434,15 @@ fn generate_at_grade_rail(
         return;
     }
     let ends = rail_joins.ends(element.id);
+    // A graded line carried clear of the ground, or bored under it, takes the grade's level.
     let ground: Vec<i32> = cells
         .iter()
-        .map(|&(x, z)| editor.get_ground_level(x, z))
+        .map(|&(x, z)| {
+            let rail = Some(crate::grading::Net::Rail);
+            crate::grading::road_y(x, z, rail)
+                .filter(|_| crate::grading::off_ground(x, z, rail))
+                .unwrap_or_else(|| editor.get_ground_level(x, z))
+        })
         .collect();
     // What already holds each cell at a height: a road the rail lies on, or another track
     // or a block it has to keep to.
@@ -533,7 +553,7 @@ enum Held {
     Fixed(i32),
 }
 
-pub(super) fn is_rail_block(block: Block) -> bool {
+pub(crate) fn is_rail_block(block: Block) -> bool {
     [
         RAIL,
         RAIL_NORTH_SOUTH,
@@ -585,7 +605,7 @@ fn pin_area_edge(
     cells: &[(i32, i32)],
     level: impl Fn(usize) -> i32,
 ) {
-    pin_area_edges(pins, cells, rail_joins.area(), level);
+    pin_area_edges(pins, cells, rail_joins.area(), false, level);
 }
 
 /// The first cell past an end and its height: a bridge's deck there, or level with the end.
@@ -723,6 +743,20 @@ fn place_catenary_mast(
     }
 }
 
+/// Links two consecutive wire cells that are diagonal neighbours (a step up or down, or a
+/// corner), so the wire stays one 6-connected piece instead of one floating piece per level.
+pub(crate) fn join_wire(editor: &mut WorldEditor, prev: (i32, i32, i32), cur: (i32, i32, i32)) {
+    let ((px, py, pz), (cx, cy, cz)) = (prev, cur);
+    if px != cx && pz != cz {
+        editor.set_block_absolute(CHAIN_X, cx, py, pz, None, None);
+    }
+    for y in py.min(cy)..=py.max(cy) {
+        if y != cy {
+            editor.set_block_absolute(CHAIN_Y, cx, y, cz, None, None);
+        }
+    }
+}
+
 // Contact wire over the centreline plus cantilever masts at intervals.
 fn generate_catenary(
     editor: &mut WorldEditor,
@@ -736,6 +770,7 @@ fn generate_catenary(
         return;
     }
 
+    let mut prev: Option<(i32, i32, i32)> = None;
     for i in 0..n {
         let (cx, cz) = points[i];
         let (dx, dz) = travel_dir(points, i);
@@ -744,6 +779,10 @@ fn generate_catenary(
 
         let wire = if dx != 0 { CHAIN_X } else { CHAIN_Z };
         editor.set_block_absolute(wire, cx, wire_abs, cz, None, None);
+        if let Some(p) = prev {
+            join_wire(editor, p, (cx, wire_abs, cz));
+        }
+        prev = Some((cx, wire_abs, cz));
 
         if i.is_multiple_of(CATENARY_MAST_INTERVAL) {
             place_catenary_mast(
@@ -1623,8 +1662,7 @@ fn generate_rail_bridge(
             if !bridge_surface.support_blocked(cx, cz, ys[i]) {
                 let (bx, bz) = points[i];
                 let ground = editor.get_ground_level(bx, bz);
-                let centre = (cx, cz) == (bx, bz);
-                place_arch_below_deck(editor, cx, ys[i], cz, ground, i, total, true, centre);
+                place_arch_below_deck(editor, cx, ys[i], cz, ground, i, total, true);
             }
         }
     }
@@ -1662,9 +1700,18 @@ fn generate_rail_bridge(
             );
             continue;
         }
+        // In a river: few piers, two blocks long.
+        let river = editor.is_mapped_water(bx, bz);
+        if river && key(points[i]).rem_euclid(24) >= interval {
+            continue;
+        }
+        let along = if along_x { (1, 0) } else { (0, 1) };
         for (cx, cz) in cross_cells(bx, bz, perp, -1, 1) {
-            if !bridge_surface.support_blocked(cx, cz, y) {
-                place_pillar(editor, cx, y - 1, cz, STONE_BRICKS, true);
+            for k in 0..=i32::from(river) {
+                let (cx, cz) = (cx + along.0 * k, cz + along.1 * k);
+                if !bridge_surface.support_blocked(cx, cz, y) {
+                    place_pillar(editor, cx, y - 1, cz, STONE_BRICKS, true);
+                }
             }
         }
     }
@@ -1678,11 +1725,25 @@ fn place_bridge_catenary(
     perps: &[(f32, f32)],
     sides: &[[RailDeckSide; 2]],
 ) {
+    // A wire no mast holds (a track between two others, decked over on both sides) would hang
+    // in the air: leave it out.
+    let mastable = |i: usize| sides[i].contains(&RailDeckSide::Open);
+    if !(0..points.len())
+        .step_by(CATENARY_MAST_INTERVAL)
+        .any(mastable)
+    {
+        return;
+    }
+    let mut prev: Option<(i32, i32, i32)> = None;
     for (i, &(cx, cz)) in points.iter().enumerate() {
         let (dx, _) = travel_dir(points, i);
         let wire_y = ys[i] + CATENARY_WIRE_HEIGHT;
         let wire = if dx != 0 { CHAIN_X } else { CHAIN_Z };
         editor.set_block_absolute(wire, cx, wire_y, cz, None, None);
+        if let Some(p) = prev {
+            join_wire(editor, p, (cx, wire_y, cz));
+        }
+        prev = Some((cx, wire_y, cz));
 
         if !i.is_multiple_of(CATENARY_MAST_INTERVAL) {
             continue;
@@ -1935,7 +1996,9 @@ pub fn generate_roller_coaster(editor: &mut WorldEditor, element: &ProcessedWay)
 }
 
 /// Plans the floor of every rail tunnel a run of joined ways at a time, so a tunnel split
-/// into several ways or built over several tiles keeps one grade from portal to portal.
+/// into several ways or built over several tiles keeps one grade from portal to portal. Each
+/// run is planned in the stretches `RailJoins::parts` cuts it into, which keep to one level
+/// where they meet, so areas that see different ends of a line still agree on what they share.
 pub fn plan_rail_tunnels(
     elements: &[ProcessedElement],
     editor: &WorldEditor,
@@ -1964,34 +2027,69 @@ pub fn plan_rail_tunnels(
         let back = if e == 0 { (0, 1) } else { (last(w), -1) };
         (o != w && ends[o][eo].into == Some((ways[w].id, back.0, back.1))).then_some((o, eo))
     };
-    let runs = chains(ways.len(), partner);
-    let size: Vec<(usize, u64)> = runs
+    let mut runs: Vec<RailRun> = chains(ways.len(), partner)
         .iter()
-        .map(|run| {
-            let len = run.iter().map(|&(w, _)| cells[w].0.len()).sum();
-            (len, run.iter().map(|&(w, _)| ways[w].id).min().unwrap_or(0))
-        })
+        .map(|run| RailRun::new(run, &ways, &cells, &ends, editor))
+        .filter(|run| !run.path.is_empty())
         .collect();
-    let nodes: Vec<Vec<u64>> = runs
-        .iter()
-        .map(|run| {
-            run.iter()
-                .flat_map(|&(w, _)| ways[w].nodes.iter().map(|n| n.id))
-                .collect()
-        })
-        .collect();
+
+    // (part of the map, run, stretch of it), each part's own before the next one's.
+    let mut stretches: Vec<((i32, i32), usize, Range<usize>)> = Vec::new();
+    for (r, run) in runs.iter().enumerate() {
+        let part = |i: usize| joins.part(run.path[i]);
+        let mut from = 0;
+        for i in 1..=run.path.len() {
+            if i == run.path.len() || part(i) != part(i - 1) {
+                stretches.push((part(from), r, from..i));
+                from = i;
+            }
+        }
+    }
+    stretches.sort_by_key(|s| s.0);
+    let mut order: Vec<(i32, usize)> = Vec::new();
+    for part in stretches.chunk_by(|a, b| a.0 == b.0) {
+        let base = order.len();
+        let size: Vec<(usize, u64)> = part
+            .iter()
+            .map(|(_, r, s)| (s.len(), runs[*r].ways_in(s).map(|w| w.0).min().unwrap_or(0)))
+            .collect();
+        let nodes: Vec<Vec<u64>> = part
+            .iter()
+            .map(|(_, r, s)| runs[*r].nodes_in(s).map(|n| n.0).collect())
+            .collect();
+        for k in planning_order(&size, &nodes) {
+            let (_, r, s) = &part[k];
+            let layer = runs[*r].ways_in(s).max_by_key(|&(id, len, _)| (len, id));
+            order.push((layer.map_or(-1, |w| w.2), base + k));
+        }
+    }
+    // The upper layers first, so a line below finds the ones it has to dive under.
+    order.sort_by_key(|o| std::cmp::Reverse(o.0));
     let mut solved: FnvHashMap<u64, i32> = FnvHashMap::default();
     let mut beside = Beside::default();
+    for (_, k) in order {
+        let (_, r, s) = &stretches[k];
+        runs[*r].plan(s.clone(), joins, &mut solved, &mut beside);
+    }
     let mut out = FnvHashMap::default();
-    for r in planning_order(&size, &nodes) {
-        let run = RailRun::new(&runs[r], &ways, &cells);
-        run.plan(&ends, editor, joins, &mut solved, &mut beside, &mut out);
+    for run in &runs {
+        run.bores(&mut out);
     }
     out
 }
 
+/// The layer a tunnel is mapped on, one below the street where the map does not say.
+fn tunnel_layer(tags: &HashMap<String, String>) -> i32 {
+    crate::element_processing::stations::depth_key(tags).unwrap_or(-1)
+}
+
 /// What a long rail tunnel's grade is held to, in blocks per cell.
 const RAIL_TUNNEL_GRADE: f64 = 0.04;
+
+/// Cells either side of a seam between two stretches that its level is read from.
+const SEAM_REACH: usize = 96;
+/// Cells a track runs for each block it climbs away from what holds its level at a seam down.
+const SEAM_RUN: f64 = 8.0;
 
 /// A way's track cells and the cell each of its nodes falls on.
 type WayCells = (Vec<(i32, i32)>, Vec<usize>);
@@ -2003,10 +2101,32 @@ struct RailRun<'a> {
     pieces: Vec<(usize, usize, bool)>,
     ways: &'a [&'a ProcessedWay],
     cells: &'a [WayCells],
+    /// What lies past either end.
+    outer: [TrackEnd; 2],
+    /// Per cell: the layer, the ground, the lowest of it over the shell, and the highest
+    /// level with cover under it and under any water.
+    layers: Vec<i32>,
+    ground: Vec<i32>,
+    low_ground: Vec<i32>,
+    ceiling: Vec<f64>,
+    wet: Vec<bool>,
+    /// The levels the portals and the joints beside deep halls hold, and those of the halls.
+    held: Vec<Option<i32>>,
+    halls: Vec<Option<i32>>,
+    /// The level the two cells at a seam share, by the second one, once either side has it.
+    seams: FnvHashMap<usize, i32>,
+    /// The planned floor per cell.
+    floors: Vec<i32>,
 }
 
 impl<'a> RailRun<'a> {
-    fn new(run: &[(usize, bool)], ways: &'a [&'a ProcessedWay], cells: &'a [WayCells]) -> Self {
+    fn new(
+        run: &[(usize, bool)],
+        ways: &'a [&'a ProcessedWay],
+        cells: &'a [WayCells],
+        ends: &[[TrackEnd; 2]],
+        editor: &WorldEditor,
+    ) -> Self {
         let mut path: Vec<(i32, i32)> = Vec::new();
         let mut pieces = Vec::new();
         for &(w, back) in run {
@@ -2019,11 +2139,100 @@ impl<'a> RailRun<'a> {
             pieces.push((w, path.len() - skip, back));
             path.extend_from_slice(&own[skip..]);
         }
-        Self {
+        let n = path.len();
+        let ((first, back), (last, last_back)) = (run[0], run[run.len() - 1]);
+        let mut out = Self {
+            outer: [
+                ends[first][usize::from(back)].clone(),
+                ends[last][usize::from(!last_back)].clone(),
+            ],
+            layers: vec![-1; n],
+            ground: Vec::with_capacity(n),
+            low_ground: Vec::with_capacity(n),
+            ceiling: Vec::with_capacity(n),
+            wet: Vec::with_capacity(n),
+            held: vec![None; n],
+            halls: vec![None; n],
+            seams: FnvHashMap::default(),
+            floors: vec![0; n],
             path,
             pieces,
             ways,
             cells,
+        };
+        for &(w, start, _) in &out.pieces {
+            let end = (start + cells[w].0.len()).min(n);
+            out.layers[start..end].fill(tunnel_layer(&ways[w].tags));
+        }
+        if n > 0 {
+            out.read_ground(editor);
+            out.read_pins(ends, editor);
+        }
+        out
+    }
+
+    fn read_ground(&mut self, editor: &WorldEditor) {
+        for &(x, z) in &self.path {
+            let ground = editor.get_ground_level(x, z);
+            let low = (-WALL_RADIUS..=WALL_RADIUS)
+                .flat_map(|dx| (-WALL_RADIUS..=WALL_RADIUS).map(move |dz| (dx, dz)))
+                .map(|(dx, dz)| editor.get_ground_level(x + dx, z + dz))
+                .min()
+                .unwrap_or(0);
+            // Under water the bore keeps its cover under the deepest bed across the shell, or
+            // the bed is laid on it and the shell stands up in the water.
+            let bed = editor
+                .lowest_carved_bed(x, z, WALL_RADIUS)
+                .filter(|&b| b < ground);
+            self.ground.push(ground);
+            self.low_ground.push(low);
+            self.ceiling.push(f64::from(
+                bed.map_or(low, |b| b.min(low)) - RAIL_TUNNEL_FLOOR_DEPTH,
+            ));
+            self.wet.push(bed.is_some());
+        }
+    }
+
+    fn read_pins(&mut self, ends: &[[TrackEnd; 2]], editor: &WorldEditor) {
+        let n = self.path.len();
+        let lowest = lowest_bore();
+        let stations = editor.stations();
+        // At a portal the floor comes up to the track outside, or to its bed along a platform.
+        for e in (0..2).filter(|&e| self.outer[e].meets_surface) {
+            let (i, end) = (end_cell(n, e), &self.outer[e]);
+            let bed = end.into.and_then(|(way, ..)| {
+                stations
+                    .as_ref()
+                    .and_then(|s| s.track_bed(way, self.path[i].0, self.path[i].1))
+            });
+            let level = bed.unwrap_or(self.ground[i]).max(lowest);
+            pin_end(&mut self.held, e, end, level);
+        }
+        let Some(stations) = stations else {
+            return;
+        };
+        for piece in &self.pieces {
+            let w = piece.0;
+            let len = self.cells[w].0.len();
+            // Next to a deep hall a joint lies lower, so the ways either side share the climb.
+            for (e, end) in ends[w].iter().enumerate() {
+                let i = self.at(piece, if e == 0 { 0 } else { len - 1 });
+                if end.shared && !end.meets_surface {
+                    if let Some(j) = stations.joint_floor(self.path[i].0, self.path[i].1) {
+                        for k in [i.saturating_sub(1), i, (i + 1).min(n - 1)] {
+                            self.held[k].get_or_insert(j.max(lowest));
+                        }
+                    }
+                }
+            }
+            // Through a station hall the track keeps the hall's floor, and goes under another's.
+            let way = self.ways[w].id;
+            for (j, &(x, z)) in self.cells[w].0.iter().enumerate() {
+                if let Some(h) = stations.tunnel_pin(way, x, z) {
+                    let i = self.at(piece, j);
+                    self.halls[i] = Some(h.floor);
+                }
+            }
         }
     }
 
@@ -2036,115 +2245,164 @@ impl<'a> RailRun<'a> {
         }
     }
 
-    fn plan(
+    /// Each way along a stretch: its id, how many cells it has there and its layer.
+    fn ways_in<'b>(&'b self, s: &'b Range<usize>) -> impl Iterator<Item = (u64, usize, i32)> + 'b {
+        self.pieces.iter().filter_map(move |&(w, start, _)| {
+            let end = start + self.cells[w].0.len();
+            let len = end.min(s.end).checked_sub(start.max(s.start))?;
+            let way = self.ways[w];
+            (len > 0).then(|| (way.id, len, tunnel_layer(&way.tags)))
+        })
+    }
+
+    /// The nodes along a stretch and the cells they fall on.
+    fn nodes_in<'b>(&'b self, s: &'b Range<usize>) -> impl Iterator<Item = (u64, usize)> + 'b {
+        self.pieces.iter().flat_map(move |piece| {
+            let nodes = self.ways[piece.0].nodes.iter().zip(&self.cells[piece.0].1);
+            nodes
+                .map(|(node, &c)| (node.id, self.at(piece, c)))
+                .filter(|(_, i)| s.contains(i))
+        })
+    }
+
+    /// The level the cells either side of the seam before cell `i` share. Read from the line
+    /// itself close by, so whoever plans either side, in whichever area, finds the same.
+    fn seam(
         &self,
-        ends: &[[TrackEnd; 2]],
-        editor: &WorldEditor,
+        i: usize,
+        joins: &RailJoins,
+        solved: &FnvHashMap<u64, i32>,
+        beside: &Beside,
+    ) -> i32 {
+        let n = self.path.len();
+        if let Some(floor) = self.halls[i].or(self.halls[i - 1]) {
+            return floor;
+        }
+        // The lower cell, not the first one: another area may walk the line the other way.
+        let c = if self.path[i - 1] < self.path[i] {
+            i - 1
+        } else {
+            i
+        };
+        let lowest = lowest_bore();
+        let near = if joins.whole_parts() {
+            c.saturating_sub(SEAM_REACH)..(c + SEAM_REACH + 1).min(n)
+        } else {
+            c..c + 1
+        };
+        let off = |k: usize| k.abs_diff(c) as f64;
+        let mut pins: Vec<(usize, f64)> = near
+            .clone()
+            .filter_map(|k| self.halls[k].or(self.held[k]).map(|p| (k, f64::from(p))))
+            .collect();
+        pins.extend(
+            self.nodes_in(&near)
+                .filter_map(|(id, k)| solved.get(&id).map(|&y| (k, f64::from(y)))),
+        );
+        // Its cover under the ground right there, as areas built before this met at. The bed
+        // counts only where the next area can see all of the water too.
+        let mut level = if joins.whole_parts() && self.wet[c] {
+            self.ceiling[c]
+        } else {
+            f64::from(self.ground[c] - RAIL_TUNNEL_FLOOR_DEPTH)
+        };
+        for &(k, p) in &pins {
+            level = level.min(p + off(k) / SEAM_RUN);
+        }
+        // Down from what crosses over it, unless a pin leaves no room for the ramp.
+        let over = beside.over(
+            &self.path[near.clone()],
+            &self.layers[near.clone()],
+            2 * WALL_RADIUS,
+        );
+        for (k, y) in near.clone().zip(over).filter_map(|(k, o)| Some((k, o?))) {
+            let to = y - RAIL_DIVE_ROOM;
+            let fits = |run: f64| {
+                pins.iter()
+                    .all(|&(j, p)| p <= to + j.abs_diff(k) as f64 / run)
+            };
+            if let Some(run) = DIP_RUN
+                .into_iter()
+                .find(|&r| fits(r))
+                .filter(|_| to >= f64::from(lowest))
+            {
+                level = level.min(to + off(k) / run);
+            }
+        }
+        for &(k, p) in &pins {
+            level = level.max(p - off(k) / f64::from(TUNNEL_RAMP_RUN));
+        }
+        // Two tubes side by side cross the seam on one level.
+        if pins.iter().all(|&(k, _)| k != c) {
+            if let Some(y) = beside.level_beside(&self.path, c, 2 * WALL_RADIUS, level) {
+                level = y;
+            }
+        }
+        (level.floor() as i32).max(lowest)
+    }
+
+    /// Plans the floors of one stretch.
+    fn plan(
+        &mut self,
+        s: Range<usize>,
         joins: &RailJoins,
         solved: &mut FnvHashMap<u64, i32>,
         beside: &mut Beside,
-        out: &mut FnvHashMap<u64, TunnelBore>,
     ) {
-        let path = &self.path;
-        let n = path.len();
-        if n == 0 {
-            return;
+        for i in [s.start, s.end] {
+            if i > 0 && i < self.path.len() && !self.seams.contains_key(&i) {
+                let level = self.seam(i, joins, solved, beside);
+                self.seams.insert(i, level);
+            }
         }
-        let (first, last) = (self.pieces[0], self.pieces[self.pieces.len() - 1]);
-        let outer = [
-            &ends[first.0][usize::from(first.2)],
-            &ends[last.0][usize::from(!last.2)],
-        ];
+        let n = s.len();
         let depth = RAIL_TUNNEL_FLOOR_DEPTH;
-        let lowest = crate::world_editor::min_y() + 1;
-        let ground: Vec<i32> = path
-            .iter()
-            .map(|&(x, z)| editor.get_ground_level(x, z))
-            .collect();
-        let low_ground: Vec<i32> = path
-            .iter()
-            .map(|&(x, z)| {
-                (-WALL_RADIUS..=WALL_RADIUS)
-                    .flat_map(|dx| (-WALL_RADIUS..=WALL_RADIUS).map(move |dz| (dx, dz)))
-                    .map(|(dx, dz)| editor.get_ground_level(x + dx, z + dz))
-                    .min()
-                    .unwrap_or(0)
-            })
-            .collect();
-        // Under water the bore keeps its cover under the deepest bed across the shell, or the
-        // bed is laid on it and the shell stands up in the water.
-        let bed: Vec<Option<i32>> = path
-            .iter()
-            .zip(&ground)
-            .map(|(&(x, z), &g)| {
-                editor
-                    .lowest_carved_bed(x, z, WALL_RADIUS)
-                    .filter(|&b| b < g)
-            })
-            .collect();
-        let ceiling: Vec<f64> = (0..n)
-            .map(|i| f64::from(bed[i].map_or(low_ground[i], |b| b.min(low_ground[i])) - depth))
-            .collect();
-        let stations = editor.stations();
-        let mut pins: Vec<Option<i32>> = vec![None; n];
-        let next_in = |i: usize| {
-            if i == 0 {
-                1.min(n - 1)
-            } else {
-                n.saturating_sub(2)
-            }
-        };
-        // At a portal the floor comes up to the track outside, or to its bed along a platform.
-        let portal = outer.map(|end| end.meets_surface);
-        for (e, end) in outer.iter().enumerate().filter(|(e, _)| portal[*e]) {
-            let i = end_cell(n, e);
-            let bed = end.into.and_then(|(way, ..)| {
-                stations
-                    .as_ref()
-                    .and_then(|s| s.track_bed(way, path[i].0, path[i].1))
-            });
-            pin_end(&mut pins, e, end, bed.unwrap_or(ground[i]).max(lowest));
-        }
-        for piece in &self.pieces {
-            let w = piece.0;
-            let len = self.cells[w].0.len();
-            // Next to a deep hall a joint lies lower, so the ways either side share the climb.
-            for (e, end) in ends[w].iter().enumerate() {
-                let i = self.at(piece, if e == 0 { 0 } else { len - 1 });
-                if end.shared && !end.meets_surface {
-                    if let Some(j) = stations
-                        .as_ref()
-                        .and_then(|s| s.joint_floor(path[i].0, path[i].1))
-                    {
-                        for k in [i.saturating_sub(1), i, (i + 1).min(n - 1)] {
-                            pins[k].get_or_insert(j.max(lowest));
-                        }
-                    }
-                }
-            }
-            // A tunnel already planned through a node of this one holds its level there.
-            for (node, &c) in self.ways[w].nodes.iter().zip(&self.cells[w].1) {
-                if let Some(&level) = solved.get(&node.id) {
-                    let i = self.at(piece, c);
-                    pins[i] = Some(level);
-                    if i == 0 || i == n - 1 {
-                        pins[next_in(i)].get_or_insert(level);
-                    }
+        let lowest = lowest_bore();
+        let mut pins: Vec<Option<i32>> = self.held[s.clone()].to_vec();
+        // A tunnel already planned through a node of this one holds its level there.
+        for (node, i) in self.nodes_in(&s) {
+            if let Some(&level) = solved.get(&node) {
+                pins[i - s.start] = Some(level);
+                let next = match i {
+                    0 => Some(1),
+                    _ if i + 1 == self.path.len() => i.checked_sub(1),
+                    _ => None,
+                };
+                if let Some(k) = next.filter(|k| s.contains(k)) {
+                    pins[k - s.start].get_or_insert(level);
                 }
             }
         }
-        // Not the bed: each area carves its own water, so only the terrain reads alike from
-        // both sides.
-        pin_area_edge(&mut pins, joins, path, |i| (ground[i] - depth).max(lowest));
-        // Through a station hall the track keeps the hall's floor, and goes under another's.
-        for piece in &self.pieces {
-            let way = self.ways[piece.0].id;
-            for (j, &(x, z)) in self.cells[piece.0].0.iter().enumerate() {
-                if let Some(h) = stations.as_ref().and_then(|s| s.tunnel_pin(way, x, z)) {
-                    pins[self.at(piece, j)] = Some(h.floor);
-                }
+        for (cell, seam) in [(0, s.start), (n - 1, s.end)] {
+            if let Some(&level) = self.seams.get(&seam) {
+                pins[cell] = Some(level);
             }
         }
+        for (pin, hall) in pins.iter_mut().zip(&self.halls[s.clone()]) {
+            *pin = hall.or(*pin);
+        }
+        let mut portal = [
+            s.start == 0 && self.outer[0].meets_surface,
+            s.end == self.path.len() && self.outer[1].meets_surface,
+        ];
+        let outside = |e: usize| self.outer[e].beyond.first().copied();
+        let mut past = [
+            s.start
+                .checked_sub(1)
+                .map_or(outside(0), |i| Some(self.path[i])),
+            self.path.get(s.end).copied().or(outside(1)),
+        ];
+        // Walked from its lower end, whichever way the run goes in this area.
+        let back = self.path[s.start] > self.path[s.end - 1];
+        if back {
+            pins.reverse();
+            portal.reverse();
+            past.reverse();
+        }
+        let cell = |i: usize| if back { s.end - 1 - i } else { s.start + i };
+        let path: Vec<(i32, i32)> = (0..n).map(|i| self.path[cell(i)]).collect();
+        let layers: Vec<i32> = (0..n).map(|i| self.layers[cell(i)]).collect();
+        let ceiling: Vec<f64> = (0..n).map(|i| self.ceiling[cell(i)]).collect();
 
         let bore = Bore::new(
             n,
@@ -2163,54 +2421,71 @@ impl<'a> RailRun<'a> {
                 .iter()
                 .all(|&(w, _, _)| subway_under_ground(&self.ways[w].tags));
         let top: Vec<f64> = (0..n)
-            .map(|i| match bed[i] {
-                Some(_) => ceiling[i],
-                None if underground => f64::from(low_ground[i] - INTERIOR_HEIGHT - 2),
-                None => f64::from(ground[i]),
+            .map(|i| match self.wet[cell(i)] {
+                true => ceiling[i],
+                false if underground => f64::from(self.low_ground[cell(i)] - INTERIOR_HEIGHT - 2),
+                false => f64::from(self.ground[cell(i)]),
             })
             .collect();
         let fixed: Vec<Option<f64>> = pins.iter().map(|p| p.map(f64::from)).collect();
         let target = grade_line(&ceiling, &top, &fixed, portal, &bore);
         // Beside a track already planned in the same bore, it keeps to that track's levels.
-        let shared = beside.pins(path, &target, 2 * WALL_RADIUS, portal);
-        let target = if shared.iter().any(Option::is_some) {
+        let shared = beside.pins(&path, &target, 2 * WALL_RADIUS, portal);
+        let mut target = if shared.iter().any(Option::is_some) {
             let fixed: Vec<Option<f64>> =
                 fixed.iter().zip(&shared).map(|(p, s)| p.or(*s)).collect();
             grade_line(&ceiling, &top, &fixed, portal, &bore)
         } else {
             target
         };
-        let straight = straight_cells(
-            path,
-            outer[0].beyond.first().copied(),
-            outer[1].beyond.first().copied(),
+        // Where it crosses a line of a higher layer it dives under that line's shell.
+        let over = beside.over(&path, &layers, 2 * WALL_RADIUS);
+        let cap = dive(
+            &mut target,
+            &over,
+            &pins,
+            RAIL_DIVE_ROOM,
+            f64::from(lowest),
+            |i, y| beside.cuts(path[i], layers[i], y, RAIL_DIVE_ROOM),
         );
+        let straight = straight_cells(&path, past[0], past[1]);
         let floors = rail_profile(
             &straight,
             |i| match pins[i] {
                 Some(p) => (p, p),
                 None => {
                     let aim = target[i].round() as i32;
-                    let hi = ground[i].min(aim + RAIL_BED_REACH).max(lowest);
+                    let hi = self.ground[cell(i)]
+                        .min(aim + RAIL_BED_REACH)
+                        .min(cap[i].min(1e6) as i32)
+                        .max(lowest);
                     ((aim - RAIL_BED_REACH).max(lowest).min(hi), hi)
                 }
             },
             |i, y| (f64::from(y) - target[i]).abs(),
             RAIL_STEP_COST,
         );
-        let bare: Vec<bool> = (0..n)
-            .map(|i| floors[i] + INTERIOR_HEIGHT + 1 >= low_ground[i])
-            .collect();
-        let open = portal_cuttings(&bare, portal, CUTTING_GAP);
         let levels: Vec<f64> = floors.iter().map(|&f| f64::from(f)).collect();
-        beside.add(path, &levels);
+        beside.add(&path, &levels, &layers);
+        for (i, &floor) in floors.iter().enumerate() {
+            self.floors[if back { s.end - 1 - i } else { s.start + i }] = floor;
+        }
+        for (node, i) in self.nodes_in(&s) {
+            solved.insert(node, self.floors[i]);
+        }
+    }
 
+    /// The bore of each way, once every stretch is planned.
+    fn bores(&self, out: &mut FnvHashMap<u64, TunnelBore>) {
+        let (n, floors) = (self.path.len(), &self.floors);
+        let bare: Vec<bool> = (0..n)
+            .map(|i| floors[i] + INTERIOR_HEIGHT + 1 >= self.low_ground[i])
+            .collect();
+        let portal = [0, 1].map(|e| self.outer[e].meets_surface);
+        let open = portal_cuttings(&bare, portal, CUTTING_GAP);
         for piece in &self.pieces {
             let (w, _, back) = *piece;
             let len = self.cells[w].0.len();
-            for (node, &c) in self.ways[w].nodes.iter().zip(&self.cells[w].1) {
-                solved.insert(node.id, floors[self.at(piece, c)]);
-            }
             // The cell past an end, where the run goes on in the next way.
             let past = |e: usize| {
                 let i = self.at(piece, if e == 0 { 0 } else { len - 1 });
@@ -2234,6 +2509,11 @@ impl<'a> RailRun<'a> {
             );
         }
     }
+}
+
+/// The lowest a rail tunnel's floor may lie.
+fn lowest_bore() -> i32 {
+    crate::world_editor::min_y() + 1
 }
 
 /// Phase 1 of underground railway generation: place the structural tunnel shell and rail
@@ -2309,7 +2589,13 @@ fn generate_rail_tunnel_shell(
         })
     });
 
-    for (i, &(bx, bz)) in cells.iter().enumerate() {
+    // A tunnel is kept whole however long, so most of it may lie outside.
+    let (min, max) = (editor.get_min_coords(), editor.get_max_coords());
+    let reaches = |x: i32, z: i32| {
+        (min.0 - WALL_RADIUS..=max.0 + WALL_RADIUS).contains(&x)
+            && (min.1 - WALL_RADIUS..=max.1 + WALL_RADIUS).contains(&z)
+    };
+    for (i, &(bx, bz)) in cells.iter().enumerate().filter(|(_, c)| reaches(c.0, c.1)) {
         let floor_y = floors[i];
         let ceil_y = floor_y + INTERIOR_HEIGHT + 1;
         // Lanterns are counted along the way, not the shared list, so they don't move with
@@ -2372,7 +2658,7 @@ fn generate_rail_tunnel_shell(
         MOSSY_STONE_BRICKS,
         POLISHED_DEEPSLATE,
     ];
-    for (i, &(bx, bz)) in cells.iter().enumerate() {
+    for (i, &(bx, bz)) in cells.iter().enumerate().filter(|(_, c)| reaches(c.0, c.1)) {
         let floor_y = floors[i];
         if floor_y <= crate::world_editor::min_y() {
             continue;
@@ -3222,6 +3508,16 @@ mod tests {
     }
 
     #[test]
+    fn wire_steps_stay_connected() {
+        let xzbbox = XZBBox::rect_from_xz_lengths(200.0, 120.0).unwrap();
+        let mut editor = test_editor(&xzbbox);
+        join_wire(&mut editor, (20, 6, 50), (21, 7, 50));
+        assert!(editor.check_for_block_absolute(21, 6, 50, Some(&[CHAIN_Y]), None));
+        join_wire(&mut editor, (30, 6, 50), (31, 6, 51));
+        assert!(editor.check_for_block_absolute(31, 6, 50, Some(&[CHAIN_X]), None));
+    }
+
+    #[test]
     fn tram_gets_no_catenary() {
         let xzbbox = XZBBox::rect_from_xz_lengths(200.0, 120.0).unwrap();
         let mut editor = test_editor(&xzbbox);
@@ -3364,6 +3660,48 @@ mod tests {
         (way.nodes[0].x, way.nodes[0].id) = (x0, a);
         (way.nodes[1].x, way.nodes[1].id) = (x1, b);
         way
+    }
+
+    #[test]
+    fn what_an_area_sees_past_a_region_does_not_move_its_tunnels() {
+        let bbox = XZBBox::rect_from_xz_lengths(2047.0, 99.0).unwrap();
+        let mut editor = test_editor(&bbox);
+        for x in 0..2048 {
+            for z in 47..=53 {
+                let hills = (f64::from(x) / 41.0).sin() * 6.0 + (f64::from(x) / 17.0).cos() * 2.0;
+                editor.register_road_surface_y(x, z, hills.round() as i32);
+            }
+        }
+        let tags = [("railway", "subway"), ("tunnel", "yes")];
+        let line: Vec<ProcessedWay> = (0..12)
+            .map(|k| {
+                rail_between(
+                    k + 1,
+                    (k as i32 * 160, k),
+                    ((k as i32 + 1) * 160, k + 1),
+                    &tags,
+                )
+            })
+            .collect();
+        let floors = |ways: &[ProcessedWay]| -> HashMap<i32, i32> {
+            let elements: Vec<ProcessedElement> =
+                ways.iter().cloned().map(ProcessedElement::Way).collect();
+            let mut joins = RailJoins::build(&elements, track_level);
+            joins.plan_by_region();
+            let bores = plan_rail_tunnels(&elements, &editor, &joins);
+            let cells = ways.iter().flat_map(|w| {
+                let at = track_cells(w).0.into_iter().map(|c| c.0);
+                at.zip(bores[&w.id].floors.clone())
+            });
+            cells.filter(|c| (512..1024).contains(&c.0)).collect()
+        };
+        let whole = floors(&line);
+        // The next area lists the ways it sees the other way round, and one of them reversed.
+        let mut part: Vec<ProcessedWay> = line[2..7].iter().rev().cloned().collect();
+        part[1].nodes.reverse();
+        assert_eq!(whole.len(), 512);
+        assert_eq!(whole, floors(&part));
+        assert!(whole.values().max() > whole.values().min(), "{whole:?}");
     }
 
     /// Plans, lays and bores `ways` as a run does.
@@ -3673,6 +4011,7 @@ mod tests {
         let field = std::sync::Arc::new(crate::water_depth::compute_big_water_field(
             &ground,
             xzbbox,
+            &Default::default(),
             Default::default(),
             1.0,
         ));
@@ -3783,7 +4122,8 @@ mod tests {
         assert_river_bed_over_bore(&editor, 0);
         assert_bore_whole_and_dry(&editor, &points);
         let mid = points.iter().find(|p| p.0 == 100).unwrap();
-        assert!(mid.2 <= -15, "floor {} under a bed at -8", mid.2);
+        let bed = editor.carved_bed(mid.0, mid.1).expect("river");
+        assert!(mid.2 <= bed - 7, "floor {} under a bed at {bed}", mid.2);
     }
 
     /// The base the terrain fit lifts an area to when a bore runs under its water is
@@ -3881,6 +4221,35 @@ mod tests {
     }
 
     /// Flat ground at `level` over the default world floor.
+    #[test]
+    fn a_line_on_a_lower_layer_dives_under_the_one_it_crosses() {
+        let xzbbox = XZBBox::rect_from_xz_lengths(400.0, 120.0).unwrap();
+        let laid = |layer: &str| {
+            let mut editor = flat_editor(&xzbbox, 60);
+            let tunnel = |layer| [("railway", "subway"), ("tunnel", "yes"), ("layer", layer)];
+            let mut over = rail_between(1, (200, 1), (200, 2), &tunnel("-1"));
+            (over.nodes[0].z, over.nodes[1].z) = (0, 119);
+            let under = rail_between(2, (0, 3), (399, 4), &tunnel(layer));
+            lay_planned(&mut editor, &[under, over], None);
+            let line = rail_ys(&editor, 150..=250);
+            (line, rail_ys_at(&editor, 200..=200, 20)[0])
+        };
+        let (line, over) = laid("-2");
+        assert!(
+            line[50] <= over - INTERIOR_HEIGHT - 2,
+            "{} under {over}",
+            line[50]
+        );
+        assert_eq!(line[0], over, "away from the crossing it keeps its depth");
+        assert!(
+            line.windows(2).all(|w| (w[0] - w[1]).abs() <= 1),
+            "{line:?}"
+        );
+        // Mapped on one layer they are a junction and meet at one level.
+        let (line, over) = laid("-1");
+        assert!(line.iter().all(|&y| y == over), "{line:?}");
+    }
+
     fn flat_editor(xzbbox: &XZBBox, level: i32) -> WorldEditor<'_> {
         let mut editor = test_editor(xzbbox);
         editor.set_ground(std::sync::Arc::new(crate::ground::Ground::new_flat(level)));

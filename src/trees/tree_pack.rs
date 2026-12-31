@@ -162,8 +162,7 @@ pub fn load(
     if let Some(weights) = &args.tree_size_weights {
         weights.restrict(&mut sizes);
     }
-    let lat = (bbox.min().lat() + bbox.max().lat()) / 2.0;
-    let lon = (bbox.min().lng() + bbox.max().lng()) / 2.0;
+    let (lat, lon) = crate::mini_earth::centre(&bbox);
     // A forced realm drops the ecoregion mixes, which would otherwise pick the communities.
     let forced = args.tree_realm.as_deref().filter(|&r| r != "auto");
     let mapped: Vec<(u16, &'static str)> = ecoregions
@@ -173,7 +172,10 @@ pub fn load(
         .into_iter()
         .filter_map(|(id, _)| ecoregion::tree_mix(id).map(|(pack, _)| (id, pack)))
         .collect();
-    let realm = forced.unwrap_or_else(|| {
+    // A Mini Earth's trees answer to the place, not to what else a job holds: one home
+    // realm for every job, and palms by biome alone (the mixes bring the others).
+    let mini = crate::mini_earth::on();
+    let realm = forced.or(mini.then_some("eur")).unwrap_or_else(|| {
         mapped
             .first()
             .map_or_else(|| realm_for_latlon(lat, lon), |&(_, pack)| pack)
@@ -184,11 +186,17 @@ pub fn load(
         Arc::new(dir)
     });
     let source = TreePackSource::with_dir(realm, dir);
-    let ids: Vec<u16> = mapped.iter().map(|&(id, _)| id).collect();
+    // A Mini Earth loads every mix: which ones a run holds would follow how the world is cut.
+    let ids: Vec<u16> = if mini && forced.is_none() {
+        ecoregion::all_mixed().collect()
+    } else {
+        mapped.iter().map(|&(id, _)| id).collect()
+    };
     // Palms stay loaded if any part of the area grows them; the ecoregion gates each cell.
-    let abs_lat = lat.abs();
+    let abs_lat = if mini { 40.0 } else { lat.abs() };
     let unmapped_palms = ecoregions.is_none_or(EcoMap::has_gaps) && abs_lat <= 35.0;
     let exclude_palms = forced.is_none()
+        && !mini
         && !unmapped_palms
         && !ids
             .iter()
@@ -211,8 +219,24 @@ pub fn load(
             if forced.is_none() && scale >= crate::element_processing::tree::MICRO_TREE_MAX_SCALE {
                 lib.attach_ecoregions(&ids, abs_lat);
             }
+            let nature = &args.nature;
+            if let Some(mix) = nature.tree_mix {
+                if scale >= crate::element_processing::tree::MICRO_TREE_MAX_SCALE {
+                    lib.set_mix(mix);
+                }
+            }
+            lib.set_shape(crate::trees::region::Shape {
+                height: f64::from(nature.tree_height) / 100.0,
+                range: nature.tree_height_range,
+                big: f64::from(nature.big_trees) / 100.0,
+                mix: nature.tree_mix,
+            });
             lib.report();
-            if let Some(name) = ids.first().and_then(|&id| ecoregion::name(id)) {
+            if let Some(name) = ids
+                .first()
+                .and_then(|&id| ecoregion::name(id))
+                .filter(|_| !mini)
+            {
                 match ids.len() {
                     1 => println!("  ecoregion: {name}"),
                     n => println!("  ecoregion: {name} (+{} more in the area)", n - 1),

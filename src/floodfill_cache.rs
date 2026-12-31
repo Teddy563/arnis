@@ -157,6 +157,12 @@ impl CoordinateBitmap {
         }
     }
 
+    /// `(min_x, min_z, width, height, bits)`: the cell (x, z) is bit `(z - min_z) * width + (x - min_x)`,
+    /// byte `i / 8`, bit `i % 8` counted from the lowest (for `ARNIS_STRUCT_DUMP`).
+    pub fn raw(&self) -> (i32, i32, usize, usize, &[u8]) {
+        (self.min_x, self.min_z, self.width, self.height, &self.bits)
+    }
+
     /// Clears a coordinate.
     #[inline]
     pub fn clear(&mut self, x: i32, z: i32) {
@@ -216,6 +222,20 @@ impl CoordinateBitmap {
         }
         let run = (word >> (start % 8)) & ((1u64 << ((b - a + 1) as u32)) - 1);
         (run << ((a - first) as u32)) as u32
+    }
+
+    /// The coordinates marked.
+    pub fn cells(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let bits = self.bits.iter().enumerate().filter(|(_, &byte)| byte != 0);
+        bits.flat_map(|(i, &byte)| {
+            (0..8)
+                .filter(move |b| byte >> b & 1 != 0)
+                .map(move |b| i * 8 + b)
+        })
+        .map(|i| {
+            let (x, z) = (i % self.width, i / self.width);
+            (self.min_x + x as i32, self.min_z + z as i32)
+        })
     }
 
     /// Marks every coordinate `other` marks. Both cover the same bounds, or either is empty.
@@ -421,6 +441,27 @@ impl HeldColumns {
 /// Type alias for building footprint bitmap (for backwards compatibility).
 pub type BuildingFootprintBitmap = CoordinateBitmap;
 
+/// The element id of the building on each footprint cell.
+// ponytail: a sparse map, about 40 bytes a building cell; chunked tables if a huge ruins run needs it.
+#[derive(Default)]
+pub struct BuildingIds {
+    cells: FnvHashMap<(i32, i32), (u8, u64)>,
+}
+
+impl BuildingIds {
+    /// Gives the cell to `id` unless a higher rank, or an equal rank with a lower id, has it.
+    pub fn claim(&mut self, x: i32, z: i32, rank: u8, id: u64) {
+        let slot = self.cells.entry((x, z)).or_insert((rank, id));
+        if rank > slot.0 || (rank == slot.0 && id < slot.1) {
+            *slot = (rank, id);
+        }
+    }
+
+    pub fn get(&self, x: i32, z: i32) -> Option<u64> {
+        self.cells.get(&(x, z)).map(|&(_, id)| id)
+    }
+}
+
 /// Type alias for the road surface bitmap used by amenity processors.
 /// Built by `highways::collect_road_and_carriageway_coords` using the same Bresenham +
 /// block_range geometry as the renderer, so every placed road/path block coordinate
@@ -554,7 +595,10 @@ const SEALED_AMENITY: &[&str] = &[
 /// Whether a way paints a sealed surface over its whole footprint.
 pub(crate) fn is_sealed_surface_way(way: &ProcessedWay) -> bool {
     if let Some(v) = way.tags.get("leisure") {
-        if SEALED_LEISURE.contains(&v.as_str()) {
+        if SEALED_LEISURE.contains(&v.as_str())
+            && !(crate::element_processing::regional_streets::on()
+                && crate::element_processing::leisure::is_track_line(way))
+        {
             return true;
         }
     }
@@ -636,6 +680,7 @@ enum CachedFill {
 struct WayFill {
     ring: Box<[(i32, i32)]>,
     fill: Mutex<CachedFill>,
+    wood: bool,
 }
 
 /// Which elements a pass keeps, by their tags.
@@ -643,7 +688,7 @@ type TagFilter = fn(&std::collections::HashMap<String, String>) -> bool;
 
 /// Whether a building's walls come down to the ground: not a roof on posts, nor a part that
 /// starts above the street, which a road runs on under.
-fn walls_to_ground(tags: &std::collections::HashMap<String, String>) -> bool {
+pub(crate) fn walls_to_ground(tags: &std::collections::HashMap<String, String>) -> bool {
     let raised = |key: &str| {
         tags.get(key)
             .and_then(|v| v.trim().parse::<f64>().ok())
@@ -672,6 +717,7 @@ pub struct FloodFillCache {
     /// fills mid-run.
     way_cache: FnvHashMap<u64, WayFill>,
     timeout: Option<Duration>,
+    rows: bool,
 }
 
 /// Marks a closed ring's edges. The polygon fill covers only the interior; buildings draw
@@ -689,9 +735,17 @@ fn mark_closed_outline(mask: &mut BuildingFootprintBitmap, ring: &[(i32, i32)]) 
     }
 }
 
+fn is_wood(tags: &std::collections::HashMap<String, String>) -> bool {
+    tags.get("natural").is_some_and(|v| v == "wood")
+        || tags.get("landuse").is_some_and(|v| v == "forest")
+}
+
 /// Fills a ring, sharing one allocation for every empty result.
-fn fill_ring(ring: &[(i32, i32)], timeout: Option<&Duration>) -> FloodFillResult {
-    let filled = flood_fill_area(ring, timeout);
+fn fill_ring(ring: &[(i32, i32)], timeout: Option<&Duration>, rows: bool) -> FloodFillResult {
+    let mut filled = flood_fill_area(ring, timeout);
+    if rows {
+        filled.sort_unstable_by_key(|&(x, z)| (z, x));
+    }
     if filled.is_empty() {
         Arc::clone(empty_flood_fill_result())
     } else {
@@ -705,18 +759,27 @@ impl FloodFillCache {
         Self {
             way_cache: FnvHashMap::default(),
             timeout: None,
+            rows: false,
         }
+    }
+
+    /// The fills of woods go row by row. A fill's own order starts at the corner
+    /// of the ring, which the edge of a job cuts elsewhere than its pieces do, and of two trees
+    /// whose crowns meet the first one planted keeps its leaves.
+    pub fn by_rows(mut self, rows: bool) -> Self {
+        self.rows = rows;
+        self
     }
 
     /// Registers every way whose fill a handler may read. Nothing is filled yet.
     pub fn precompute(elements: &[ProcessedElement], timeout: Option<&Duration>) -> Self {
         // Collect all ways that need flood fill
-        let mut ways_needing_fill: Vec<&ProcessedWay> = elements
+        let mut ways_needing_fill: Vec<(&ProcessedWay, bool)> = elements
             .iter()
             .filter_map(|el| match el {
                 ProcessedElement::Way(way) => {
                     if Self::way_needs_flood_fill(way) {
-                        Some(way)
+                        Some((way, is_wood(&way.tags)))
                     } else {
                         None
                     }
@@ -728,7 +791,7 @@ impl FloodFillCache {
         // The outer rings of the relations filled member by member. Every tile a relation
         // overlaps used to fill them again, which for a large beach or dune field meant a
         // full-size fill per tile thread; once here they are shared like a way's.
-        let mut seen: fnv::FnvHashSet<u64> = ways_needing_fill.iter().map(|w| w.id).collect();
+        let mut seen: fnv::FnvHashSet<u64> = ways_needing_fill.iter().map(|w| w.0.id).collect();
         for element in elements {
             let ProcessedElement::Relation(rel) = element else {
                 continue;
@@ -743,22 +806,23 @@ impl FloodFillCache {
                     ProcessedMemberRole::Outer | ProcessedMemberRole::Inner
                 );
                 if wanted && seen.insert(member.way.id) {
-                    ways_needing_fill.push(&member.way);
+                    ways_needing_fill.push((&member.way, is_wood(&rel.tags)));
                 }
             }
         }
 
         let way_cache = ways_needing_fill
             .into_iter()
-            .map(|way| {
+            .map(|(way, wood)| {
                 let ring = way.nodes.iter().map(|n| (n.x, n.z)).collect();
                 let fill = Mutex::new(CachedFill::Pending);
-                (way.id, WayFill { ring, fill })
+                (way.id, WayFill { ring, fill, wood })
             })
             .collect();
         Self {
             way_cache,
             timeout: timeout.copied(),
+            rows: false,
         }
     }
 
@@ -771,7 +835,7 @@ impl FloodFillCache {
             CachedFill::Ready(fill) => Some(Arc::clone(fill)),
             CachedFill::Released => None,
             CachedFill::Pending => {
-                let fill = fill_ring(&way.ring, self.timeout.as_ref());
+                let fill = fill_ring(&way.ring, self.timeout.as_ref(), self.rows && way.wood);
                 *slot = CachedFill::Ready(Arc::clone(&fill));
                 Some(fill)
             }
@@ -785,7 +849,11 @@ impl FloodFillCache {
         if let CachedFill::Ready(fill) = &*way.fill.lock().unwrap_or_else(|p| p.into_inner()) {
             return Some(Arc::clone(fill));
         }
-        Some(fill_ring(&way.ring, self.timeout.as_ref()))
+        Some(fill_ring(
+            &way.ring,
+            self.timeout.as_ref(),
+            self.rows && way.wood,
+        ))
     }
 
     /// Whether a fill is registered for this way id, released or not.
@@ -821,12 +889,8 @@ impl FloodFillCache {
             // extra Arc allocation here is fine. Empty results still go through
             // the shared sentinel to stay consistent with the cached path.
             let polygon_coords: Vec<(i32, i32)> = way.nodes.iter().map(|n| (n.x, n.z)).collect();
-            let filled = flood_fill_area(&polygon_coords, timeout);
-            if filled.is_empty() {
-                Arc::clone(empty_flood_fill_result())
-            } else {
-                Arc::new(filled)
-            }
+            let rows = self.rows && is_wood(&way.tags);
+            fill_ring(&polygon_coords, timeout, rows)
         }
     }
 
@@ -1030,6 +1094,49 @@ impl FloodFillCache {
             all,
             walls.unwrap_or_else(BuildingFootprintBitmap::new_empty),
         )
+    }
+
+    /// Which element each building cell belongs to, for the ruins: the id is the same
+    /// whichever piece or region builds the cell. Overlaps go to the outline over a part
+    /// over a relation, then to the lower id, so no run depends on the element order.
+    pub fn collect_building_ids(
+        &self,
+        elements: &[ProcessedElement],
+        xzbbox: &XZBBox,
+    ) -> BuildingIds {
+        let mut ids = BuildingIds::default();
+        for element in elements {
+            if let ProcessedElement::Relation(rel) = element {
+                if (rel.tags.contains_key("building") || rel.tags.contains_key("building:part"))
+                    && !crate::element_processing::buildings::is_underground_building(&rel.tags)
+                {
+                    let outers = relation_rings(rel, ProcessedMemberRole::Outer, xzbbox);
+                    for ring in &outers {
+                        for (x, z) in flood_fill_area(ring, None) {
+                            ids.claim(x, z, 0, rel.id);
+                        }
+                    }
+                }
+            }
+        }
+        for element in elements {
+            if let ProcessedElement::Way(way) = element {
+                let rank = if way.tags.contains_key("building") {
+                    2
+                } else if way.tags.contains_key("building:part") {
+                    1
+                } else {
+                    continue;
+                };
+                if crate::element_processing::buildings::is_underground_building(&way.tags) {
+                    continue;
+                }
+                for &(x, z) in self.transient_fill(way.id).iter().flat_map(|f| f.iter()) {
+                    ids.claim(x, z, rank, way.id);
+                }
+            }
+        }
+        ids
     }
 
     /// The footprints of the buildings `keep` lets through and, with `also`, apart, those of
@@ -1417,6 +1524,91 @@ impl FloodFillCache {
         Some(mask)
     }
 
+    /// The paved cells of car parks and mapped parking spaces, their edge with them, less the
+    /// planted islands `sealed` leaves open inside, and the parking rows along streets.
+    pub(crate) fn collect_car_parks(
+        &self,
+        elements: &[ProcessedElement],
+        sealed: &SealedSurfaceBitmap,
+        area: &XZBBox,
+        scale: f64,
+    ) -> CoordinateBitmap {
+        let mut out = CoordinateBitmap::new(area);
+        let mut lot = |way: &ProcessedWay| {
+            for w in way.nodes.windows(2) {
+                for (x, _, z) in bresenham_line(w[0].x, 0, w[0].z, w[1].x, 0, w[1].z) {
+                    out.set(x, z);
+                }
+            }
+            for &(x, z) in self.transient_fill(way.id).iter().flat_map(|f| f.iter()) {
+                if sealed.contains(x, z) {
+                    out.set(x, z);
+                }
+            }
+        };
+        for element in elements {
+            match element {
+                ProcessedElement::Way(w)
+                    if self.contains(w.id)
+                        && (w.tags.get("amenity").is_some_and(|v| v == "parking_space")
+                            || crate::element_processing::parking_lots::is_surface_lot(
+                                &w.tags,
+                            )) =>
+                {
+                    lot(w)
+                }
+                ProcessedElement::Relation(r)
+                    if RelationArea::of(&r.tags) == Some(RelationArea::Parking) =>
+                {
+                    r.members
+                        .iter()
+                        .filter(|m| m.role == ProcessedMemberRole::Outer)
+                        .for_each(|m| lot(&m.way));
+                }
+                _ => {}
+            }
+        }
+        for (x, z) in crate::element_processing::street_room::parking_rows(elements, scale) {
+            out.set(x, z);
+        }
+        out
+    }
+
+    /// The cells of playgrounds and schoolyards, which have trees where the canopy map shows
+    /// them, less the pitches and tracks inside.
+    pub(crate) fn collect_play_yards(
+        &self,
+        elements: &[ProcessedElement],
+        area: &XZBBox,
+    ) -> CoordinateBitmap {
+        let mut out = CoordinateBitmap::new(area);
+        let fills = |kinds: &'static [&'static str]| {
+            elements
+                .iter()
+                .filter_map(move |e| match e {
+                    ProcessedElement::Way(w) => {
+                        let kind = w.tags.get("leisure")?;
+                        kinds.contains(&kind.as_str()).then_some(w.id)
+                    }
+                    _ => None,
+                })
+                .filter_map(|id| self.transient_fill(id))
+        };
+        for fill in fills(&["playground", "schoolyard", "recreation_ground"]) {
+            fill.iter().for_each(|&(x, z)| out.set(x, z));
+        }
+        for fill in fills(&[
+            "pitch",
+            "track",
+            "ice_rink",
+            "fitness_station",
+            "water_park",
+        ]) {
+            fill.iter().for_each(|&(x, z)| out.clear(x, z));
+        }
+        out
+    }
+
     /// Removes a way's cached flood fill result, freeing memory.
     ///
     /// Call this after processing an element to release its cached data.
@@ -1792,7 +1984,7 @@ pub(crate) fn relation_rings(
 /// `--threads`: the global Rayon pool with exactly `threads` workers, over RAYON_NUM_THREADS.
 pub fn configure_rayon_threads(threads: usize) {
     let _ = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads.max(1))
+        .num_threads(crate::phone::cap(threads.max(1)))
         .build_global();
 }
 
@@ -1804,6 +1996,13 @@ pub fn configure_rayon_threads(threads: usize) {
 /// * `cpu_fraction` - Fraction of available cores to use (e.g., 0.9 for 90%).
 ///   Values are clamped to the range [0.1, 1.0].
 pub fn configure_rayon_thread_pool(cpu_fraction: f64) {
+    // A phone's pool is fixed (phone::half_of_cores): neither the fraction nor the variable counts.
+    if crate::phone::PHONE {
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(crate::phone::half_of_cores())
+            .build_global();
+        return;
+    }
     // Respect an explicit RAYON_NUM_THREADS override (benchmarking / power users);
     // leaving the global pool unbuilt lets rayon honor the env var.
     if std::env::var_os("RAYON_NUM_THREADS").is_some() {
@@ -1839,6 +2038,18 @@ mod tests {
     use super::*;
     use crate::osm_parser::ProcessedNode;
     use std::collections::HashMap;
+
+    #[test]
+    fn fills_go_by_rows_wherever_the_ring_is_cut() {
+        let ring = |x0| [(x0, 0), (90, 0), (90, 60), (x0, 60), (x0, 0)];
+        let right = |x0| -> Vec<(i32, i32)> {
+            let fill = fill_ring(&ring(x0), None, true);
+            fill.iter().copied().filter(|c| c.0 > 45).collect()
+        };
+        assert!(right(0).is_sorted_by_key(|&(x, z)| (z, x)));
+        assert_eq!(right(0), right(37));
+        assert!(!right(0).is_empty());
+    }
 
     // Found through its chunks, a column is held exactly when some mask holds it.
     #[test]

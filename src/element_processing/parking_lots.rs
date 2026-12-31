@@ -533,6 +533,97 @@ pub(crate) fn is_surface_lot(tags: &HashMap<String, String>) -> bool {
         && !below
 }
 
+/// Whether a cell is a street's pavement or a mapped path.
+pub(crate) fn on_pavement(editor: &WorldEditor, x: i32, z: i32) -> bool {
+    editor.on_mapped_path(x, z)
+        || editor
+            .street_room()
+            .is_some_and(|r| r.footway().contains(x, z))
+}
+
+/// A slim metal lamp with a cool-white head.
+fn place_lamp(editor: &mut WorldEditor, x: i32, z: i32) {
+    editor.set_block(SMOOTH_STONE, x, 1, z, None, None);
+    editor.set_block(ANDESITE_WALL, x, 2, z, None, None);
+    for dy in 3..=5 {
+        editor.set_block(IRON_BARS, x, dy, z, None, None);
+    }
+    editor.set_block(SEA_LANTERN, x, 6, z, None, None);
+    editor.set_block(SMOOTH_STONE_SLAB, x, 7, z, None, None);
+}
+
+/// Furthest a lamp moves from its stall to an island or the edge of the lot.
+const LAMP_REACH: i32 = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ByWall {
+    Under,
+    Pavement,
+    Clear,
+}
+
+/// What a wall takes of a car park: nothing of it lies under a building, and the two blocks
+/// along a wall are pavement, one where the car park is too narrow to give two.
+fn by_wall(editor: &WorldEditor, x: i32, z: i32, in_lot: impl Fn(i32, i32) -> bool) -> ByWall {
+    let wall_within = |x: i32, z: i32, r: i32| {
+        (-r..=r).any(|dx| (-r..=r).any(|dz| editor.lot_wall(x + dx, z + dz) == Some(true)))
+    };
+    if editor.lot_wall(x, z) != Some(true) && !wall_within(x, z, 2) {
+        return ByWall::Clear;
+    }
+    if wall_within(x, z, 0) {
+        ByWall::Under
+    } else if wall_within(x, z, 1)
+        || (-3..=3).any(|dx| {
+            (-3..=3).any(|dz| {
+                let (a, b) = (x + dx, z + dz);
+                in_lot(a, b) && !wall_within(a, b, 4)
+            })
+        })
+    {
+        ByWall::Pavement
+    } else {
+        ByWall::Clear
+    }
+}
+
+/// Takes the columns by walls out of a lot, so no bay, line, car or asphalt comes there, and
+/// paves those along a wall.
+fn keep_off_walls(
+    editor: &mut WorldEditor,
+    lot: &mut Vec<(i32, i32)>,
+    all: &FnvHashSet<(i32, i32)>,
+) {
+    if editor.lot_wall(0, 0).is_none() {
+        return;
+    }
+    lot.retain(|&(x, z)| {
+        let found = by_wall(editor, x, z, |a, b| all.contains(&(a, b)));
+        if found == ByWall::Pavement && !editor.on_carriageway(x, z) {
+            let block = crate::ground_generation::pavement_block(editor.streets(), x, z);
+            editor.set_block(block, x, 0, z, Some(LOT_SURFACES), None);
+        }
+        found == ByWall::Clear
+    });
+}
+
+/// The lot's surface over whatever a lot may pave. With the regional style that takes in the
+/// paving of a path or pavement in the lot, which Arnis lays in asphalt the lot paves over.
+fn lay_surface(editor: &mut WorldEditor, block: Block, x: i32, z: i32, over: &[Block]) {
+    let paved = editor
+        .in_car_park(x, z)
+        .then(|| crate::ground_generation::pavement_block(editor.streets(), x, z));
+    match paved {
+        Some(paved) => {
+            let mut over = over.to_vec();
+            over.push(paved);
+            over.extend_from_slice(crate::element_processing::highways::SIDEWALK_PAVING);
+            editor.set_block(block, x, 0, z, Some(&over), None);
+        }
+        None => editor.set_block(block, x, 0, z, Some(over), None),
+    }
+}
+
 /// A parking lot: its asphalt, rows of stalls with a lamp every few, and parked cars.
 /// `holes` are the inner rings of a multipolygon lot.
 pub fn generate_parking_lot(
@@ -549,6 +640,21 @@ pub fn generate_parking_lot(
         .and_then(|s| get_blocks_for_surface(s))
         .unwrap_or(&[GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA]);
 
+    let flood_area = flood_fill_cache.get_or_compute(way, args.timeout.as_ref());
+    let mut outline: Vec<(i32, i32)> = way
+        .nodes
+        .windows(2)
+        .flat_map(|p| bresenham_line(p[0].x, 0, p[0].z, p[1].x, 0, p[1].z))
+        .map(|(x, _, z)| (x, z))
+        .filter(|&(x, z)| !in_hole(holes, x, z))
+        .collect();
+    // All the columns, to tell by the walls how wide the lot is.
+    let all: FnvHashSet<(i32, i32)> = match editor.lot_wall(0, 0) {
+        Some(_) => flood_area.iter().chain(&outline).copied().collect(),
+        None => FnvHashSet::default(),
+    };
+    keep_off_walls(editor, &mut outline, &all);
+
     // A mapped tree in the lot keeps a small, unpainted bed. Keep it
     // out of the stall grid too, so no car or lamp takes the trunk's place.
     let asphalt = block_types.contains(&GRAY_CONCRETE_POWDER);
@@ -563,37 +669,29 @@ pub fn generate_parking_lot(
     };
 
     // The outline, in the lot's own surface.
-    for pair in way.nodes.windows(2) {
-        let (a, b) = (&pair[0], &pair[1]);
-        for (bx, _, bz) in bresenham_line(a.x, 0, a.z, b.x, 0, b.z) {
-            if in_hole(holes, bx, bz) || plant(editor, bx, bz) {
-                continue;
-            }
-            editor.set_block(
-                semirandom_surface(bx, bz, block_types),
-                bx,
-                0,
-                bz,
-                Some(&[BLACK_CONCRETE, GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA]),
-                None,
-            );
-        }
-    }
-
-    let flood_area = flood_fill_cache.get_or_compute(way, args.timeout.as_ref());
-    let mut lot = Vec::new();
-    for &(x, z) in flood_area.iter() {
-        if editor.nested_area_owns(x, z) || in_hole(holes, x, z) || plant(editor, x, z) {
+    for &(bx, bz) in &outline {
+        if plant(editor, bx, bz) {
             continue;
         }
-        lot.push((x, z));
-        editor.set_block(
+        let block = semirandom_surface(bx, bz, block_types);
+        let over = &[BLACK_CONCRETE, GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA];
+        lay_surface(editor, block, bx, bz, over);
+    }
+
+    let mut lot: Vec<(i32, i32)> = flood_area
+        .iter()
+        .copied()
+        .filter(|&(x, z)| !editor.nested_area_owns(x, z) && !in_hole(holes, x, z))
+        .collect();
+    keep_off_walls(editor, &mut lot, &all);
+    lot.retain(|&(x, z)| !plant(editor, x, z));
+    for &(x, z) in &lot {
+        lay_surface(
+            editor,
             semirandom_surface(x, z, block_types),
             x,
-            0,
             z,
-            Some(LOT_SURFACES),
-            None,
+            LOT_SURFACES,
         );
     }
     // A lot too thin to lay out stays bare asphalt.
@@ -651,14 +749,15 @@ pub fn generate_parking_lot(
                 && in_lot(corner.0, corner.1)
                 && !editor.on_carriageway(corner.0, corner.1)
             {
-                let (x, z) = corner;
-                editor.set_block(SMOOTH_STONE, x, 1, z, None, None);
-                editor.set_block(ANDESITE_WALL, x, 2, z, None, None);
-                for dy in 3..=5 {
-                    editor.set_block(IRON_BARS, x, dy, z, None, None);
+                // With the regional style no lamp stands in the lot: it goes to an island or the edge.
+                let spot = if editor.in_car_park(corner.0, corner.1) {
+                    super::tree::soil_beside(editor, corner.0, corner.1, LAMP_REACH)
+                } else {
+                    Some(corner)
+                };
+                if let Some((x, z)) = spot {
+                    place_lamp(editor, x, z);
                 }
-                editor.set_block(SEA_LANTERN, x, 6, z, None, None);
-                editor.set_block(SMOOTH_STONE_SLAB, x, 7, z, None, None);
             }
             // Park cars on some stalls wholly inside the lot, leaving plenty empty.
             let inside = (0..=STALL_WIDTH).all(|da| {
@@ -855,6 +954,84 @@ mod tests {
         for x in 25..60 {
             assert_eq!(side(&a, x), side(&b, x), "x = {x}");
         }
+    }
+
+    #[test]
+    fn a_car_park_keeps_two_blocks_off_a_wall_and_one_where_it_is_narrow() {
+        use crate::floodfill_cache::CoordinateBitmap;
+        let area =
+            crate::coordinate_system::cartesian::XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+        let mut editor = crate::element_processing::building_test_support::test_editor(&area);
+        let mut walls = CoordinateBitmap::new(&area);
+        (10..=40).for_each(|x| walls.set(x, 10));
+        editor.set_lot_walls(Some(std::sync::Arc::new(walls)));
+        // A wide lot from the wall on, and one only 4 deep.
+        for (depth, paved) in [(20, 2), (4, 1)] {
+            let mut lot: Vec<(i32, i32)> = (15..=35)
+                .flat_map(|x| (10..=10 + depth).map(move |z| (x, z)))
+                .collect();
+            let all = lot.iter().copied().collect();
+            keep_off_walls(&mut editor, &mut lot, &all);
+            let first = lot.iter().map(|c| c.1).min().unwrap();
+            assert_eq!(first, 11 + paved, "{depth} deep");
+        }
+    }
+
+    #[test]
+    fn a_styled_lot_paves_over_the_paving_laid_in_it() {
+        use crate::floodfill_cache::CoordinateBitmap;
+        let area =
+            crate::coordinate_system::cartesian::XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+        let mut editor = crate::element_processing::building_test_support::test_editor(&area);
+        editor.set_block(SMOOTH_STONE, 20, 0, 20, None, None);
+        lay_surface(&mut editor, GRAY_CONCRETE_POWDER, 20, 20, LOT_SURFACES);
+        let y = editor.get_absolute_y(20, 0, 20);
+        assert_eq!(editor.get_block_absolute(20, y, 20), Some(SMOOTH_STONE));
+        let mut cells = CoordinateBitmap::new(&area);
+        cells.set(20, 20);
+        editor.set_car_parks(Some(std::sync::Arc::new(cells)));
+        lay_surface(&mut editor, GRAY_CONCRETE_POWDER, 20, 20, LOT_SURFACES);
+        assert_eq!(
+            editor.get_block_absolute(20, y, 20),
+            Some(GRAY_CONCRETE_POWDER)
+        );
+    }
+
+    #[test]
+    fn styled_lamps_stand_beside_the_lot() {
+        use crate::floodfill_cache::CoordinateBitmap;
+        use clap::Parser;
+        let area =
+            crate::coordinate_system::cartesian::XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+        let mut editor = crate::element_processing::building_test_support::test_editor(&area);
+        let mut cells = CoordinateBitmap::new(&area);
+        for x in 10..=50 {
+            (10..=50).for_each(|z| cells.set(x, z));
+        }
+        editor.set_car_parks(Some(std::sync::Arc::new(cells)));
+        let land =
+            crate::element_processing::regional_streets::Land::survey(&[], &area, 1.0, |_, _| {
+                (46.77, 23.6)
+            });
+        editor.set_streets(Some(std::sync::Arc::new(land)));
+        let lot = ProcessedWay {
+            id: 1,
+            nodes: ring(&[(10, 10), (50, 10), (50, 50), (10, 50)]),
+            tags: HashMap::from([("amenity".to_string(), "parking".to_string())]),
+        };
+        let args = Args::parse_from(["arnis", "--bbox", "1,2,3,4"].iter());
+        generate_parking_lot(&mut editor, &lot, &args, &FloodFillCache::new(), None);
+        let mut lamps = 0;
+        for x in 0..=60 {
+            for z in 0..=60 {
+                let y = editor.get_absolute_y(x, 6, z);
+                if editor.get_block_absolute(x, y, z) == Some(SEA_LANTERN) {
+                    assert!(!editor.in_car_park(x, z), "{x} {z}");
+                    lamps += 1;
+                }
+            }
+        }
+        assert!(lamps > 0);
     }
 
     #[test]

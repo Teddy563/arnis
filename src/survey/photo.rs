@@ -1118,7 +1118,7 @@ mod tests {
         }
         let grey = [120u8, 130, 140].repeat(512 * 512);
         lock(&kept.recent).put("here", 0, Arc::new(grey));
-        let client = reqwest::blocking::Client::new();
+        let client = crate::phone::client();
         let down = AtomicBool::new(false);
         let mut t = PhotoTile::new(WMS_ACROSS);
         // The first eight blocks of the top row, a strip to two.

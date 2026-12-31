@@ -7,9 +7,10 @@
 
 use crate::block_definitions::{
     Block, ANDESITE, BLUE_ICE, BROWN_TERRACOTTA, COARSE_DIRT, COBBLED_DEEPSLATE, COBBLESTONE,
-    DEEPSLATE, DIRT, GRASS_BLOCK, GRAVEL, ICE, MOSS_BLOCK, MUD, ORANGE_TERRACOTTA, PACKED_ICE,
-    PODZOL, RED_SAND, RED_SANDSTONE, RED_TERRACOTTA, SMOOTH_RED_SANDSTONE, SNOWY_GRASS_BLOCK,
-    SNOWY_PODZOL, SNOW_BLOCK, SNOW_LAYERS, STONE, TERRACOTTA, TUFF,
+    DEEPSLATE, DIRT, GRASS_BLOCK, GRAVEL, ICE, LIGHT_GRAY_TERRACOTTA, MOSS_BLOCK, MUD,
+    ORANGE_TERRACOTTA, PACKED_ICE, PODZOL, RED_SAND, RED_SANDSTONE, RED_TERRACOTTA, SAND,
+    SANDSTONE, SMOOTH_RED_SANDSTONE, SNOWY_GRASS_BLOCK, SNOWY_PODZOL, SNOW_BLOCK, SNOW_LAYERS,
+    STONE, TERRACOTTA, TUFF, WHITE_TERRACOTTA, YELLOW_TERRACOTTA,
 };
 use crate::climate::Climate;
 use crate::coordinate_system::cartesian::XZPoint;
@@ -61,6 +62,122 @@ const RED_RAMP: [Block; 6] = [
     RED_TERRACOTTA,
     BROWN_TERRACOTTA,
 ];
+
+/// The beds of `--mini-earth` red country, bottom to top and then over again: block and
+/// thickness, 3 to 9 blocks, drawn once from a fixed seed. Pale beds are the rarer ones.
+fn canyon_beds() -> &'static [Block] {
+    static BEDS: std::sync::OnceLock<Vec<Block>> = std::sync::OnceLock::new();
+    const KINDS: [Block; 12] = [
+        TERRACOTTA,
+        ORANGE_TERRACOTTA,
+        RED_TERRACOTTA,
+        RED_SANDSTONE,
+        ORANGE_TERRACOTTA,
+        TERRACOTTA,
+        BROWN_TERRACOTTA,
+        RED_TERRACOTTA,
+        YELLOW_TERRACOTTA,
+        WHITE_TERRACOTTA,
+        RED_SANDSTONE,
+        LIGHT_GRAY_TERRACOTTA,
+    ];
+    BEDS.get_or_init(|| {
+        let mut out = Vec::new();
+        let mut last = usize::MAX;
+        for i in 0..64u32 {
+            let h = crate::land_cover::coord_hash(i as i32, 0x0CA7_0057) as usize;
+            let mut k = h % KINDS.len();
+            if k == last || (last != usize::MAX && KINDS[k] == KINDS[last]) {
+                k = (k + 1) % KINDS.len();
+            }
+            last = k;
+            out.extend(std::iter::repeat_n(KINDS[k], 3 + (h >> 8) % 7));
+        }
+        out
+    })
+}
+
+/// The bed of a red rock face at a height: level, slightly wavy.
+pub(crate) fn canyon_band(x: i32, y: i32, z: i32) -> Block {
+    let wave = (patch_noise(x, z, 48, SALT_CANYON) - 0.5) * 5.0;
+    let beds = canyon_beds();
+    beds[(y + wave.round() as i32).rem_euclid(beds.len() as i32) as usize]
+}
+
+/// Loose ground and rock the surface pass lays, which a dry `--mini-earth` country repaints;
+/// streets, fields and buildings are not among them.
+fn is_wild_dry_ground(block: Block) -> bool {
+    [
+        STONE,
+        ANDESITE,
+        TUFF,
+        COBBLESTONE,
+        COBBLED_DEEPSLATE,
+        DEEPSLATE,
+        GRAVEL,
+        COARSE_DIRT,
+        DIRT,
+        GRASS_BLOCK,
+        SAND,
+        SANDSTONE,
+        RED_SAND,
+        RED_SANDSTONE,
+        SMOOTH_RED_SANDSTONE,
+        TERRACOTTA,
+        ORANGE_TERRACOTTA,
+        RED_TERRACOTTA,
+        BROWN_TERRACOTTA,
+    ]
+    .contains(&block)
+}
+
+/// Surface and under-block of a `--mini-earth` column in dry country, or `None` to keep what
+/// was chosen. Red country gets banded faces and sandy tops with some green; in the hot
+/// desert steep bare ground is a dune's face and stays sand, not grey rock.
+pub(crate) fn mini_dry_ground(
+    climate: Climate,
+    rock: Rock,
+    cover: u8,
+    steep: i32,
+    top: Block,
+    (x, y, z): (i32, i32, i32),
+) -> Option<(Block, Block)> {
+    if !crate::mini_earth::on()
+        || !climate.is_dry()
+        || !is_wild_dry_ground(top)
+        || matches!(
+            cover,
+            crate::land_cover::LC_BUILT_UP | crate::land_cover::LC_WATER
+        )
+    {
+        return None;
+    }
+    if rock == Rock::Red {
+        if steep > 4 {
+            return Some((canyon_band(x, y, z), RED_SANDSTONE));
+        }
+        if cover == crate::land_cover::LC_CROPLAND {
+            return None;
+        }
+        let green = if cover == crate::land_cover::LC_BARE {
+            0.12
+        } else {
+            0.3
+        };
+        let n = patch_noise(x, z, 14, SALT_CANYON ^ 1);
+        return Some(if n < green {
+            (GRASS_BLOCK, DIRT)
+        } else if patch_noise(x, z, 9, SALT_CANYON ^ 2) < 0.6 {
+            (RED_SAND, RED_SANDSTONE)
+        } else {
+            (COARSE_DIRT, DIRT)
+        });
+    }
+    let dune = climate == Climate::HotDesert && cover == crate::land_cover::LC_BARE;
+    dune.then_some((SAND, SANDSTONE))
+}
+
+const SALT_CANYON: u32 = 0xCA_2707;
 
 /// What the ground's rock is: grey stone, or the red sandstone of red earth.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -158,6 +275,9 @@ pub(crate) struct Strata {
     z: i32,
     warp: f64,
     starts: &'static [i32],
+    /// Blocks this storey sits below storey 0 (0 outside Server Earth), so a bed is at the same
+    /// height of the Earth in every storey.
+    dy: i32,
 }
 
 impl Strata {
@@ -168,6 +288,7 @@ impl Strata {
             warp: (value_noise_salted(x, z, 48, SALT_STRATA_WARP) - 0.5) * 7.0
                 + (value_noise_salted(x, z, 13, SALT_STRATA_WAVE) - 0.5) * 2.5,
             starts: &BED_STARTS,
+            dy: crate::storeys::shift(),
         }
     }
 
@@ -179,7 +300,7 @@ impl Strata {
     /// `layer` for a walk up the column: `cursor` keeps the bed index between calls, so
     /// each step moves on by a bed instead of searching the stack again.
     fn layer_walk(self, y: i32, cursor: &mut usize) -> i32 {
-        let w = f64::from(y) + self.warp;
+        let w = f64::from(y + self.dy) + self.warp;
         let starts = self.starts;
         if *cursor == 0 {
             *cursor = starts.partition_point(|&s| f64::from(s) <= w).max(1);
@@ -196,7 +317,7 @@ impl Strata {
         if w - start >= 0.5 && end - w > 0.5 {
             return bed;
         }
-        let edge = value_noise_salted(2 * self.x + 3 * self.z, y, 4, SALT_BED_EDGE) - 0.5;
+        let edge = value_noise_salted(2 * self.x + 3 * self.z, y + self.dy, 4, SALT_BED_EDGE) - 0.5;
         let jittered = w + edge;
         if jittered < start {
             (bed - 1).max(0)
@@ -234,6 +355,7 @@ impl Strata {
     /// Weathering tone at `y`. One field per horizontal axis, so faces of any heading
     /// get shading twice as tall as wide.
     fn tone(self, y: i32) -> f64 {
+        let y = y + self.dy;
         0.5 * (value_noise_salted(2 * self.x, y, 12, SALT_SHADE_X)
             + value_noise_salted(2 * self.z, y, 12, SALT_SHADE_Z))
     }
@@ -282,6 +404,10 @@ pub(crate) fn fill_strata(
     rock: Rock,
 ) {
     if y_min > y_max {
+        return;
+    }
+    if rock == Rock::Red && crate::mini_earth::on() {
+        editor.fill_column_with_absolute(x, z, y_min, y_max, |y| canyon_band(x, y, z));
         return;
     }
     let strata = Strata::at(x, z);
@@ -339,7 +465,12 @@ fn streak_block(x: i32, z: i32, rock: Rock) -> Option<Block> {
 
 /// Streaks break off down the face instead of running as unbroken poles.
 fn streak_runs(x: i32, z: i32, y: i32) -> bool {
-    value_noise_salted(x.wrapping_mul(31) ^ z, y, 10, SALT_STREAK_RUN) < 0.7
+    value_noise_salted(
+        x.wrapping_mul(31) ^ z,
+        y + crate::storeys::shift(),
+        10,
+        SALT_STREAK_RUN,
+    ) < 0.7
 }
 
 /// Horizontal steps out from a wall at which fallen rock is looked for, and how thick it
@@ -372,7 +503,8 @@ impl TalusField {
         origin: (i32, i32),
     ) -> Option<Self> {
         let at = |x: i32, z: i32| ground.level_exact(XZPoint::new(x - origin.0, z - origin.1));
-        let correction = ground.slope_correction();
+        let corner = XZPoint::new((chunk_x << 4) - origin.0, (chunk_z << 4) - origin.1);
+        let correction = ground.slope_correction(corner);
         let (mut lo, mut hi) = (f64::MAX, f64::MIN);
         for i in 0..5 {
             for j in 0..5 {
@@ -607,21 +739,189 @@ pub(crate) enum Snow {
     Block,
 }
 
-/// The climatic snow line of a run and the band over which snow thickens.
-#[derive(Clone, Copy)]
+/// Where snow lies on a mountain, from a coarse height field on a world-fixed lattice:
+/// the climatic snow line, the level from which a peak is fully white (the top share of
+/// its relief above the land around it) and that relief, in metres. Every run samples the
+/// same lattice nodes at the same places from the same tile level, so neighbouring jobs
+/// agree at their seam whatever their own margins hold.
+pub(crate) struct SnowRelief {
+    /// Lattice node of the first entry, in cells.
+    i0: i32,
+    j0: i32,
+    w: usize,
+    h: usize,
+    /// Per node: snow line, full-cover level, relief, climatic snow line, alpine band.
+    nodes: Vec<[f32; 5]>,
+}
+
+impl SnowRelief {
+    /// Lattice spacing in blocks.
+    const CELL: i32 = 128;
+    /// Cells around a node that its peak top is read from (about 3 km).
+    const PEAK_REACH: i32 = 24;
+    /// Cells around a node that the land below its peak is read from (about 8 km).
+    const BASE_REACH: i32 = 64;
+    /// Mapterhorn level read, about 150 m a pixel at the equator.
+    const ZOOM: u8 = 9;
+    /// The top share of a peak's relief that is fully white.
+    const TOP_SHARE: f64 = 0.2;
+
+    /// The field over world blocks `min..=max` (x, z), or `None` without its tiles.
+    pub(crate) fn build(
+        proj: &crate::projection::WebMercatorProjection,
+        min: (i32, i32),
+        max: (i32, i32),
+    ) -> Option<Self> {
+        let c = Self::CELL;
+        let (i0, j0) = (min.0.div_euclid(c), min.1.div_euclid(c));
+        let (i1, j1) = (max.0.div_euclid(c) + 1, max.1.div_euclid(c) + 1);
+        let r = Self::BASE_REACH;
+        let (si, sj) = (i0 - r, j0 - r);
+        let sw = (i1 - i0 + 1 + 2 * r) as usize;
+        let sh = (j1 - j0 + 1 + 2 * r) as usize;
+        let points: Vec<(f64, f64)> = (0..sw * sh)
+            .map(|k| {
+                let (i, j) = (si + (k % sw) as i32, sj + (k / sw) as i32);
+                (
+                    proj.lat_for_z(f64::from(j * c)),
+                    proj.lon_for_x(f64::from(i * c)),
+                )
+            })
+            .collect();
+        let heights = crate::elevation::providers::mapterhorn::coarse_heights(&points, Self::ZOOM)?;
+        let at = |i: i32, j: i32| heights[(j - sj) as usize * sw + (i - si) as usize];
+        let extreme = |i: i32, j: i32, reach: i32, pick: fn(f64, f64) -> f64, from: f64| {
+            (j - reach..=j + reach)
+                .flat_map(|b| (i - reach..=i + reach).map(move |a| (a, b)))
+                .fold(from, |m, (a, b)| pick(m, at(a, b)))
+        };
+        let (w, h) = ((i1 - i0 + 1) as usize, (j1 - j0 + 1) as usize);
+        let nodes = (0..w * h)
+            .map(|k| {
+                let (i, j) = (i0 + (k % w) as i32, j0 + (k / w) as i32);
+                let top = extreme(i, j, Self::PEAK_REACH, f64::max, f64::MIN);
+                let base = extreme(i, j, Self::BASE_REACH, f64::min, f64::MAX);
+                let (lat, lon) = crate::mini_earth::real_place(
+                    proj.lat_for_z(f64::from(j * c)),
+                    proj.lon_for_x(f64::from(i * c)),
+                );
+                let line = crate::ground::latitude_snow_line(lat);
+                let climate = crate::ground::snow_line_meters(lat, lon);
+                let band = crate::ground::alpine_band_meters(lat, lon, climate);
+                let relief = (top - base).max(0.0);
+                [
+                    line as f32,
+                    (top - Self::TOP_SHARE * relief) as f32,
+                    relief as f32,
+                    climate as f32,
+                    band as f32,
+                ]
+            })
+            .collect::<Vec<[f32; 5]>>();
+        let most = |k: usize| nodes.iter().map(|n| n[k]).fold(f32::MIN, f32::max);
+        println!(
+            "Snow relief: {w}x{h} nodes from block ({}, {}), snow line {:.0} m, full cover from {:.0} m, relief up to {:.0} m",
+            i0 * c,
+            j0 * c,
+            most(0),
+            nodes.iter().map(|n| n[1]).fold(f32::MAX, f32::min),
+            most(2)
+        );
+        Some(Self {
+            i0,
+            j0,
+            w,
+            h,
+            nodes,
+        })
+    }
+
+    /// Lowest land in metres within about 8 km of a world block (the base of its peak),
+    /// from the world lattice, so every run reads the same value there.
+    pub(crate) fn base_m(&self, x: i32, z: i32) -> f64 {
+        let [_, full, relief, ..] = self.at(x, z);
+        // full = top - TOP_SHARE * relief, base = top - relief
+        full - (1.0 - Self::TOP_SHARE) * relief
+    }
+
+    /// A lattice whose climatic snow line (3000 m plus 10 per node eastward) and alpine band
+    /// (700 m) are set, for tests.
+    #[cfg(test)]
+    pub(crate) fn for_test(i0: i32, j0: i32, w: usize, h: usize) -> Self {
+        let nodes = (0..w * h)
+            .map(|k| {
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    3000.0 + 10.0 * (i0 + (k % w) as i32) as f32,
+                    700.0,
+                ]
+            })
+            .collect();
+        Self {
+            i0,
+            j0,
+            w,
+            h,
+            nodes,
+        }
+    }
+
+    /// The climatic snow line and the alpine band, in metres, at a world block: bilinear
+    /// between world-fixed nodes, so every job reads the same value at the same place.
+    pub(crate) fn climate_at(&self, x: i32, z: i32) -> (f64, f64) {
+        let n = self.at(x, z);
+        (n[3], n[4])
+    }
+
+    /// Snow line, full-cover level, relief, climatic line and band at a world block, bilinear between nodes.
+    fn at(&self, x: i32, z: i32) -> [f64; 5] {
+        let c = f64::from(Self::CELL);
+        let fx = (f64::from(x) / c - f64::from(self.i0)).clamp(0.0, (self.w - 1) as f64);
+        let fz = (f64::from(z) / c - f64::from(self.j0)).clamp(0.0, (self.h - 1) as f64);
+        let (a, b) = ((fx as usize).min(self.w - 2), (fz as usize).min(self.h - 2));
+        let (tx, tz) = (fx - a as f64, fz - b as f64);
+        let n = |a: usize, b: usize| self.nodes[b * self.w + a];
+        let (p, q, r, s) = (n(a, b), n(a + 1, b), n(a, b + 1), n(a + 1, b + 1));
+        std::array::from_fn(|k| {
+            let top = f64::from(p[k]) + (f64::from(q[k]) - f64::from(p[k])) * tx;
+            let bot = f64::from(r[k]) + (f64::from(s[k]) - f64::from(r[k])) * tx;
+            top + (bot - top) * tz
+        })
+    }
+}
+
+/// The snow line of a run: where on each mountain snow starts in patches and where it
+/// covers the ground fully.
+#[derive(Clone)]
 pub(crate) struct SnowLine {
+    /// The run's climatic snow line, read when there is no relief field.
+    /// Set in a Mini Earth, where each column has its own line.
+    affine: Option<crate::elevation::ElevationAffine>,
     threshold_y: i32,
-    band_blocks: f64,
+    blocks_per_meter: f64,
+    relief: Option<(
+        std::sync::Arc<SnowRelief>,
+        crate::elevation::ElevationAffine,
+    )>,
     /// Direction of the nearer pole in world XZ, shortened toward the tropics where
     /// the sun stands high on every side.
     pole: (f64, f64),
 }
 
 impl SnowLine {
-    /// Metres from where the snow line starts to where snow fully covers flat ground.
-    const BAND_METRES: f64 = 200.0;
-    /// Depth values are capped, so even the highest summit sheds snow off its cliffs.
-    const MAX_DEPTH: f64 = 2.5;
+    /// Depth at the climatic snow line: patches of thin snow on about half the flat ground.
+    const AT_LINE: f64 = 0.1;
+    /// Depth from which flat ground is fully covered.
+    const FULL: f64 = 1.0;
+    /// Most height from the snow line to full cover that a peak's top share can be
+    /// pushed up to; a peak that clears the line by less turns white over its top 40 %.
+    const MIN_RAMP_M: f64 = 700.0;
+    /// Metres below the snow line per unit of depth, where only drifts remain.
+    const BELOW_M: f64 = 500.0;
+    /// Depth values are capped, so even the highest summit sheds snow off its faces.
+    const MAX_DEPTH: f64 = 2.0;
 
     /// `rotation` is the world's clockwise rotation in degrees.
     pub(crate) fn new(ground: &Ground, lat: f64, rotation: f64) -> Self {
@@ -629,7 +929,11 @@ impl SnowLine {
         let reach = ((lat.abs() - 10.0) / 15.0).clamp(0.0, 1.0) * lat.signum();
         Self {
             threshold_y: ground.snow_threshold_y(),
-            band_blocks: (Self::BAND_METRES * ground.blocks_per_meter()).max(4.0),
+            blocks_per_meter: ground.blocks_per_meter(),
+            relief: ground.snow_relief().zip(ground.elevation_affine()),
+            affine: ground
+                .elevation_affine()
+                .filter(|_| crate::mini_earth::on()),
             pole: (sin * reach, -cos * reach),
         }
     }
@@ -651,24 +955,75 @@ impl SnowLine {
         -(gx * self.pole.0 + gz * self.pole.1) / rise * weight
     }
 
-    /// Height above the snow line in bands, with the line itself wandering by
-    /// about a third of a band so it never reads as a contour.
+    /// How much snow a column at `y` holds before terrain shape: `AT_LINE` at the
+    /// climatic snow line, `FULL` from the top share of its peak up, thinning out below
+    /// the line into drifts. The levels wander so they never read as contours.
     pub(crate) fn depth(&self, x: i32, z: i32, y: i32) -> f64 {
-        match self.threshold_y {
-            i32::MAX => f64::NEG_INFINITY,
-            i32::MIN => Self::MAX_DEPTH,
-            t => {
-                let wobble = (patch_noise(x, z, 32, SALT_SNOW_LINE) - 0.5) * 0.6;
-                ((f64::from(y) - f64::from(t)) / self.band_blocks + wobble).min(Self::MAX_DEPTH)
+        let (line, full, below) = match &self.relief {
+            Some((field, affine)) => {
+                let [line_m, full_m, relief, ..] = field.at(x, z);
+                let line_m = line_m - crate::mini_earth::alt_at(x, z);
+                // A peak that clears the line by less than the ramp is still white over
+                // its top part; one that stays below the line is only patchy.
+                let clear = full_m + SnowRelief::TOP_SHARE * relief - line_m;
+                let ramp = if clear > 0.0 {
+                    Self::MIN_RAMP_M.min(0.6 * clear)
+                } else {
+                    Self::MIN_RAMP_M
+                };
+                let line = affine.y_for_metres(line_m);
+                let full = affine.y_for_metres(full_m.max(line_m + ramp));
+                (
+                    line,
+                    full,
+                    line - affine.y_for_metres(line_m - Self::BELOW_M),
+                )
             }
-        }
+            None if self.affine.is_some() => {
+                // A Mini Earth without a relief field: the line of this column's own place.
+                let (affine, place) = (self.affine.unwrap(), crate::mini_earth::place_at(x, z));
+                let line_m = place.map_or(f64::MAX, |(lat, lon)| {
+                    crate::ground::snow_line_meters(lat, lon) - crate::mini_earth::alt_at(x, z)
+                });
+                let t = affine.y_for_metres(line_m);
+                let above = affine.y_for_metres(line_m + Self::MIN_RAMP_M);
+                (t, above, t - affine.y_for_metres(line_m - Self::BELOW_M))
+            }
+            None => match self.threshold_y {
+                i32::MAX => return f64::NEG_INFINITY,
+                i32::MIN => return Self::MAX_DEPTH,
+                t => {
+                    let bpm = self.blocks_per_meter;
+                    let t = f64::from(t) - crate::mini_earth::alt_at(x, z) * bpm;
+                    (t, t + Self::MIN_RAMP_M * bpm, Self::BELOW_M * bpm)
+                }
+            },
+        };
+        let y = f64::from(y);
+        let wobble = (patch_noise(x, z, 32, SALT_SNOW_LINE) - 0.5) * 0.3;
+        let d = if y < line {
+            Self::AT_LINE + (y - line) / below.max(1.0)
+        } else if y < full {
+            Self::AT_LINE + (Self::FULL - Self::AT_LINE) * (y - line) / (full - line).max(1.0)
+        } else {
+            Self::FULL + (y - full) / below.max(1.0)
+        };
+        (d + wobble).min(Self::MAX_DEPTH)
+    }
+
+    /// How hard steep ground sheds snow: 1 on hills, up to 1.25 on big mountains, whose
+    /// faces stand dark below snowy ridges and summits.
+    pub(crate) fn steep(&self, x: i32, z: i32) -> f64 {
+        self.relief.as_ref().map_or(1.0, |(field, _)| {
+            1.0 + 0.25 * ((field.at(x, z)[2] - 800.0) / 1500.0).clamp(0.0, 1.0)
+        })
     }
 }
 
 /// Whether an ESA snow/ice cell is a glacier or snowfield rather than a
 /// misclassified bright roof or salt flat: near the snow line, or in a cold climate.
 pub(crate) fn is_plausible_ice(depth: f64, climate: Climate) -> bool {
-    depth > -3.0 || matches!(climate, Climate::Tundra | Climate::IceCap | Climate::Boreal)
+    depth > -1.1 || matches!(climate, Climate::Tundra | Climate::IceCap | Climate::Boreal)
 }
 
 /// Below this depth no terrain shape can hold snow, so callers may skip it.
@@ -679,12 +1034,13 @@ const FULL_COVER: f64 = 0.6;
 /// Most a hollow or a ridge moves the score.
 const HOLLOW_MAX: f64 = 0.5;
 
-/// Snow on a column `depth` bands above the snow line, from its unrounded slope,
-/// convexity (`Ground::slope_and_gradient`, `Ground::convexity`) and `SnowLine::shade`.
+/// Snow on a column of `SnowLine::depth`, from its unrounded slope, convexity
+/// (`Ground::slope_and_gradient`, `Ground::convexity`), `SnowLine::shade` and
+/// `SnowLine::steep`, which scales what steep ground sheds.
 ///
 /// Flat ground and hollows hold snow; steep faces shed it and wind strips ridges,
 /// so cliffs stay dark with snow only on ledges and in gullies. Slopes facing away
-/// from the sun keep it about a hundred metres lower, sunny ones lose it as much
+/// from the sun keep it a few hundred metres lower, sunny ones lose it as much
 /// higher. Every term is continuous, so the cover changes in patches rather than
 /// flickering along each terrace step.
 pub(crate) fn snow_cover(
@@ -692,6 +1048,7 @@ pub(crate) fn snow_cover(
     slope: f64,
     convexity: impl FnOnce() -> f64,
     shade: f64,
+    steep: f64,
     x: i32,
     z: i32,
 ) -> Snow {
@@ -716,6 +1073,11 @@ pub(crate) fn snow_cover(
                 let t = (slope - w[0].0) / (w[1].0 - w[0].0);
                 w[0].1 + t * (w[1].1 - w[0].1)
             })
+    };
+    let slope_term = if slope_term < 0.0 {
+        slope_term * steep
+    } else {
+        slope_term
     };
     let shade_term = 0.5 * shade.clamp(-1.0, 1.0);
     // Broad snowfields and bare stretches, with finer drift along their edges.
@@ -754,9 +1116,9 @@ pub(crate) fn snow_eighths(snow: Snow, rise: Option<f64>) -> u8 {
 }
 
 /// Depth given to an ESA glacier cell, so ice below the snow line still carries
-/// patches of old snow.
+/// patches of old snow, as at the line itself.
 pub(crate) fn glacier_depth(depth: f64) -> f64 {
-    depth.max(-0.2)
+    depth.max(SnowLine::AT_LINE)
 }
 
 /// Surface for flat and moderate glacier ground before snow is laid on it.
@@ -1054,12 +1416,12 @@ mod tests {
 
     #[test]
     fn snow_sticks_to_flat_ground_and_hollows_not_cliffs() {
-        let flat = snow_cover(1.5, 1.0, || 0.0, 0.0, 3, 4);
+        let flat = snow_cover(1.5, 1.0, || 0.0, 0.0, 1.0, 3, 4);
         assert_eq!(flat, Snow::Block);
         let mut cliff_blocks = 0;
         for x in 0..64 {
             for z in 0..64 {
-                if snow_cover(1.5, 12.0, || 0.0, 1.0, x, z) == Snow::Block {
+                if snow_cover(1.5, 12.0, || 0.0, 1.0, 1.0, x, z) == Snow::Block {
                     cliff_blocks += 1;
                 }
             }
@@ -1069,7 +1431,7 @@ mod tests {
             "a sheer face never carries full snow cover"
         );
         // Far below the line nothing settles, whatever the shape.
-        assert_eq!(snow_cover(-2.0, 0.0, || 2.0, 1.0, 0, 0), Snow::None);
+        assert_eq!(snow_cover(-2.0, 0.0, || 2.0, 1.0, 1.0, 0, 0), Snow::None);
     }
 
     #[test]
@@ -1077,7 +1439,7 @@ mod tests {
         for x in 0..96 {
             for z in 0..96 {
                 assert_eq!(
-                    snow_cover(SNOW_MIN_DEPTH, 0.0, || 2.0, 1.0, x, z),
+                    snow_cover(SNOW_MIN_DEPTH, 0.0, || 2.0, 1.0, 1.0, x, z),
                     Snow::None
                 );
             }
@@ -1089,7 +1451,7 @@ mod tests {
         let covered = |shade: f64| {
             (0..64)
                 .flat_map(|x| (0..64).map(move |z| (x, z)))
-                .filter(|&(x, z)| snow_cover(0.2, 4.0, || 0.0, shade, x, z) != Snow::None)
+                .filter(|&(x, z)| snow_cover(0.2, 4.0, || 0.0, shade, 1.0, x, z) != Snow::None)
                 .count()
         };
         assert!(covered(1.0) > covered(0.0) && covered(0.0) > covered(-1.0));
@@ -1129,12 +1491,12 @@ mod tests {
             reads.set(reads.get() + 1);
             2.0
         };
-        assert_eq!(snow_cover(2.5, 0.0, hollow, 0.0, 0, 0), Snow::Block);
-        assert_eq!(snow_cover(-1.4, 12.0, hollow, 0.0, 0, 0), Snow::None);
+        assert_eq!(snow_cover(2.5, 0.0, hollow, 0.0, 1.0, 0, 0), Snow::Block);
+        assert_eq!(snow_cover(-1.4, 12.0, hollow, 0.0, 1.0, 0, 0), Snow::None);
         assert_eq!(reads.get(), 0);
         for x in 0..64 {
-            let lazy = snow_cover(0.3, 2.0, hollow, 0.0, x, 0);
-            let eager = snow_cover(0.3, 2.0, || 2.0, 0.0, x, 0);
+            let lazy = snow_cover(0.3, 2.0, hollow, 0.0, 1.0, x, 0);
+            let eager = snow_cover(0.3, 2.0, || 2.0, 0.0, 1.0, x, 0);
             assert_eq!(lazy, eager);
         }
     }
@@ -1182,14 +1544,55 @@ mod tests {
     }
 
     #[test]
+    fn snow_thickens_from_the_line_to_full_cover_and_thins_into_drifts_below() {
+        // Half a block a metre: the line at y 100, full cover 700 m (350 blocks) higher.
+        let line = SnowLine {
+            threshold_y: 100,
+            blocks_per_meter: 0.5,
+            relief: None,
+            affine: None,
+            pole: (0.0, 0.0),
+        };
+        for x in 0..64 {
+            let at = |y| line.depth(x, 7, y);
+            assert!((at(100) - SnowLine::AT_LINE).abs() <= 0.15);
+            assert!((at(450) - SnowLine::FULL).abs() <= 0.15);
+            assert!(at(275) > at(100) && at(450) > at(275));
+            assert!(at(100 - 250) < -0.75);
+            assert!(at(100 - 450) < SNOW_MIN_DEPTH);
+            assert!(at(5000) <= SnowLine::MAX_DEPTH);
+        }
+    }
+
+    #[test]
+    fn big_mountains_shed_more_snow_off_steep_ground() {
+        let covered = |steep: f64| {
+            (0..64)
+                .flat_map(|x| (0..64).map(move |z| (x, z)))
+                .filter(|&(x, z)| snow_cover(1.8, 7.0, || 0.0, 0.0, steep, x, z) == Snow::Block)
+                .count()
+        };
+        assert!(
+            covered(1.25) * 4 < covered(1.0) * 3,
+            "{} {}",
+            covered(1.25),
+            covered(1.0)
+        );
+        // Gentle ground keeps its snow however big the mountain.
+        assert_eq!(snow_cover(1.0, 1.0, || 0.0, 0.0, 1.3, 0, 0), Snow::Block);
+    }
+
+    #[test]
     fn a_disabled_snow_line_never_snows() {
         let line = SnowLine {
             threshold_y: i32::MAX,
-            band_blocks: 10.0,
+            blocks_per_meter: 1.0,
+            relief: None,
+            affine: None,
             pole: (0.0, -1.0),
         };
         assert_eq!(
-            snow_cover(line.depth(0, 0, 5000), 0.0, || 2.0, 1.0, 0, 0),
+            snow_cover(line.depth(0, 0, 5000), 0.0, || 2.0, 1.0, 1.0, 0, 0),
             Snow::None
         );
     }

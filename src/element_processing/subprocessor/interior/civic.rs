@@ -3,8 +3,9 @@
 use super::canvas::{bed, mix, pick, seat, top_slab, Canvas, Frame};
 use super::commerce::eatery;
 use super::finish::{lay, Floor};
-use super::uses::Eatery;
-use super::{book_shelf, chest, entry_u, plant, table_set, FloorCtx};
+use super::regional_civic;
+use super::uses::{Eatery, Use};
+use super::{book_shelf, chest, entry_u, plant, regional_public, table_set, FloorCtx};
 use crate::block_definitions::*;
 use crate::element_processing::subprocessor::buildings_loot::LootTheme;
 
@@ -17,12 +18,33 @@ fn sideways_frame(c: &Canvas, zone: u16) -> Option<Frame> {
     }
 }
 
+/// Depth of the rooms along the corridor of a public building, where its use has one.
+pub(super) fn room_depth(use_: Use, floor: usize) -> Option<i32> {
+    match use_ {
+        Use::School => Some(6),
+        Use::Clinic => Some(4),
+        Use::Hospital if floor == 0 => Some(4),
+        Use::Hospital => Some(5),
+        Use::Hotel if floor > 0 => Some(5),
+        _ => None,
+    }
+}
+
 pub(super) fn school(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
-    match c.split_corridor(zone, 8, 6) {
+    let regional = ctx.look.is_some();
+    let size = (if regional { 9 } else { 8 }, 6);
+    match regional_civic::split(c, zone, Use::School, ctx, size) {
         Some(split) => {
             corridor_benches(c, split.hall, ctx);
-            for room in split.rooms {
-                classroom(c, room, ctx);
+            if regional {
+                regional_civic::pegs(c, split.hall);
+            }
+            for (i, &room) in split.rooms.iter().enumerate() {
+                if regional && i == 0 && ctx.floor == 0 && split.rooms.len() > 3 {
+                    regional_civic::staff_room(c, room, ctx);
+                } else {
+                    classroom(c, room, ctx);
+                }
             }
         }
         None => classroom(c, zone, ctx),
@@ -66,8 +88,11 @@ fn classroom(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
     c.put_with(sx, 1, sz, seat(ctx.wood.stairs, f.back()));
     let (lx, lz) = f.world(mid + 2, 2);
     c.put_with(lx, 1, lz, super::canvas::facing_block(LECTERN, f.back()));
-    // Pupils: desk rows with chairs behind them, an aisle every third column.
     let mut v = 4;
+    if regional_public::pupils(c, zone, &f, ctx) {
+        v = f.depth;
+    }
+    // Pupils: desk rows with chairs behind them, an aisle every third column.
     while v + 1 < f.depth - 1 {
         for u in 1..f.width - 1 {
             if u % 3 == 0 {
@@ -190,7 +215,7 @@ pub(super) fn library(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
 }
 
 pub(super) fn clinic(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
-    match c.split_corridor(zone, 5, 4) {
+    match regional_civic::split(c, zone, Use::Clinic, ctx, (5, 4)) {
         Some(split) => {
             reception(c, split.hall, ctx);
             for room in split.rooms {
@@ -274,7 +299,12 @@ pub(super) fn hospital(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
     if ctx.floor == 0 && ctx.floors > 1 {
         return clinic(c, zone, ctx);
     }
-    match c.split_corridor(zone, 7, 5) {
+    let ward = if ctx.look.is_some() {
+        regional_civic::ward
+    } else {
+        ward
+    };
+    match regional_civic::split(c, zone, Use::Hospital, ctx, (7, 5)) {
         Some(split) => {
             corridor_benches(c, split.hall, ctx);
             for room in split.rooms {

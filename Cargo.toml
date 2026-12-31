@@ -1,6 +1,6 @@
 [package]
 name = "arnis"
-version = "3.6.0"
+version = "3.7.0-beta.2"
 edition = "2021"
 # Cargo only auto-detects a root build.rs, so the moved path has to be declared.
 build = "src/build.rs"
@@ -14,16 +14,26 @@ readme = "README.md"
 lto = "thin"
 overflow-checks = true
 
+# twox-hash 2.1.2 adds the input length with a plain + (xxhash32.rs:298); with overflow checks on it panics on some region data.
+[profile.release.package.twox-hash]
+overflow-checks = false
+
+[lib]
+name = "arnis_lib"
+path = "src/lib.rs"
+
 [features]
 default = ["gui"]
 gui = ["tauri", "tauri-plugin-log", "tauri-plugin-shell", "tokio", "rfd", "tauri-build", "trash", "webkit2gtk"]
 
 [build-dependencies]
+sha2 = "0.10"
 # The explicit `features = []` on tauri and tauri-build keeps `cargo tauri build` from rewriting them, which marked Linux release hashes -dirty.
 tauri-build = { version = "2", optional = true, features = [] }
 zstd = "0.13"
 
 [dependencies]
+tempfile = "3.26.0"
 base64 = "0.22.1"
 bytes = "1"
 byteorder = "1.5"
@@ -50,7 +60,6 @@ osmpbf = { version = "0.3.8", default-features = false }
 rand = { version = "0.10.5", features = ["std", "std_rng", "chacha"] }
 rayon = "1.10.0"
 reqwest = { version = "0.13.1", features = ["blocking", "json", "query", "gzip"] }
-rfd = { version = "0.17.2", optional = true }
 semver = "1.0.27"
 parquet = { version = "59", default-features = false, features = ["snap", "zstd"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -62,17 +71,19 @@ tauri = { version = "2", optional = true, features = [] }
 tauri-plugin-log = { version = "2.6.0", optional = true }
 tauri-plugin-shell = { version = "2", optional = true }
 tokio = { version = "1.48.0", features = ["full"], optional = true }
-trash = { version = "5.3.0", optional = true }
 twox-hash = { version = "2.1.4", default-features = false, features = ["xxhash32"] }
 nbtx = { git = "https://github.com/louis-e/nbtx", rev = "551c38ac74f2e68a07d3dbdd354faac0c0ac966e" }
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 rusty-leveldb = { git = "https://github.com/louis-e/leveldb-rs", rev = "6cd88082d25fc3ad73c955d4ffda039ae0f28205" }
 rusqlite = { version = "0.40", features = ["bundled"] }
 zstd = "0.13"
+xz2 = { version = "0.1.7", features = ["static"] }
 quick-xml = "0.42.0"
 laz = { version = "0.14.0", features = ["parallel"] }
 weezl = "0.2"
 smallbitvec = "2.6.1"
+# ARNIS_GPU_CAVES=1: noise caves on the GPU (Vulkan compute, f64) with CPU fallback (src/caves/gpu.rs)
+pollster = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
@@ -80,12 +91,20 @@ windows = { version = "0.62.0", features = ["Win32_Foundation", "Win32_Security"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Phones have neither native file dialogs nor a trash.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+rfd = { version = "0.17.2", optional = true }
+trash = { version = "5.3.0", optional = true }
+
+# Android: certificates built into the app, so no Java-side verifier has to be wired up.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"
+
 # The version Tauri's webview uses, to watch its web process.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2", features = ["v2_20"], optional = true }
 
 [dev-dependencies]
-tempfile = "3.26.0"
 
 [[example]]
 name = "refresh_wikidata_index"

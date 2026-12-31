@@ -65,7 +65,7 @@ impl Loggia {
 
 /// Whether the storey of row `h` carries a recessed band: an upper one whose opening no wall top or top band closes.
 pub(super) fn band_storey(config: &BuildingConfig, h: i32) -> bool {
-    let top = config.start_y_offset + config.building_height;
+    let top = config.end_row();
     let band = config.top_band.map_or(0, |(_, rows)| rows);
     let lintel = h - config.floor_row(h) + config.floor_cycle;
     h > config.ground_floor_top() && lintel <= top && lintel - 1 <= top - band
@@ -106,7 +106,7 @@ pub(super) fn pick(config: &BuildingConfig, inp: &KitInputs) -> FacadeKit {
 
 /// Storeys of the wall, the ground floor counted.
 fn storeys(config: &BuildingConfig) -> i32 {
-    (config.building_height - config.grammar_anchor()) / config.floor_cycle.max(1)
+    config.storeys()
 }
 
 /// Outward normal of the walls that run longest, party walls left out: a

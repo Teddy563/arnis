@@ -156,6 +156,16 @@ impl TerrainHints {
             )
         };
         tall_structures.extend_from_slice(&overture.tall_structures);
+        let ours = overture.heights.hints(data, &overture.hints);
+        if ours.len() > 0 {
+            tall_structures.extend(tall_structures_in(
+                data,
+                args.scale,
+                args.buildings,
+                Some(&ours),
+                replaced,
+            ));
+        }
         Self {
             tall_structures,
             ..Self::default()
@@ -165,7 +175,9 @@ impl TerrainHints {
     /// Whether `from_overture` follows `from_osm`: Overture's building heights count as much
     /// as OSM's.
     pub fn wants_overture(args: &crate::args::Args) -> bool {
-        args.buildings && args.overture && wants_structures(args)
+        args.buildings
+            && (args.overture || crate::open_heights::wanted(args).is_some())
+            && wants_structures(args)
     }
 }
 
@@ -1659,9 +1671,9 @@ mod tests {
             r#"{"elements": [
                 {"type": "node", "id": 1, "lat": 1.1, "lon": 2.1},
                 {"type": "node", "id": 2, "lat": 1.2, "lon": 2.2},
-                {"type": "way", "id": 3, "nodes": [1,2], "tags": {"building": "yes", "wikidata": "Q35525"}},
-                {"type": "node", "id": 4, "lat": 1.3, "lon": 2.3, "tags": {"historic": "monument", "wikidata": "Q9202"}},
-                {"type": "node", "id": 5, "lat": 1.4, "lon": 2.4, "tags": {"building": "yes", "wikidata": "Q35525"}}
+                {"type": "way", "id": 3, "nodes": [1,2], "tags": {"building": "yes", "wikidata": "Q866535"}},
+                {"type": "node", "id": 4, "lat": 1.3, "lon": 2.3, "tags": {"historic": "monument", "wikidata": "Q866535"}},
+                {"type": "node", "id": 5, "lat": 1.4, "lon": 2.4, "tags": {"building": "yes", "wikidata": "Q866535"}}
             ]}"#,
         )
         .unwrap();

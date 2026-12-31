@@ -107,8 +107,13 @@ pub(crate) fn is_absurd_measure(key: &str, value: &str) -> bool {
 }
 
 fn filter_tags(mut tags: HashMap<String, String>) -> HashMap<String, String> {
+    if crate::mini_earth::on() {
+        crate::mini_earth::pick_name(&mut tags, crate::mini_earth::names());
+    }
     // start_date is otherwise filtered, but on buildings the construction year picks the facade style.
     let keep_start_date = tags.contains_key("building") || tags.contains_key("building:part");
+    // And an old bridge's year says it stands on arches.
+    let keep_bridge_year = tags.contains_key("bridge");
     // Road and town signs letter the English name where their fonts lack the local script.
     let keep_english = tags.contains_key("highway")
         || tags.contains_key("place")
@@ -118,7 +123,7 @@ fn filter_tags(mut tags: HashMap<String, String>) -> HashMap<String, String> {
             return false;
         }
         if k == "start_date" {
-            return keep_start_date;
+            return keep_start_date || keep_bridge_year;
         }
         if k == "name:en" {
             return keep_english;
@@ -315,6 +320,52 @@ fn blocks_inside(nodes: &[ProcessedNode]) -> f64 {
     twice.unsigned_abs() as f64 / 2.0
 }
 
+/// How many blocks an area covers as mapped, set where the run holds only part of it, so that
+/// neighbouring runs draw overlapping areas in one order; water goes by [`river_area`].
+/// Only with the regional style.
+pub(crate) const WHOLE_AREA_TAG: &str = "arnis:whole_area";
+
+/// [`WHOLE_AREA_TAG`] for a relation the area cuts. One whose ways did not all arrive, as
+/// happens to the largest, comes after every other: which ways are missing differs by run.
+fn whole_relation_area(
+    element: &OsmElement,
+    roles: &[Option<ProcessedMemberRole>],
+    ways_map: &IdMap<Arc<ProcessedWay>>,
+    clip_bbox: &XZBBox,
+) -> Option<(String, String)> {
+    let ways = || element.members.iter().filter(|m| m.r#type == "way");
+    let all_here = ways().all(|m| ways_map.contains_key(&m.r#ref));
+    let mut nodes = ways()
+        .filter_map(|m| ways_map.get(&m.r#ref))
+        .flat_map(|w| &w.nodes);
+    if all_here && nodes.all(|n| clip_bbox.contains(&XZPoint::new(n.x, n.z))) {
+        return None;
+    }
+    let mut area = f64::INFINITY;
+    if all_here {
+        let rings = whole_area_rings(element.id, &element.members, roles, ways_map);
+        let sum = |role: ProcessedMemberRole| -> f64 {
+            let rings = rings.iter().filter(|m| m.role == role);
+            rings.map(|m| blocks_inside(&m.way.nodes)).sum()
+        };
+        let outer = sum(ProcessedMemberRole::Outer);
+        let net = outer - sum(ProcessedMemberRole::Inner);
+        area = if net > 0.0 { net } else { outer };
+    }
+    Some((WHOLE_AREA_TAG.to_string(), area.to_string()))
+}
+
+/// The area of a water ring, or of a square as wide as it where that is less: a river must not
+/// go under a park across it because the river is long.
+fn river_area(nodes: &[ProcessedNode]) -> f64 {
+    let ends = nodes.iter().zip(nodes.iter().cycle().skip(1));
+    let round: f64 = ends
+        .map(|(a, b)| f64::from(a.x - b.x).hypot(f64::from(a.z - b.z)))
+        .sum();
+    let area = blocks_inside(nodes);
+    (4.0 * area / round.max(1.0)).powi(2).min(area)
+}
+
 /// The piste tags each member way of a `route=piste` relation takes where it has none.
 fn piste_route_tags(relations: &[OsmElement]) -> IdMap<Vec<(String, String)>> {
     let mut out: IdMap<Vec<(String, String)>> = IdMap::default();
@@ -413,6 +464,26 @@ struct SavedBounds {
 }
 
 impl OsmData {
+    /// The lines of the ways above ground whose tag `key` is `value`, as (lat, lon).
+    pub fn way_lines(&self, key: &str, value: &str) -> Vec<Vec<(f64, f64)>> {
+        let ways = self.elements.iter().filter(|e| {
+            e.r#type == "way"
+                && e.tags.as_ref().is_some_and(|t| {
+                    t.get(key).is_some_and(|v| v == value)
+                        && !crate::element_processing::waterways::is_underground_waterway(t)
+                })
+        });
+        let ways: Vec<&Vec<u64>> = ways.filter_map(|e| e.nodes.as_ref()).collect();
+        let wanted: IdSet = ways.iter().flat_map(|w| w.iter().copied()).collect();
+        let points = self.elements.iter().filter(|e| wanted.contains(&e.id));
+        let at: IdMap<(f64, f64)> = points
+            .filter_map(|e| Some((e.id, (e.lat?, e.lon?))))
+            .collect();
+        ways.into_iter()
+            .map(|w| w.iter().filter_map(|n| at.get(n).copied()).collect())
+            .collect()
+    }
+
     /// Returns true if there are no elements in the OSM data
     pub fn is_empty(&self) -> bool {
         self.elements.is_empty()
@@ -1572,6 +1643,9 @@ pub fn parse_osm_data(
     let is_listed = |kind: &str, id: u64| listed.as_ref().is_some_and(|l| l(kind, id));
     let mut whole_listed: Vec<ProcessedElement> = Vec::new();
 
+    let mut street_places =
+        crate::element_processing::regional_streets::Places::new(projection, &bbox, &xzbbox);
+
     // First pass: store all nodes with Minecraft coordinates and process nodes with tags
     for element in data.nodes {
         // Overpass emits elements again per matching relation; keep the first copy only.
@@ -1596,6 +1670,10 @@ pub fn parse_osm_data(
             nodes_map.insert(element.id, processed.clone());
             if !processed.tags.is_empty() && is_listed("node", element.id) {
                 whole_listed.push(ProcessedElement::Node(processed.clone()));
+            }
+
+            if let Some(places) = &mut street_places {
+                places.node(&processed);
             }
 
             // Only add tagged nodes to processed_elements if they're within or near the bbox
@@ -1656,9 +1734,21 @@ pub fn parse_osm_data(
                 tags.entry(k.clone()).or_insert_with(|| v.clone());
             }
         }
+        if let Some(places) = &mut street_places {
+            places.way(&mut tags, element.id, &nodes);
+        }
         mark_grounds_area(&mut tags, || (vec![nodes.clone()], Vec::new()));
         if let Some(top) = parts_tops.get(&element.id) {
             tags.insert(PARTS_TOP_TAG.to_string(), top.clone());
+        }
+
+        if projection.whole_areas && is_filled_area_relation(&tags) {
+            let cut = |n: &ProcessedNode| !clip_bbox.contains(&XZPoint::new(n.x, n.z));
+            let water = is_water_element(&tags);
+            if water || nodes.iter().any(cut) {
+                let area = if water { river_area } else { blocks_inside };
+                tags.insert(WHOLE_AREA_TAG.to_string(), area(&nodes).to_string());
+            }
         }
 
         let closed = nodes.len() >= 4 && nodes.first().map(|n| n.id) == nodes.last().map(|n| n.id);
@@ -1715,6 +1805,11 @@ pub fn parse_osm_data(
             }));
         }
 
+        // Cut at another place in each area, a tunnel's cells would run a block beside the
+        // ones its levels were planned for.
+        let whole_tunnel =
+            projection.clip_pad > 0 && crate::element_processing::railways::is_rail_tunnel(&tags);
+
         // Store unclipped way for relation assembly (clipping happens after ring merging)
         let (tags, mut clipped_nodes) = if relation_way_ids.contains(&element.id) {
             let way = Arc::new(ProcessedWay {
@@ -1723,11 +1818,15 @@ pub fn parse_osm_data(
                 nodes,
             });
             ways_map.insert(element.id, Arc::clone(&way));
-            let kept = piste_kept.unwrap_or_else(|| clip_way_to_bbox(&way.nodes, &clip_bbox));
+            let kept = piste_kept.unwrap_or_else(|| match whole_tunnel {
+                true => way.nodes.clone(),
+                false => clip_way_to_bbox(&way.nodes, &clip_bbox),
+            });
             (way.tags.clone(), kept)
         } else {
             match piste_kept {
                 Some(kept) => (tags, kept),
+                None if whole_tunnel => (tags, nodes),
                 None => (tags, clip_way_to_bbox_owned(nodes, &clip_bbox)),
             }
         };
@@ -1841,6 +1940,13 @@ pub fn parse_osm_data(
             (outer, inner)
         });
         let tags = &tags;
+        if let Some(places) = &mut street_places {
+            let ways = element
+                .members
+                .iter()
+                .filter_map(|m| ways_map.get(&m.r#ref));
+            places.relation(tags, ways.map(|w| w.nodes.as_slice()));
+        }
 
         // Process multipolygons and building relations
         let relation_type = tags.get("type").map(|x: &String| x.as_str());
@@ -1861,6 +1967,12 @@ pub fn parse_osm_data(
             relation_type == Some("building"),
             is_building_relation,
         );
+
+        let whole_area = || {
+            (projection.whole_areas && !keep_unclipped && is_filled_area_relation(tags))
+                .then(|| whole_relation_area(&element, &roles, &ways_map, &clip_bbox))
+                .flatten()
+        };
 
         // Natural, landuse and leisure areas are filled one outer member at a time. A ring
         // split over several ways closes only once they are joined, and clipping each way
@@ -1892,6 +2004,7 @@ pub fn parse_osm_data(
                     &ways_map,
                 ));
                 let mut tags = tags.clone();
+                tags.extend(whole_area());
                 if projection.model_footprints && crate::models_3d::may_replace(&tags) {
                     let whole = whole_area_rings(element.id, &element.members, &roles, &ways_map);
                     tags.extend(crate::models_3d::footprint_tag(
@@ -1987,6 +2100,7 @@ pub fn parse_osm_data(
                 &ways_map,
             ));
             let mut tags = tags.clone();
+            tags.extend(whole_area());
             // The members of a cut building keep only what the area holds of them.
             let cut_building = !keep_unclipped
                 && crate::models_3d::may_be_hidden(&tags)
@@ -2055,6 +2169,10 @@ pub fn parse_osm_data(
             };
             tags.insert(part_of.to_string(), keys.clone());
         }
+    }
+
+    if let Some(places) = street_places {
+        places.finish(&mut processed_elements, &xzbbox);
     }
 
     emit_gui_progress_update(18.5, "");
@@ -3123,6 +3241,9 @@ fn spatial_part_suppression<E: Borrow<OsmElement>>(
     part_group: &mut PartGroups,
     relation_parts: &mut RelationPartGroups,
 ) -> OutlineSuppression {
+    // A building relation often names its outline and few of its parts or none, and the outline
+    // would then lay its floors through all of them.
+    let styled = crate::element_processing::regional_streets::on();
     let is_part = |tags: &HashMap<String, String>| {
         tags.get("building:part")
             .is_some_and(|v| !v.eq_ignore_ascii_case("no"))
@@ -3187,7 +3308,7 @@ fn spatial_part_suppression<E: Borrow<OsmElement>>(
             member_nodes.insert(w.id, ns);
             needed_nodes.extend(ns.iter().copied());
         }
-        if relation_ways.contains(&w.id) {
+        if relation_ways.contains(&w.id) && !styled {
             continue;
         }
         let (Some(tags), Some(ns)) = (&w.tags, &w.nodes) else {
@@ -3360,7 +3481,7 @@ fn spatial_part_suppression<E: Borrow<OsmElement>>(
                 covered.entry(gi).or_default().push(r);
             }
         }
-        if let Some(gi) = best {
+        if let Some(gi) = best.filter(|_| !relation_ways.contains(&pid)) {
             // prefer the outline's style, fall back to the part's own tags
             let own = way_hint.get(&pid).copied().unwrap_or(StyleHint::None);
             part_group.insert(pid, seed_of(gi, own));
@@ -4422,6 +4543,18 @@ pub fn sort_by_priority(elements: &mut [ProcessedElement]) {
 
 #[cfg(test)]
 mod outline_suppression_tests {
+    #[test]
+    fn a_bridge_keeps_its_year() {
+        let tags = |k: &str| {
+            [(k, "yes"), ("start_date", "1146")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert!(super::filter_tags(tags("bridge")).contains_key("start_date"));
+        assert!(!super::filter_tags(tags("highway")).contains_key("start_date"));
+    }
+
     use super::*;
 
     fn node(id: u64, lat: f64, lon: f64) -> OsmElement {
@@ -6461,7 +6594,7 @@ mod osm_xml_tests {
   <way id="40"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
     <tag k="landuse" v="farmland"/></way>
   <way id="41"><nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/>
-    <tag k="building" v="yes"/><tag k="wikidata" v="Q35525"/></way>
+    <tag k="building" v="yes"/><tag k="wikidata" v="Q1000623"/></way>
   <node id="11" lat="48.0030" lon="10.9950"/>
   <node id="12" lat="48.0030" lon="11.0050"/>
   <node id="13" lat="48.0045" lon="11.0052"/>
@@ -6509,6 +6642,7 @@ mod osm_xml_tests {
             scale: 1.0,
             clip_pad: crate::one_world::CLIP_PAD_BLOCKS,
             model_footprints: true,
+            whole_areas: false,
         };
         let area = |bbox: LLBBox| parse_osm_data(parse(ACROSS_THE_SEAM).0, bbox, false, &spec).0;
         let west = area(LLBBox::new(47.995, 10.99, 48.005, 11.0).unwrap());
@@ -6627,7 +6761,7 @@ mod osm_xml_tests {
   <relation id="20">
     <member type="way" ref="10" role="outline"/>
     <member type="way" ref="11" role="outline"/>
-    <tag k="type" v="building"/><tag k="building" v="yes"/><tag k="wikidata" v="Q35525"/>
+    <tag k="type" v="building"/><tag k="building" v="yes"/><tag k="wikidata" v="Q866535"/>
   </relation>
   <node id="31" lat="47.9995" lon="10.9985"/>
   <node id="32" lat="47.9995" lon="11.0035"/>
@@ -6648,6 +6782,7 @@ mod osm_xml_tests {
             scale: 1.0,
             clip_pad: crate::one_world::CLIP_PAD_BLOCKS,
             model_footprints: true,
+            whole_areas: false,
         };
         for (west, east) in [(10.99, 11.0), (11.0, 11.01)] {
             let bbox = LLBBox::new(47.995, west, 48.005, east).unwrap();
@@ -6659,6 +6794,89 @@ mod osm_xml_tests {
             let found = crate::models_3d::wikidata::prescan_stubbed(&elements, &HashSet::new());
             assert_eq!(found.suppressed_ids, [("relation", 20), ("way", 12)].into());
         }
+    }
+
+    // A wood that reaches past the half job stays the larger one there, as a way and as a
+    // relation; one whose ring lacks a way comes last. A river stays above a park smaller than
+    // all of it. Without the regional style the cut counts.
+    #[test]
+    fn a_cut_area_keeps_its_place_in_the_drawing_order() {
+        const WOODS: &str = r#"<osm version="0.6">
+  <node id="1" lat="47.9990" lon="10.9920"/><node id="2" lat="47.9990" lon="10.9990"/>
+  <node id="3" lat="48.0010" lon="10.9990"/><node id="4" lat="48.0010" lon="10.9920"/>
+  <node id="5" lat="47.9985" lon="10.9980"/><node id="6" lat="47.9985" lon="11.0090"/>
+  <node id="7" lat="48.0015" lon="11.0090"/><node id="8" lat="48.0015" lon="10.9980"/>
+  <node id="21" lat="48.0002" lon="10.9925"/><node id="22" lat="48.0002" lon="11.0095"/>
+  <node id="23" lat="48.0004" lon="11.0095"/><node id="24" lat="48.0004" lon="10.9925"/>
+  <node id="25" lat="47.9997" lon="10.9930"/><node id="26" lat="47.9997" lon="10.9950"/>
+  <node id="27" lat="48.0007" lon="10.9950"/><node id="28" lat="48.0007" lon="10.9930"/>
+  <way id="12"><nd ref="5"/><nd ref="6"/><nd ref="7"/></way>
+  <way id="13"><nd ref="7"/><nd ref="8"/><nd ref="5"/></way>
+  <way id="40"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+    <tag k="natural" v="wood"/></way>
+  <way id="41"><nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/>
+    <tag k="natural" v="wood"/></way>
+  <way id="43"><nd ref="21"/><nd ref="22"/><nd ref="23"/><nd ref="24"/><nd ref="21"/>
+    <tag k="natural" v="water"/></way>
+  <way id="42"><nd ref="25"/><nd ref="26"/><nd ref="27"/><nd ref="28"/><nd ref="25"/>
+    <tag k="leisure" v="park"/></way>
+  <relation id="50"><member type="way" ref="12" role="outer"/>
+    <member type="way" ref="13" role="outer"/>
+    <tag k="type" v="multipolygon"/><tag k="natural" v="wood"/></relation>
+  <relation id="45"><member type="way" ref="40" role="outer"/>
+    <member type="way" ref="99" role="outer"/>
+    <tag k="type" v="multipolygon"/><tag k="natural" v="scrub"/></relation>
+</osm>"#;
+        let order = |east: f64, whole_areas: bool| -> Vec<u64> {
+            let spec = crate::projection::ProjectionSpec {
+                kind: crate::projection::ProjectionKind::WebMercator,
+                origin: Some((48.0, 11.0)),
+                scale: 1.0,
+                clip_pad: crate::one_world::CLIP_PAD_BLOCKS,
+                model_footprints: false,
+                whole_areas,
+            };
+            let bbox = LLBBox::new(47.995, 10.99, 48.005, east).unwrap();
+            let mut elements = parse_osm_data(parse(WOODS).0, bbox, false, &spec).0;
+            sort_by_priority(&mut elements);
+            crate::data_processing::sort_ground_fill_areas(&mut elements);
+            elements
+                .iter()
+                .map(|e| e.id())
+                .filter(|&id| id >= 40)
+                .collect()
+        };
+        assert_eq!(
+            order(11.01, true),
+            [43, 42, 40, 41, 50, 45],
+            "the whole job"
+        );
+        assert_eq!(
+            order(11.0, true),
+            [43, 42, 40, 41, 50, 45],
+            "its western half"
+        );
+        assert_eq!(order(11.0, false)[2..4], [41, 50], "by what the half holds");
+        // A round basin keeps its own area: its statue stands on it because of that.
+        let corners = [
+            (0, 4),
+            (4, 0),
+            (8, 0),
+            (12, 4),
+            (12, 8),
+            (8, 12),
+            (4, 12),
+            (0, 8),
+            (0, 4),
+        ];
+        let node = |&(x, z)| ProcessedNode {
+            id: 1,
+            tags: HashMap::new().into(),
+            x,
+            z,
+        };
+        let basin: Vec<ProcessedNode> = corners.iter().map(node).collect();
+        assert_eq!(river_area(&basin), blocks_inside(&basin));
     }
 
     /// Id, corners as (lat, lon) in hundred-thousandths of a degree, and tags.
@@ -6696,6 +6914,7 @@ mod osm_xml_tests {
                 0
             },
             model_footprints: one_world,
+            whole_areas: false,
         };
         let elements = parse_osm_data(data, bbox, false, &spec).0;
         let found = crate::models_3d::wikidata::prescan_stubbed(&elements, &HashSet::new());
@@ -6716,7 +6935,7 @@ mod osm_xml_tests {
                 (lat + 50, lon),
             ]
         };
-        let landmark = r#"<tag k="building" v="yes"/><tag k="wikidata" v="Q35525"/>"#;
+        let landmark = r#"<tag k="building" v="yes"/><tag k="wikidata" v="Q866535"/>"#;
         let ways: [MappedWay; 4] = [
             (1, &turned, landmark),
             (2, &over(110, 110), PART_TAG),
@@ -6742,7 +6961,7 @@ mod osm_xml_tests {
             (
                 1,
                 &[(200, -115), (300, -10), (200, 100), (100, -10)],
-                r#"<tag k="building" v="yes"/><tag k="wikidata" v="Q35525"/>"#,
+                r#"<tag k="building" v="yes"/><tag k="wikidata" v="Q866535"/>"#,
             ),
             (
                 2,

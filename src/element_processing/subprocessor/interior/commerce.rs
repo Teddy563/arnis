@@ -6,9 +6,10 @@ use super::uses::{Eatery, Goods};
 use super::{book_shelf, chest, entry_u, plant, table_set, FloorCtx};
 use crate::block_definitions::*;
 use crate::element_processing::subprocessor::buildings_loot::LootTheme;
+use crate::regional_style::{Age, Regional};
 
 /// Full blocks that read as stocked shelving.
-fn stock(goods: Goods) -> &'static [Block] {
+pub(super) fn stock(goods: Goods) -> &'static [Block] {
     match goods {
         Goods::General => &[BARREL, BARREL, HAY_BALE, PUMPKIN, COMPOSTER],
         Goods::Bakery => &[HAY_BALE, BARREL, HAY_BALE, BROWN_TERRACOTTA],
@@ -57,7 +58,7 @@ fn stock(goods: Goods) -> &'static [Block] {
 }
 
 /// Small things set out on counters and display tables.
-fn wares(goods: Goods) -> &'static [Block] {
+pub(super) fn wares(goods: Goods) -> &'static [Block] {
     match goods {
         Goods::Bakery => &[CAKE, CAKE, EMPTY_FLOWER_POT],
         Goods::Pharmacy => &[BREWING_STAND, EMPTY_FLOWER_POT],
@@ -76,7 +77,7 @@ fn wares(goods: Goods) -> &'static [Block] {
     }
 }
 
-fn counter_block(goods: Goods, ctx: &FloorCtx) -> Block {
+pub(super) fn counter_block(goods: Goods, ctx: &FloorCtx) -> Block {
     match goods {
         Goods::Pharmacy | Goods::Jewelry | Goods::Salon => QUARTZ_BLOCK,
         Goods::Butcher => WHITE_CONCRETE,
@@ -461,7 +462,25 @@ fn furnish_kitchen(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
     lay(c, zone, Floor::Checker(WHITE_CONCRETE, LIGHT_GRAY_CONCRETE));
 }
 
+/// Depth of the office rooms along a corridor, which offices had before open floors came.
+pub(super) fn cellular(look: &Regional, floor: usize) -> Option<i32> {
+    (floor > 0 && look.age != Age::Since1990).then_some(5)
+}
+
 pub(super) fn office(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
+    let deep = ctx.look.and_then(|look| cellular(&look, ctx.floor));
+    if let Some(split) = deep.and_then(|deep| c.split_corridor(zone, 8, deep)) {
+        for room in split.rooms {
+            c.focus(room);
+            office_floor(c, room, ctx);
+        }
+        c.focus(zone);
+        return;
+    }
+    office_floor(c, zone, ctx);
+}
+
+fn office_floor(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
     let Some(f) = c.frame(zone) else {
         return;
     };

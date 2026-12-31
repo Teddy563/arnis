@@ -42,7 +42,7 @@ pub fn maybe_place_tractor(editor: &mut WorldEditor, cells: &[(i32, i32)]) {
         return;
     }
     let (ax, az) = cells[(h % n as u64) as usize];
-    if editor.is_lc_water(ax, az) {
+    if editor.is_lc_water(ax, az) || editor.mini_snowed(ax, az) {
         return;
     }
     let rot = ((h >> 8) & 3) as u8;

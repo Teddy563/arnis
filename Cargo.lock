@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "arnis"
-version = "3.6.0"
+version = "3.7.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "byteorder",
@@ -174,6 +174,7 @@ dependencies = [
  "once_cell",
  "osmpbf",
  "parquet",
+ "pollster",
  "quick-xml 0.42.0",
  "rand 0.10.5",
  "rayon",
@@ -197,8 +198,10 @@ dependencies = [
  "trash",
  "twox-hash 2.1.5",
  "webkit2gtk",
+ "webpki-root-certs",
  "weezl 0.2.1",
  "windows 0.62.2",
+ "xz2",
  "zip",
  "zstd",
 ]
@@ -2866,6 +2869,17 @@ name = "lz4_flex"
 version = "0.11.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+
+[[package]]
+name = "lzma-sys"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fda04ab3764e6cde78b9974eec4f779acaba7c4e84b36eca3cf77c581b85d27"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+]
 
 [[package]]
 name = "markup5ever"
@@ -6857,6 +6871,15 @@ dependencies = [
  "libc",
  "once_cell",
  "pkg-config",
+]
+
+[[package]]
+name = "xz2"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "388c44dc09d76f1536602ead6d325eb532f5c122f17782bd57fb47baeeb767e2"
+dependencies = [
+ "lzma-sys",
 ]
 
 [[package]]

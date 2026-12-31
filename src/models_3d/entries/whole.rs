@@ -223,6 +223,7 @@ mod tests {
             scale: 1.0,
             clip_pad: crate::one_world::CLIP_PAD_BLOCKS,
             model_footprints: true,
+            whole_areas: false,
         };
         let bbox = LLBBox::new(47.9995, 10.9985, 48.0005, 11.0).unwrap();
         let data = || serde_json::from_str::<OsmData>(raw).unwrap();
@@ -264,6 +265,7 @@ mod tests {
                 scale: 1.0,
                 clip_pad: crate::one_world::CLIP_PAD_BLOCKS,
                 model_footprints,
+                whole_areas: false,
             };
             let data = serde_json::from_str::<OsmData>(raw).unwrap();
             let (elements, ..) = parse_osm_data(data, bbox, false, &spec);

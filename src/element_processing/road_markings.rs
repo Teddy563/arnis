@@ -8,9 +8,10 @@ use crate::clipping::is_invented_node_id;
 use crate::decals::region::SignRegion;
 use crate::element_processing::highways::{
     highway_block_range, in_road_stamp, in_side_stamp, lane_marking_count, path_core_candidate,
-    sidewalks_run_along, stamp_reach, stamps_square, surface_palette, wall_core,
+    sidewalks_run_along, stamp_reach, stamps_square, surface_palette, verge_core, wall_core,
 };
 use crate::element_processing::raceways::RacewayPaint;
+use crate::element_processing::street_room::narrowed;
 use crate::element_processing::traffic_lights::crossing_signalled;
 use crate::osm_parser::{ProcessedElement, ProcessedNode, ProcessedWay};
 use fnv::{FnvHashMap, FnvHashSet};
@@ -214,6 +215,8 @@ pub struct CarriagewayClip {
     /// The core a road with none of its own keeps where its sidewalks are mapped inside it,
     /// and the road's nodes and kerb reach, to ask that as the road does.
     path_core: Option<i32>,
+    /// `highways::verge_core` of a street that makes room for its walls.
+    verge_core: Option<i32>,
     road_nodes: Vec<(i32, i32)>,
     kerb: i32,
     /// Whether a verge may take back what the road gains past its core, as `cut_beside`.
@@ -248,6 +251,11 @@ impl CarriagewayClip {
             self.path_core
                 .filter(|&core| sidewalks_run_along(&self.road_nodes, core, self.kerb, &on_path))
         })
+    }
+
+    /// How far out sidewalks and verges leave the road alone, as `highways::verge_core`.
+    pub fn verge_core(&self, kept: i32) -> i32 {
+        self.verge_core.unwrap_or(kept)
     }
 
     /// Whether (x, z) lies in the road's stamp of half-width `core`.
@@ -741,6 +749,11 @@ impl RoadMarkingIndex {
         self.tagged_crossing_paint(&node.tags).flatten()
     }
 
+    /// Whether traffic keeps left on a road: by its own country where it carries one.
+    pub fn keeps_left(&self, way: &ProcessedWay) -> bool {
+        super::regional_streets::drives_on_left(&way.tags).unwrap_or(self.drives_on_left)
+    }
+
     #[cfg(test)]
     pub fn build(elements: &[ProcessedElement], scale: f64, region: SignRegion) -> Self {
         Self::build_with(elements, scale, region, region.drives_on_left(), true, true)
@@ -768,7 +781,7 @@ impl RoadMarkingIndex {
                 .flatten()
                 .unwrap_or(matches!(
                     region,
-                    SignRegion::Germanic | SignRegion::UkIreland
+                    SignRegion::Germanic | SignRegion::UkIreland | SignRegion::Ireland
                 )),
             raceways: RacewayPaint::build(elements, scale),
             ..Self::default()
@@ -939,6 +952,8 @@ impl RoadMarkingIndex {
                         half: road.half,
                         square: road.square,
                         core: wall_core(road.way, highway, scale),
+                        verge_core: narrowed(&road.way.tags)
+                            .map(|_| verge_core(road.way, highway, scale, None, |_, _| false)),
                         path_core,
                         road_nodes: if path_core.is_some() {
                             road.way.nodes.iter().map(|n| (n.x, n.z)).collect()
@@ -1323,7 +1338,7 @@ impl RoadMarkingIndex {
             }
             let side = if road.oneway != 0 {
                 0
-            } else if self.drives_on_left {
+            } else if self.keeps_left(road.way) {
                 c.dir
             } else {
                 -c.dir
@@ -1738,7 +1753,7 @@ impl RoadMarkingIndex {
                 // Approaching traffic keeps to its own side of the centreline.
                 let side = if road.oneway != 0 {
                     0
-                } else if self.drives_on_left {
+                } else if self.keeps_left(road.way) {
                     c.dir
                 } else {
                     -c.dir

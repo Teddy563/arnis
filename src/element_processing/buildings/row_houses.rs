@@ -359,7 +359,8 @@ pub(super) fn coping(config: &BuildingConfig) -> Block {
         SMOOTH_STONE_SLAB
     } else {
         let course = config.top_band.map_or(config.wall_block, |(band, _)| band);
-        rooftops::coping_for(course, config.accent_block, config.style_seed)
+        let slab = rooftops::coping_for(course, config.accent_block, config.style_seed);
+        regional::roofs::coping(config.regional.as_ref(), slab, config.roof_cover)
     }
 }
 
@@ -1021,7 +1022,7 @@ pub(super) fn plan_bays(
             && !passages.contains(c.x, c.z)
             && out
                 .iter()
-                .all(|&(x, z)| !editor.on_carriageway(x, z) && !footprints.contains(x, z))
+                .all(|&(x, z)| !editor.kept_clear(x, z) && !footprints.contains(x, z))
     };
     let doors: Vec<i32> = cols
         .iter()
@@ -1240,7 +1241,7 @@ pub(super) fn build_bays(
             }
             if bay.bottom > config.start_y_offset + 1 {
                 // Corbels carry a bay that starts above the ground.
-                let corbel = upside_down_stair(trim_stair(config.trim_block), outward);
+                let corbel = upside_down_stair(config.trim_stair(), outward);
                 editor.set_block_with_properties_absolute(
                     corbel,
                     bx,
@@ -1255,7 +1256,7 @@ pub(super) fn build_bays(
         if bay.reach == BayReach::TwoStoreys {
             // A sloping cap in the trim stone, high against the wall.
             let slope = create_stair_with_properties(
-                trim_stair(config.trim_block),
+                config.trim_stair(),
                 stair_facing_toward(-n.0, -n.1),
                 StairShape::Straight,
             );
@@ -1286,8 +1287,8 @@ pub(super) fn crown_bays(
 ) {
     let abs = config.abs_terrain_offset;
     let columns = facade_columns(&element.nodes, config);
-    let stair = trim_stair(config.trim_block);
-    let cap = rooftops::bottom_slab(trim_slab(config.trim_block));
+    let stair = config.trim_stair();
+    let cap = rooftops::bottom_slab(config.trim_slab());
     let mut placed: Vec<(i32, i32, i32)> = Vec::new();
     for bay in bays.iter().filter(|b| b.reach == BayReach::Full) {
         let cols = run_columns(&columns, bay.run);
@@ -1411,8 +1412,8 @@ pub(super) fn false_front(
     };
     let cols = run_columns(&columns, run);
     let len = cols.len() as i32;
-    let stair = trim_stair(config.trim_block);
-    let cap = rooftops::bottom_slab(trim_slab(config.trim_block));
+    let stair = config.trim_stair();
+    let cap = rooftops::bottom_slab(config.trim_slab());
     let mut placed: Vec<(i32, i32, i32)> = Vec::new();
     for c in cols.iter().filter(|c| facade.is_false_front(c.x, c.z)) {
         let n = c.normal;
@@ -1506,12 +1507,16 @@ pub(super) fn window_heads(
     config: &BuildingConfig,
     facade: &FacadePlan,
     passages: &CoordinateBitmap,
+    allowed: impl Fn(&WallColumn) -> bool,
 ) {
     let abs = config.abs_terrain_offset;
     let top_h = config.start_y_offset + config.building_height;
-    let stair = trim_stair(config.trim_block);
+    let stair = config.trim_stair();
     let mut placed: Vec<(i32, i32, i32)> = Vec::new();
     for (c, span) in head_spans(element, config, facade, passages) {
+        if !allowed(&c) {
+            continue;
+        }
         let col = c.facade(facade);
         let from = if config.shopfront_column(col) {
             config.lobby_top() + 2
@@ -1623,7 +1628,7 @@ pub(super) fn front_gardens(
         !road_mask.contains(x, z)
             && !footprints.contains(x, z)
             && !passages.contains(x, z)
-            && !editor.on_carriageway(x, z)
+            && !editor.kept_clear(x, z)
             && !editor.on_sunk_street(x, z)
     };
     let mut fence: Vec<(i32, i32)> = Vec::new();

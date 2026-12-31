@@ -139,6 +139,24 @@ export function meldFlags({ oneWorld, java, caves, extendHeight, lods, plan = fa
   const f = [];
   if (!enabledToggle('meld-rocks-toggle', true)) f.push('--rocks=false');
   if (!enabledToggle('meld-bushes-toggle', true)) f.push('--bushes=false');
+  natureFlags(f, prewarm);
+  const places = [];
+  for (const [flag, id, kind, fallback] of PLACE_CONTROLS) {
+    if (kind === 'off') { if (on(id)) places.push(`${flag}=true`); }
+    else if (kind === 'on') { if (el(id) && !on(id)) places.push(`${flag}=false`); }
+    else {
+      const v = kind === 'group' ? choice(id) : value(id);
+      if (v && v !== fallback) places.push(`${flag}=${v}`);
+    }
+  }
+  f.push(...placeFlags(places, false, oneWorld));
+  if (f.some((x) => x.startsWith('--structures=') && x.slice(13).split(',').some((e) => kindOf(e)?.needsFiles))) f.push('--structure-data=auto');
+  if (on('shell-world-toggle')) f.push(`--crust=${value('shell-thickness-select')}`);
+  // A regular setting, on by default in the window only: a run without the flag builds without it.
+  if (choice('meld-regional-style-group') !== 'off') f.push(`--regional-style=${choice('meld-regional-style-group')}`);
+  // A greyed live map is not sent.
+  if (on('live-map-toggle') && !el('live-map-toggle').disabled) f.push('--live-map');
+  if (el('start-book-toggle') && !on('start-book-toggle')) f.push('--start-book=false');
   if (!on('advanced-meld-features-toggle')) return f;
   // Never for another selection or world than the pieces came from.
   if (!plan && !prewarm) {
@@ -175,22 +193,15 @@ export function meldFlags({ oneWorld, java, caves, extendHeight, lods, plan = fa
     add('--max-y', value('meld-max-y-input'));
   }
   if (choice('meld-road-detail-group') !== 'max') add('--road-detail', choice('meld-road-detail-group'));
+  if (choice('meld-road-surface-group') !== 'arnis') add('--road-surface', choice('meld-road-surface-group'));
+  if (on('meld-fit-road-slabs-toggle')) f.push('--fit-road-slabs');
   if (enabledToggle('meld-surface-patches-toggle')) f.push('--surface-patches');
   if (!enabledToggle('meld-buildings-toggle', true)) f.push('--no-buildings');
-  if (choice('meld-props-group') !== 'auto') add('--props', choice('meld-props-group'));
+  if (!enabledToggle('meld-parked-cars-toggle', true)) f.push('--no-parked-cars');
+  if (choice('meld-props-group') === 'custom') add('--props', propList(value('meld-props-list-input')) || 'none');
+  else if (choice('meld-props-group') !== 'auto') add('--props', choice('meld-props-group'));
 
   // Nature
-  if (enabledToggle('meld-rocks-toggle') && value('meld-rock-density-input') !== '0.02') add('--rock-density', value('meld-rock-density-input'));
-  if (enabledToggle('meld-bushes-toggle') && value('meld-bush-density-input') !== '0.05') add('--bush-density', value('meld-bush-density-input'));
-  // Download-only workers never load a local tree pack. In particular a
-  // missing directory should not abort a cache fill on another machine.
-  if (!prewarm && !enabledToggle('legacy-trees-toggle')) {
-    if (value('meld-tree-realm-select') !== 'auto') add('--tree-realm', value('meld-tree-realm-select'));
-    if (value('meld-tree-pack-dir-input')) {
-      add('--tree-pack-dir', value('meld-tree-pack-dir-input'));
-      if (choice('meld-tree-pack-mode-group') !== 'add') add('--tree-pack-mode', choice('meld-tree-pack-mode-group'));
-    }
-  }
   if (caves) {
     if (value('meld-cave-style-select') !== 'all-mix') add('--cave-style', value('meld-cave-style-select'));
     if (choice('meld-cave-ores-group') !== 'normal') add('--cave-ores', choice('meld-cave-ores-group'));
@@ -211,12 +222,40 @@ export function meldFlags({ oneWorld, java, caves, extendHeight, lods, plan = fa
 
   // Map and World
   if (oneWorld) add('--origin', value('meld-origin-input'));
+  if (oneWorld && value('meld-cells-input') && value('meld-cell-input')) {
+    add('--cells', value('meld-cells-input'));
+    add('--cell', value('meld-cell-input'));
+  }
+  if (oneWorld && value('meld-earth-input')) {
+    add('--server-earth', value('meld-earth-input'));
+    add('--storey', value('meld-storey-input') || 'auto');
+  }
   if (java && enabledToggle('meld-world-border-toggle')) f.push('--world-border');
-  if (java && !oneWorld && !lods && choice('meld-region-format-group') === 'blinear') {
+  if (java && !oneWorld && !lods && choice('meld-region-format-group') !== 'mca') {
     add('--region-format', choice('meld-region-format-group'));
     if (value('meld-blinear-level-input') !== '6') add('--blinear-level', value('meld-blinear-level-input'));
   }
   return f;
+}
+
+// The Trees & Rocks settings, sent with or without Advanced features.
+function natureFlags(f, prewarm) {
+  // Download-only workers never load a local tree pack. In particular a
+  // missing directory should not abort a cache fill on another machine.
+  const noPack = prewarm || enabledToggle('legacy-trees-toggle');
+  for (const [flag, id, kind, fallback] of NATURE_CONTROLS) {
+    if (flag === '--rock-density' && !enabledToggle('meld-rocks-toggle')) continue;
+    if (flag === '--bush-density' && !enabledToggle('meld-bushes-toggle')) continue;
+    if (noPack && (flag === '--tree-realm' || flag === '--tree-pack-mode')) continue;
+    if (flag === '--tree-pack-mode') {
+      const dir = value('meld-tree-pack-dir-input');
+      // The folder itself is an Advanced setting; the list's row for it has no flag of its own.
+      if (dir && on('advanced-meld-features-toggle')) f.push(`--tree-pack-dir=${dir}`);
+      if (dir && choice(id) !== fallback) f.push(`${flag}=${choice(id)}`);
+    } else if (kind === 'on') {
+      if (el(id) && !on(id)) f.push(`${flag}=false`);
+    } else if (value(id) !== '' && value(id) !== fallback) f.push(`${flag}=${value(id)}`);
+  }
 }
 
 // A cell number only belongs to this selection, world, scale and cut. An auto cut of a
@@ -230,30 +269,246 @@ export const cellsKey = (bbox, world, savePath, worldScale) => {
   return `${bbox}|${world}|${cells}|${JSON.stringify([savePath, worldScale, cut])}`;
 };
 
-// meldFlags in reverse: each flag a job kept, and the control it came from, with the control's
-// value when the flag is absent. Flags that carry a path (an archive, a tree pack, the plan
-// mask) are not kept by a job, so they are not here.
-const FLAG_CONTROLS = [
+// meldFlags in reverse: each flag a job kept, and the control it came from, with the value the
+// flag's absence stands for. Flags that carry a path (an archive, a tree pack, the plan mask)
+// are not kept by a job, so they are not here.
+//
+// The regular settings: a run sends them as parameters, a job and a settings file keep them as
+// flags. `attr` is a segmented control's value attribute. Kinds: `on`, `off` carry true or false,
+// `toggle` is a bare switch, `untoggle` a switch that turns the control off.
+const LOOK_CONTROLS = [
+  ['--mode', 'generation-mode-select', 'value', 'geo-terrain'], ['--overture', 'overture-toggle', 'on'],
+  ['--no-3d', 'use-3d-toggle', 'untoggle'], ['--interior', 'interior-toggle', 'off'],
+  ['--height-multiplier', 'height-multiplier-slider', 'value', '1'], ['--fillground', 'fillground-toggle', 'toggle'],
+  ['--caves', 'caves-toggle', 'toggle'], ['--canopy-height', 'canopy-height-toggle', 'on'],
+  ['--max-tree-size', 'max-tree-size-group', 'group', 'giant', 'maxTreeSize'], ['--fields', 'field-preset-group', 'group', 'patchwork', 'fieldPreset'],
+  ['--flood-level', 'flood-level-slider', 'value', '0'], ['--legacy-trees', 'legacy-trees-toggle', 'toggle'],
+  ['--winter', 'winter-toggle', 'off'], ['--lidar', 'lidar-toggle', 'off'],
+  ['--garden-detail', 'garden-detail-toggle', 'on'], ['--measured-trees', 'measured-trees-toggle', 'on'],
+  ['--measured-heights', 'measured-heights-toggle', 'on'], ['--measured-roofs', 'measured-roofs-toggle', 'on'],
+  ['--lidar-max-mb', 'lidar-limit-group', 'group', '1000', 'lidarLimit'], ['--post-apocalyptic', 'post-apocalyptic-toggle', 'off'],
+  ['--christmas', 'christmas-group', 'group', 'off', 'christmas'], ['--gamemode', 'gamemode-group', 'group', 'creative', 'gamemode'],
+  ['--world-time', 'world-time-slider', 'time', '6000'], ['--world-type', 'world-type-group', 'group', 'void', 'worldType'],
+  ['--mob-spawning', 'mob-spawning-group', 'group', 'off', 'mobSpawning'], ['--map-item', 'map-item-toggle', 'on'],
+  ['--live-map', 'live-map-toggle', 'off'], ['--start-book', 'start-book-toggle', 'on'],
+  ['--signage', 'signage-group', 'group', 'basic', 'signage'], ['--discoveries', 'discoveries-toggle', 'toggle'],
+  ['--traffic-lights', 'traffic-lights-toggle', 'toggle'], ['--moving-vehicles', 'moving-cars-toggle', 'toggle'],
+  ['--pedestrians', 'pedestrians-toggle', 'toggle'], ['--police-chase', 'police-chase-toggle', 'toggle'],
+  ['--zombie-outbreak', 'zombie-outbreak-toggle', 'toggle'], ['--disasters', 'disasters-toggle', 'toggle'],
+  ['--body-gravity', 'body-gravity-toggle', 'toggle'], ['--disable-height-limit', 'disable-height-limit-toggle', 'toggle'],
+  ['--aws-only-elevation', 'aws-only-elevation-toggle', 'toggle'], ['--bake-lighting', 'bake-lighting-toggle', 'toggle'],
+  ['--voxy-lod', 'voxy-lod-toggle', 'toggle'], ['--dh-lod', 'dh-lod-toggle', 'toggle'],
+  ['--rocks', 'meld-rocks-toggle', 'on'], ['--bushes', 'meld-bushes-toggle', 'on'],
+  // 'off' is what a file or a job without the flag stands for, whatever the window starts with.
+  ['--regional-style', 'meld-regional-style-group', 'group', 'off'],
+];
+// Trees & Rocks, after Rocks and Bushes: regular settings that `meldFlags` sends as flags.
+const NATURE_CONTROLS = [
+  ['--trees', 'trees-toggle', 'on'], ['--tree-density', 'tree-density-slider', 'value', '100'],
+  ['--tree-mix', 'tree-mix-input', 'value', ''], ['--tree-height', 'tree-height-slider', 'value', '100'],
+  ['--tree-height-range', 'tree-height-range-input', 'value', ''], ['--big-trees', 'big-trees-slider', 'value', '0'],
+  ['--keep-mapped-trees', 'keep-mapped-trees-toggle', 'on'],
+  ['--ground-plants', 'ground-plants-slider', 'value', '100'], ['--big-rocks', 'big-rocks-slider', 'value', '9'],
+  ['--rock-size', 'rock-size-slider', 'value', '100'], ['--rock-stone', 'rock-stone-input', 'value', 'classic'],
+  ['--rock-places', 'rock-places-input', 'value', 'grassland,cropland,woods'],
+  ['--rock-density', 'meld-rock-density-input', 'value', '0.02'], ['--bush-density', 'meld-bush-density-input', 'value', '0.05'],
+  ['--tree-realm', 'meld-tree-realm-select', 'value', 'auto'], ['--tree-pack-mode', 'meld-tree-pack-mode-group', 'group', 'add'],
+];
+// Structures & Villages, regular settings too.
+const PLACE_CONTROLS = [
+  ['--structures', 'structures-input', 'value', ''], ['--strongholds', 'strongholds-input', 'value', 'off'],
+  ['--stronghold-places', 'stronghold-places-input', 'value', ''], ['--structure-min-distance', 'structure-distance-input', 'value', ''],
+  ['--villages', 'villages-toggle', 'off'], ['--village-places', 'village-places-input', 'value', 'village,hamlet'],
+  ['--village-max-people', 'village-people-input', 'value', '2000'], ['--villagers', 'villagers-slider', 'value', '100'],
+  ['--village-farms', 'village-farms-toggle', 'on'], ['--field-water', 'field-water-group', 'group', 'off'],
+  ['--field-water-where', 'field-where-group', 'group', 'all'], ['--field-crops', 'field-crops-group', 'group', 'classic'],
+];
+// The structures the generator has, as it lists them (places.js asks once).
+export const structureKinds = [];
+const kindOf = (entry) => structureKinds.find((k) => k.name === entry.split('=')[0]);
+
+// What of the Structures & Villages flags the other settings let the generator run: it refuses
+// underground structures without caves and villages without interiors.
+function placeFlags(flags, keepUnknown = false, oneWorld = false) {
+  const caves = on('caves-toggle');
+  const solid = caves || on('fillground-toggle');
+  const places = flags.some((f) => f.startsWith('--stronghold-places='));
+  const strongholds = flags.find((f) => f.startsWith('--strongholds='));
+  const held = solid && !!strongholds && (places || strongholds !== '--strongholds=list');
+  return flags.flatMap((f) => {
+    const [name, v] = f.split(/=(.*)/);
+    if (name === '--structures') {
+      // A kind of another version stays in a saved file, and is never sent to the generator.
+      const list = v.split(',').filter((e) => (kindOf(e) ? caves || !kindOf(e).underground : keepUnknown)).join(',');
+      return list ? [`${name}=${list}`] : [];
+    }
+    if (name === '--strongholds' || name === '--stronghold-places') return held ? [f] : [];
+    if (name === '--villages') return on('interior-toggle') && !oneWorld ? [f] : [];
+    // Village fields come from the same lookup, which a One World cannot do without a table.
+    if (name === '--field-water-where') return oneWorld && v === 'villages' ? [] : [f];
+    return [f];
+  });
+}
+
+// The Advanced features settings, which `meldFlags` sends as flags.
+const MELD_CONTROLS = [
   ['--one-world-workers', 'meld-workers-select', 'value', ''], ['--snap-regions', 'meld-snap-group', 'group', 'off'],
   ['--margin-regions', 'meld-margin-input', 'value', '0'], ['--unit-regions', 'meld-piece-size-group', 'group', '8'],
   ['--piece-order', 'meld-piece-order-select', 'value', 'centre'], ['--skip-built', 'meld-skip-built-toggle', 'toggle'],
   ['--stitch-map', 'meld-stitch-map-toggle', 'toggle'], ['--threads', 'meld-threads-input', 'value', ''],
   ['--ram-budget-mb', 'meld-ram-budget-input', 'value', ''], ['--seed', 'meld-seed-input', 'value', ''],
   ['--min-y', 'meld-min-y-input', 'value', ''], ['--max-y', 'meld-max-y-input', 'value', ''],
-  ['--road-detail', 'meld-road-detail-group', 'group', 'max'], ['--surface-patches', 'meld-surface-patches-toggle', 'toggle'],
-  ['--no-buildings', 'meld-buildings-toggle', 'untoggle'], ['--props', 'meld-props-group', 'group', 'auto'],
-  ['--rocks', 'meld-rocks-toggle', 'on'], ['--rock-density', 'meld-rock-density-input', 'value', '0.02'],
-  ['--bushes', 'meld-bushes-toggle', 'on'], ['--bush-density', 'meld-bush-density-input', 'value', '0.05'],
-  ['--tree-realm', 'meld-tree-realm-select', 'value', 'auto'], ['--cave-style', 'meld-cave-style-select', 'value', 'all-mix'],
+  ['--road-detail', 'meld-road-detail-group', 'group', 'max'], ['--road-surface', 'meld-road-surface-group', 'group', 'arnis'],
+  ['--fit-road-slabs', 'meld-fit-road-slabs-toggle', 'toggle'],
+  ['--surface-patches', 'meld-surface-patches-toggle', 'toggle'],
+  ['--no-buildings', 'meld-buildings-toggle', 'untoggle'], ['--no-parked-cars', 'meld-parked-cars-toggle', 'untoggle'],
+  ['--props', 'meld-props-group', 'props', 'auto'],
+  ['--cave-style', 'meld-cave-style-select', 'value', 'all-mix'],
   ['--cave-ores', 'meld-cave-ores-group', 'group', 'normal'], ['--river-bed', 'meld-river-bed-group', 'group', 'off'],
   ['--water-detail', 'meld-water-detail-group', 'group', 'default'], ['--climate-mode', 'meld-climate-mode-group', 'group', 'origin'],
   ['--osm-pbf-url', 'meld-pbf-url-input', 'value', ''], ['--overpass-url', 'meld-overpass-input', 'value', ''],
-  ['--offline', 'meld-offline-toggle', 'toggle'], ['--origin', 'meld-origin-input', 'value', ''],
+  ['--offline', 'meld-offline-toggle', 'toggle'], ['--origin', 'meld-origin-input', 'value', ''], ['--cells', 'meld-cells-input', 'value', ''], ['--cell', 'meld-cell-input', 'value', ''], ['--server-earth', 'meld-earth-input', 'value', ''], ['--storey', 'meld-storey-input', 'value', ''],
   ['--world-border', 'meld-world-border-toggle', 'toggle'], ['--region-format', 'meld-region-format-group', 'group', 'mca'],
   ['--blinear-level', 'meld-blinear-level-input', 'value', '6'],
 ];
+const FLAG_CONTROLS = [...LOOK_CONTROLS, ...NATURE_CONTROLS, ...PLACE_CONTROLS, ...MELD_CONTROLS];
+// Kept by a job since it keeps the regular settings too; a job without it leaves them alone.
+const LOOK_MARK = '--winter';
+// Sent only with laser data on.
+const LIDAR_FLAGS = new Set(['--garden-detail', '--measured-trees', '--measured-heights', '--measured-roofs', '--lidar-max-mb']);
+
+// The time slider counts minutes after midnight, --world-time ticks from 6:00.
+const toTicks = (minutes) => String(Math.round((((Number(minutes) % 1440) + 1440 - 360) % 1440) * (24000 / 1440)));
+const toMinutes = (ticks) => String((Math.round(Number(ticks) * (1440 / 24000) / 10) * 10 + 360) % 1440);
+
+const segmentValue = (s, attr) => s.dataset[attr || 'v'];
+const segments = (id) => Array.from(document.querySelectorAll(`#${id} .segment`));
+const activeValue = (id, attr) => {
+  const s = document.querySelector(`#${id} .segment.active`);
+  return s ? segmentValue(s, attr) : '';
+};
+
+// Puts one value into a control, through its own events. Values come from a world's manifest or
+// a settings file, which may be someone else's: a value is only taken when the control offers
+// it, and it never becomes part of a selector.
+function setControl(id, kind, v, attr) {
+  if (kind === 'group') {
+    const seg = segments(id).find((s) => segmentValue(s, attr) === v);
+    if (seg && activeValue(id, attr) !== v) {
+      // A greyed group's buttons ignore click(): lifted for the one call, as settings-store.js does.
+      const greyed = seg.disabled;
+      seg.disabled = false;
+      seg.click();
+      seg.disabled = greyed;
+    }
+    return;
+  }
+  const box = el(id);
+  if (!box) return;
+  if (kind === 'value' && box.options && !Array.from(box.options).some((o) => o.value === v)) return;
+  const prop = kind === 'value' ? 'value' : 'checked';
+  if (box[prop] !== v) {
+    box[prop] = v;
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+// The controls as flags, only those that differ from what an absent flag stands for: what a
+// settings file is written from. Without Advanced features its settings have no effect.
+export function controlFlags() {
+  const rows = on('advanced-meld-features-toggle') ? FLAG_CONTROLS : [...LOOK_CONTROLS, ...NATURE_CONTROLS, ...PLACE_CONTROLS];
+  const out = [];
+  for (const [flag, id, kind, fallback, attr] of rows) {
+    const box = el(id);
+    if (kind === 'group') {
+      const v = activeValue(id, attr);
+      if (v && v !== fallback) out.push(`${flag}=${v}`);
+    } else if (kind === 'props') {
+      const v = activeValue(id);
+      if (v === 'custom') out.push(`${flag}=${propList(value('meld-props-list-input')) || 'none'}`);
+      else if (v && v !== fallback) out.push(`${flag}=${v}`);
+    } else if (!box) continue;
+    else if (kind === 'value' || kind === 'time') {
+      const v = kind === 'time' ? toTicks(box.value) : String(box.value).trim();
+      if (v !== '' && v !== fallback) out.push(`${flag}=${v}`);
+    } else if (kind === 'on') {
+      if (!box.checked) out.push(`${flag}=false`);
+    } else if (kind === 'off') {
+      if (box.checked) out.push(`${flag}=true`);
+    } else if (box.checked !== (kind === 'untoggle')) out.push(flag);
+  }
+  return placeFlags(out, true);
+}
+
+// What every control of FLAG_CONTROLS shows, and the way back to it.
+export function snapshotControls() {
+  const rows = [['', 'advanced-meld-features-toggle', 'toggle'], ...FLAG_CONTROLS, ['', 'meld-props-list-input', 'value']];
+  return rows.map(([, id, kind, , attr]) => {
+    if (kind === 'group' || kind === 'props') return [id, 'group', activeValue(id, attr), attr];
+    const box = el(id);
+    const text = kind === 'value' || kind === 'time';
+    return [id, text ? 'value' : 'toggle', box ? (text ? box.value : box.checked) : null, attr];
+  });
+}
+export function restoreControls(snapshot) {
+  for (const [id, kind, v, attr] of snapshot) if (v !== null && v !== '') setControl(id, kind, v, attr);
+  for (const [id, kind, v] of snapshot) if (kind === 'value' && v === '') setControl(id, kind, v);
+}
+
+// Puts a loaded settings file into the controls: every world setting `names` lists, to the
+// file's value or to what its absence stands for. Returns the state before, for Undo.
+export function loadControls(flags, names) {
+  const before = snapshotControls();
+  const meld = new Set(MELD_CONTROLS.map((c) => c[0]));
+  if (!on('advanced-meld-features-toggle') && flags.some((f) => meld.has(f.split('=')[0]))) {
+    // Advanced values stored from long ago had no effect so far, so they do not get one now.
+    applyFlags([], false, meld);
+    setControl('advanced-meld-features-toggle', 'toggle', true);
+  }
+  applyFlags(flags, false, new Set(names));
+  return before;
+}
+
+// The bundled 3D prop families `--props` takes (Prop in structures/mod.rs).
+const PROPS = ['boat', 'car', 'crane', 'excavator', 'fountain', 'helicopter', 'jetbridge', 'landmark', 'lighthouse', 'plane', 'playground', 'starship', 'tombstone', 'tractor', 'windturbine'];
+// The families of a comma list, known ones only, in order.
+const propList = (text) => { const has = String(text).split(','); return PROPS.filter((p) => has.includes(p)).join(','); };
+// Whether `v` is a list the checkboxes can show as it is.
+const isPropList = (v) => typeof v === 'string' && v !== '' && v.split(',').every((p) => PROPS.includes(p));
+
+// Checkboxes for the Custom choice; the hidden input holds the list.
+function initPropList() {
+  const box = el('meld-props-list');
+  const input = el('meld-props-list-input');
+  if (!box || !input) return;
+  const boxes = PROPS.map((name) => {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.value = name;
+    label.append(check, name);
+    box.append(label);
+    check.addEventListener('change', () => {
+      input.value = boxes.filter((b) => b.checked).map((b) => b.value).join(',');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    return check;
+  });
+  const show = () => {
+    const has = input.value.split(',');
+    for (const b of boxes) b.checked = has.includes(b.value);
+    box.hidden = choice('meld-props-group') !== 'custom';
+  };
+  input.addEventListener('change', show);
+  el('meld-props-group').addEventListener('click', () => setTimeout(show));
+  show();
+}
 
 const SOURCE_FLAGS = new Set(['--osm-pbf-url', '--overpass-url', '--offline']);
+// Files on this machine: a job does not keep them, so their fields stay as they are.
+const LOCAL_FLAGS = new Map([['--cells', '--cell'], ['--server-earth', '--storey']]);
 
 // flag -> value (true for a switch) of a job's kept flags.
 function keptFlags(flags) {
@@ -267,39 +522,31 @@ function keptFlags(flags) {
 
 // Puts a job's flags back into the controls (the Start path in reverse); a flag the job did not
 // send puts its control back to the default. `rebuild` leaves out what would skip built cells.
-export function applyFlags(flags, rebuild = false) {
+// `names` limits it to those flags (a settings file).
+export function applyFlags(flags, rebuild = false, names = null) {
   const kept = keptFlags(flags);
   if (rebuild) kept.delete('--skip-built');
-  // The flags come from a world's manifest, which may be someone else's: a value is only taken when
-  // the control offers it, and it never becomes part of a selector.
-  const set = (id, kind, v) => {
-    if (kind === 'group') {
-      const seg = Array.from(document.querySelectorAll(`#${id} .segment`)).find((s) => s.dataset.v === v);
-      if (seg && choice(id) !== v) {
-        // A greyed group's buttons ignore click(): lifted for the one call, as settings-store.js does.
-        const greyed = seg.disabled;
-        seg.disabled = false;
-        seg.click();
-        seg.disabled = greyed;
-      }
-      return;
-    }
-    const box = el(id);
-    if (!box) return;
-    if (kind === 'value' && box.options && !Array.from(box.options).some((o) => o.value === v)) return;
-    const prop = kind === 'value' ? 'value' : 'checked';
-    if (box[prop] !== v) {
-      box[prop] = v;
-      box.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-  };
-  for (const [flag, id, kind, fallback] of FLAG_CONTROLS) {
+  const oldJob = !names && !kept.has(LOOK_MARK);
+  for (const row of FLAG_CONTROLS) {
+    const [flag, id, kind, fallback, attr] = row;
     // Where the data comes from stays the user's own choice: a job never brings its servers along.
     if (SOURCE_FLAGS.has(flag)) continue;
+    if (names && !names.has(flag)) continue;
+    // An older job kept the Advanced flags and Rocks and Bushes only.
+    if (oldJob && LOOK_CONTROLS.includes(row) && !['--rocks', '--bushes', '--regional-style'].includes(flag)) continue;
     const v = kept.get(flag);
-    if (kind === 'value' || kind === 'group') set(id, kind, v === undefined ? fallback : String(v));
-    else if (kind === 'on') set(id, 'toggle', v !== 'false');
-    else set(id, 'toggle', kind === 'untoggle' ? v === undefined : v !== undefined);
+    if (v === undefined && LOCAL_FLAGS.has(flag)) continue;
+    if (v === undefined && !names && LIDAR_FLAGS.has(flag) && kept.get('--lidar') !== 'true') continue;
+    const text = v === undefined ? fallback : String(v);
+    if (kind === 'props') {
+      const list = isPropList(v);
+      if (list) setControl('meld-props-list-input', 'value', propList(v));
+      setControl(id, 'group', list ? 'custom' : text);
+    } else if (kind === 'value' || kind === 'group') setControl(id, kind, text, attr);
+    else if (kind === 'time') setControl(id, 'value', toMinutes(text));
+    else if (kind === 'on') setControl(id, 'toggle', v !== 'false');
+    else if (kind === 'off') setControl(id, 'toggle', v !== undefined && v !== 'false');
+    else setControl(id, 'toggle', kind === 'untoggle' ? v === undefined : v !== undefined);
   }
 }
 
@@ -308,10 +555,16 @@ export function applyFlags(flags, rebuild = false) {
 export function jobFits(flags) {
   const kept = keptFlags(flags);
   if (!kept.has('--one-world-workers')) return false;
-  return FLAG_CONTROLS.every(([flag, id, kind]) => {
+  // A job cut by a catalogue or preset runs as that job only while its file is still filled in.
+  for (const [flag, part] of LOCAL_FLAGS) {
+    const field = FLAG_CONTROLS.find((c) => c[0] === flag)[1];
+    if (kept.has(part) && !el(field)?.value) return false;
+  }
+  return FLAG_CONTROLS.every(([flag, id, kind, , attr]) => {
     const v = kept.get(flag);
     if (v === undefined || SOURCE_FLAGS.has(flag)) return true;
-    if (kind === 'group') return Array.from(document.querySelectorAll(`#${id} .segment`)).some((s) => s.dataset.v === v);
+    if (kind === 'props' && isPropList(v)) return true;
+    if (kind === 'group' || kind === 'props') return segments(id).some((s) => segmentValue(s, attr) === v);
     const options = kind === 'value' && el(id)?.options;
     return !options || Array.from(options).some((o) => o.value === v);
   });
@@ -1752,7 +2005,7 @@ export function initProjects({ invoke, savePath, scale, open, available = () => 
       const pickRow = (expand) => editable() && available() && (!expand || canRun()) && pick(w.name, expand);
       const row = document.createElement('div');
       row.className = 'projects-row';
-      const odd = w.scale != null && scale() != null && Math.abs(w.scale - scale()) > 1e-6;
+      const odd = !w.kind && w.scale != null && scale() != null && Math.abs(w.scale - scale()) > 1e-6;
       const title = document.createElement('div');
       title.className = 'projects-title';
       const name = text('projects-name', w.name);
@@ -1773,7 +2026,7 @@ export function initProjects({ invoke, savePath, scale, open, available = () => 
         thumb(w),
         title,
         text('projects-meta', t('projects_areas', 'Areas: {n}', { n: w.area_count })),
-        text(odd ? 'projects-meta is-warn' : 'projects-meta', t('projects_scale', 'Scale {scale}', { scale: w.scale ? ratio(w.scale) : '-' })),
+        text(odd ? 'projects-meta is-warn' : 'projects-meta', w.kind || t('projects_scale', 'Scale {scale}', { scale: w.scale ? ratio(w.scale) : '-' })),
       ];
       if (w.modified_ms) kids.push(text('projects-meta', new Date(w.modified_ms).toLocaleDateString(interfaceLocale())));
       if (w.locked) kids.push(text('projects-meta is-warn', t('projects_in_use', 'In use')));

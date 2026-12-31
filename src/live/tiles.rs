@@ -26,6 +26,10 @@ fn value_name<T: ValueEnum>(v: &T) -> String {
         .unwrap_or_default()
 }
 
+/// Blocks a Mini Earth tile builds past its region. With 64 the ground and water depth of a
+/// region differed from one build along its borders (14k blocks at 1:1000); 128 leaves none.
+const MINI_HALO: i32 = 128;
+
 /// The generation settings of `args` as flags for a tile run. World-level settings
 /// (game mode, time, spawn) belong to the world's first area and are left out.
 pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String> {
@@ -46,6 +50,10 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         flag("winter", a.winter),
         format!("--christmas={}", a.christmas.name()),
         flag("post-apocalyptic", a.post_apocalyptic),
+        flag("style-decay", a.style_decay),
+        flag("style-decay2", a.style_decay2),
+        flag("vanilla-props", a.vanilla_props),
+        flag("map-items", a.map_items),
         flag("interior", a.interior),
         flag("canopy-height", a.canopy_height),
         flag("overture", a.overture),
@@ -57,6 +65,51 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         format!("--signage={}", value_name(&a.signage)),
         format!("--osm-tiles-url={}", a.osm_tiles_url),
     ];
+    if a.infinite_city {
+        f.extend([
+            "--infinite-city".to_string(),
+            format!("--seed={}", a.seed.unwrap_or(0)),
+            format!("--city-share={}", a.city_share),
+            format!("--anomalies={}", value_name(&a.anomalies)),
+            format!("--sky={}", value_name(&a.sky)),
+        ]);
+    }
+    if let Some(dir) = &a.mini_earth {
+        let v = &a.villages;
+        f.extend([
+            format!("--mini-earth={}", dir.display()),
+            format!("--mini-names={}", value_name(&a.mini_names)),
+            format!("--regional-style={}", value_name(&a.regional_style)),
+            flag("villages", v.villages),
+        ]);
+        if v.villages {
+            f.push(format!("--villagers={}", v.villagers));
+            f.push(flag("village-farms", v.village_farms));
+        }
+        if let Some(path) = &v.village_table {
+            f.push(format!("--village-table={}", path.display()));
+        }
+        if let Some(list) = &a.structure.structures {
+            f.push(format!("--structures={list}"));
+        }
+        if let Some(path) = &a.structure_data {
+            f.push(format!("--structure-data={}", path.display()));
+        }
+        if let Some(path) = &a.elevation_pmtiles {
+            f.push(format!("--elevation-pmtiles={}", path.display()));
+        }
+        // Built past the region and trimmed, so what is rooted next door reaches in.
+        f.push(format!("--halo-blocks={MINI_HALO}"));
+        // --mini-earth picks concrete on its own, unless told otherwise.
+        if let Some(v) = clap::ValueEnum::to_possible_value(&a.road_surface)
+            .filter(|_| a.road_surface != Default::default())
+        {
+            f.push(format!("--road-surface={}", v.get_name()));
+        }
+        if a.vanilla_height {
+            f.push("--vanilla-height".to_string());
+        }
+    }
     if manifest.height_multiplier != 1.0 {
         f.push(format!(
             "--height-multiplier={}",
@@ -67,7 +120,9 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         (a.fillground, "--fillground"),
         (a.caves, "--caves"),
         (a.legacy_trees, "--legacy-trees"),
-        (!a.use_3d, "--no-3d"),
+        // --mini-earth turns 3D data off itself, after keeping the bundled landmarks; said
+        // here first it would drop them.
+        (!a.use_3d && a.mini_earth.is_none(), "--no-3d"),
         (a.no_tile_archive, "--no-tile-archive"),
         (manifest.aws_only_elevation, "--aws-only-elevation"),
         (a.bake_lighting, "--bake-lighting"),
@@ -210,6 +265,8 @@ pub struct Staged {
     pub region: PathBuf,
     pub maps: Vec<(i32, PathBuf)>,
     pub preview: Option<PathBuf>,
+    /// The places the tile would add to "Arnis Go".
+    pub places: Vec<crate::go::Place>,
 }
 
 fn collect(staging: &Path, rx: i32, rz: i32) -> Result<Staged, String> {
@@ -237,7 +294,11 @@ fn collect(staging: &Path, rx: i32, rz: i32) -> Result<Staged, String> {
         .and_then(|m| m.areas.last().and_then(|a| a.preview.clone()))
         .and_then(|rel| crate::one_world::safe_preview_path(staging, &rel))
         .filter(|p| p.is_file());
+    let mut places = crate::go::List::load(staging).places;
+    // Each staging world has a spawn of its own, which is not the world's.
+    places.retain(|p| p.group != "Spawn");
     Ok(Staged {
+        places,
         region,
         maps,
         preview,
@@ -277,7 +338,10 @@ impl Workers {
         let exe =
             std::env::current_exe().map_err(|e| format!("Cannot find the arnis program: {e}"))?;
         let threads =
-            (std::thread::available_parallelism().map_or(4, |n| n.get()) * 4 / 5 / count).max(2);
+            (crate::phone::cap(std::thread::available_parallelism().map_or(4, |n| n.get())) * 4
+                / 5
+                / count)
+                .max(2);
         let (done_tx, done) = channel();
         let mut jobs = Vec::new();
         let mut children = Vec::new();
@@ -331,6 +395,11 @@ impl Workers {
 
     pub fn running(&self) -> usize {
         self.busy.iter().filter(|b| b.is_some()).count()
+    }
+
+    /// The regions being generated now.
+    pub fn busy_regions(&self) -> Vec<(i32, i32)> {
+        self.busy.iter().flatten().copied().collect()
     }
 
     pub fn is_running(&self, region: (i32, i32)) -> bool {
@@ -534,6 +603,24 @@ mod tests {
         argv.extend(tile_flags(&args, &flat));
         let back = Args::try_parse_from(argv).unwrap();
         assert_eq!(back.mode, crate::args::GenerationMode::GeoOnly);
+    }
+
+    #[test]
+    fn mini_tiles_keep_the_data_set_and_its_landmarks() {
+        let mut args = Args::parse_from(["arnis", "--bbox", "0,0,0.01,0.01", "--no-3d"]);
+        args.mini_earth = Some("data".into());
+        let manifest: crate::one_world::Manifest = serde_json::from_value(serde_json::json!({
+            "version": 3, "created_with": "test", "created_at": 0, "origin_lat": 0.0,
+            "origin_lon": 0.0, "scale": 1.0, "ground_level": 62, "terrain": true,
+            "disable_height_limit": false, "aws_only_elevation": false, "elevation": null,
+            "next_area_id": 1, "areas": []
+        }))
+        .unwrap();
+        let flags = tile_flags(&args, &manifest);
+        assert!(flags.contains(&format!("--halo-blocks={MINI_HALO}")));
+        assert!(flags.iter().any(|f| f.starts_with("--mini-earth")));
+        // --mini-earth turns 3D data off itself and keeps the bundled landmarks.
+        assert!(!flags.iter().any(|f| f == "--no-3d"));
     }
 
     #[test]

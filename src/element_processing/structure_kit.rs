@@ -3,7 +3,7 @@
 
 use crate::block_definitions::*;
 use crate::colors::color_text_to_rgb_tuple;
-use crate::world_editor::{WorldEditor, WorldFormat};
+use crate::world_editor::WorldEditor;
 use fastnbt::Value;
 use std::collections::HashMap;
 
@@ -189,7 +189,7 @@ pub fn concrete_for_colour(text: &str) -> Option<Block> {
 
 /// Stable 64-bit mix for seeding per-part choices.
 pub fn mix(a: u64, b: u64) -> u64 {
-    let mut h = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut h = crate::deterministic_rng::seeded_v2(a) ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     h ^= h >> 33;
     h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
     h ^= h >> 33;
@@ -211,7 +211,7 @@ pub fn beam(
     block: Block,
     vertical: Block,
 ) {
-    if editor.format() == WorldFormat::JavaAnvil {
+    if editor.display_props() {
         display_beam(editor, p, q, thickness, display_block, seed);
     } else {
         block_beam(editor, p, q, block, vertical);

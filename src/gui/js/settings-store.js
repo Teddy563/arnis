@@ -12,7 +12,11 @@ import { SETTINGS_REFRESHED_EVENT } from './settings-layout.js';
 const STORAGE_KEY = 'arnis-settings';
 
 // Bump only when stored values need migrating, not when settings are added.
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+
+// Rows that left Advanced features: stored values that had no effect while it was off.
+const MOVED_FROM_ADVANCED = ['meld-rock-density-input', 'meld-bush-density-input', 'meld-tree-realm-select',
+  'meld-tree-pack-dir-input', 'meld-tree-pack-mode-group'];
 
 const OWN = 'own'; // stored by this module
 const EXTERNAL = 'external'; // stored elsewhere, revert/reset only
@@ -26,8 +30,11 @@ const SETTINGS = [
   { id: 'overture-toggle', kind: 'checkbox', store: OWN },
   { id: 'use-3d-toggle', kind: 'checkbox', store: OWN },
   { id: 'interior-toggle', kind: 'checkbox', store: OWN },
+  { id: 'meld-regional-style-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
   { id: 'height-multiplier-slider', kind: 'number', store: OWN },
   { id: 'fillground-toggle', kind: 'checkbox', store: OWN },
+  { id: 'shell-world-toggle', kind: 'checkbox', store: OWN },
+  { id: 'shell-thickness-select', kind: 'select', store: OWN },
   { id: 'caves-toggle', kind: 'checkbox', store: OWN },
   { id: 'canopy-height-toggle', kind: 'checkbox', store: OWN },
   { id: 'max-tree-size-group', kind: 'segmented', store: OWN, valueAttr: 'data-max-tree-size' },
@@ -51,10 +58,14 @@ const SETTINGS = [
   { id: 'mc-version-select', kind: 'select', store: OWN },
   { id: 'mob-spawning-group', kind: 'segmented', store: OWN, valueAttr: 'data-mob-spawning' },
   { id: 'map-item-toggle', kind: 'checkbox', store: OWN },
+  { id: 'live-map-toggle', kind: 'checkbox', store: OWN },
+  { id: 'start-book-toggle', kind: 'checkbox', store: OWN },
   // The version list comes from Mojang after start-up, so the choice keeps a key of its own.
   { id: 'live-version-select', kind: 'select', store: EXTERNAL, preference: 'getLiveVersion' },
   { id: 'live-view-distance-select', kind: 'select', store: OWN },
   { id: 'live-lan-toggle', kind: 'checkbox', store: OWN },
+  { id: 'live-server-select', kind: 'select', store: OWN },
+  { id: 'live-format-select', kind: 'select', store: OWN },
   { id: 'signage-group', kind: 'segmented', store: OWN, valueAttr: 'data-signage' },
 
   // Gameplay
@@ -103,13 +114,42 @@ const SETTINGS = [
   { id: 'meld-min-y-input', kind: 'text', store: OWN },
   { id: 'meld-max-y-input', kind: 'text', store: OWN },
   { id: 'meld-road-detail-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
+  { id: 'meld-road-surface-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
+  { id: 'meld-fit-road-slabs-toggle', kind: 'checkbox', store: OWN },
   { id: 'meld-buildings-toggle', kind: 'checkbox', store: OWN },
+  { id: 'meld-parked-cars-toggle', kind: 'checkbox', store: OWN },
   { id: 'meld-surface-patches-toggle', kind: 'checkbox', store: OWN },
   { id: 'meld-props-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
-  { id: 'meld-rocks-toggle', kind: 'checkbox', store: OWN },
-  { id: 'meld-bushes-toggle', kind: 'checkbox', store: OWN },
+  { id: 'meld-props-list-input', kind: 'text', store: OWN },
+  // `also`: values the row's own view writes too, so its mark and revert cover them.
+  { id: 'meld-rocks-toggle', kind: 'checkbox', store: OWN, also: 'meld-rock-density-input' },
+  { id: 'meld-bushes-toggle', kind: 'checkbox', store: OWN, also: 'meld-bush-density-input' },
   { id: 'meld-rock-density-input', kind: 'number', store: OWN },
   { id: 'meld-bush-density-input', kind: 'number', store: OWN },
+  { id: 'trees-toggle', kind: 'checkbox', store: OWN },
+  { id: 'tree-density-slider', kind: 'number', store: OWN },
+  { id: 'tree-mix-input', kind: 'text', store: OWN },
+  { id: 'tree-height-slider', kind: 'number', store: OWN },
+  { id: 'tree-height-range-input', kind: 'text', store: OWN },
+  { id: 'big-trees-slider', kind: 'number', store: OWN },
+  { id: 'keep-mapped-trees-toggle', kind: 'checkbox', store: OWN },
+  { id: 'ground-plants-slider', kind: 'number', store: OWN },
+  { id: 'big-rocks-slider', kind: 'number', store: OWN },
+  { id: 'rock-size-slider', kind: 'number', store: OWN },
+  { id: 'rock-stone-input', kind: 'text', store: OWN },
+  { id: 'rock-places-input', kind: 'text', store: OWN },
+  { id: 'structures-input', kind: 'text', store: OWN },
+  { id: 'strongholds-input', kind: 'text', store: OWN, also: 'stronghold-places-input' },
+  { id: 'stronghold-places-input', kind: 'text', store: OWN },
+  { id: 'structure-distance-input', kind: 'text', store: OWN },
+  { id: 'villages-toggle', kind: 'checkbox', store: OWN },
+  { id: 'village-places-input', kind: 'text', store: OWN },
+  { id: 'village-people-input', kind: 'number', store: OWN },
+  { id: 'villagers-slider', kind: 'number', store: OWN },
+  { id: 'village-farms-toggle', kind: 'checkbox', store: OWN },
+  { id: 'field-water-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
+  { id: 'field-where-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
+  { id: 'field-crops-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
   { id: 'meld-tree-realm-select', kind: 'select', store: OWN },
   { id: 'meld-tree-pack-dir-input', kind: 'text', store: OWN },
   { id: 'meld-tree-pack-mode-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
@@ -119,6 +159,10 @@ const SETTINGS = [
   { id: 'meld-water-detail-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
   { id: 'meld-climate-mode-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
   { id: 'meld-origin-input', kind: 'text', store: OWN },
+  { id: 'meld-cells-input', kind: 'text', store: OWN },
+  { id: 'meld-cell-input', kind: 'text', store: OWN },
+  { id: 'meld-earth-input', kind: 'text', store: OWN },
+  { id: 'meld-storey-input', kind: 'text', store: OWN },
   { id: 'meld-world-border-toggle', kind: 'checkbox', store: OWN },
   { id: 'meld-region-format-group', kind: 'segmented', store: OWN, valueAttr: 'data-v' },
   { id: 'meld-blinear-level-input', kind: 'number', store: OWN },
@@ -209,6 +253,12 @@ function readStored() {
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  if (parsed.version === 1 && parsed.values && typeof parsed.values === 'object') {
+    if (parsed.values['advanced-meld-features-toggle'] !== true) {
+      for (const id of MOVED_FROM_ADVANCED) delete parsed.values[id];
+    }
+    parsed.version = SCHEMA_VERSION;
+  }
   if (parsed.version !== SCHEMA_VERSION) {
     if (typeof parsed.version === 'number' && parsed.version > SCHEMA_VERSION) {
       // A newer build wrote this. Leave it alone so upgrading again restores it.
@@ -492,6 +542,8 @@ function revert(entry) {
   const def = defaultValue(entry);
   if (def === undefined) return;
   writeValue(entry, def);
+  const other = SETTINGS.find((e) => e.id === entry.also);
+  if (other) writeValue(other, defaultValue(other));
   scheduleSave();
   refresh();
 }
@@ -513,6 +565,8 @@ function resetAll() {
       if (def === undefined) continue;
       writeValue(entry, def);
     }
+    // Mini Earth's World look is three buttons with no registry entry; the first is Normal.
+    document.querySelector('.mini-looks button')?.click();
   } finally {
     applying = false;
   }
@@ -618,7 +672,10 @@ function refresh() {
     // still restored and the button returns once it is enabled again.
     const current = currentValue(entry);
     const def = defaultValue(entry);
-    const modified = !revertDisabled(entry, el) && isModified(entry, current, def);
+    const other = SETTINGS.find((e) => e.id === entry.also);
+    const changed = !!other && isModified(other, currentValue(other), defaultValue(other));
+    const modified = !revertDisabled(entry, el) && (isModified(entry, current, def) || changed);
+    if (changed) anyModified = true;
     // Reset reaches disabled preferences too. Credentials survive it and
     // should not by themselves offer a reset that does nothing.
     if (!anyModified && entry.resettable !== false) {
@@ -634,6 +691,8 @@ function refresh() {
       button.setAttribute('aria-hidden', modified ? 'false' : 'true');
     }
   }
+
+  if (document.querySelector('.mini-looks button:not(:first-child).format-active')) anyModified = true;
 
   const resetButton = document.getElementById('reset-settings-button');
   if (resetButton) {

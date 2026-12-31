@@ -7,14 +7,21 @@ use std::sync::OnceLock;
 
 use crate::args::Args;
 use crate::block_definitions::{
-    Block, AIR, ANDESITE, CARROTS, COARSE_DIRT, COBBLESTONE, DIRT, FARMLAND, GRASS_BLOCK,
-    MOSS_BLOCK, MOSS_CARPET, PODZOL, POTATOES, STONE, TUFF, WHEAT,
+    Block, BlockWithProperties, AIR, ANDESITE, ANDESITE_SLAB, ANDESITE_STAIRS, CALCITE, CARROTS,
+    COARSE_DIRT, COBBLESTONE, DIORITE, DIORITE_STAIRS, DIRT, FARMLAND, GRANITE, GRANITE_STAIRS,
+    GRASS_BLOCK, GRAVEL, MOSSY_COBBLESTONE, MOSSY_COBBLESTONE_SLAB, MOSSY_COBBLESTONE_STAIRS,
+    MOSS_BLOCK, MOSS_CARPET, PODZOL, POLISHED_DIORITE_SLAB, POLISHED_GRANITE_SLAB, POTATOES,
+    RED_SAND, RED_SANDSTONE, SAND, SANDSTONE, SMOOTH_BASALT, SMOOTH_RED_SANDSTONE_SLAB,
+    SMOOTH_SANDSTONE_SLAB, SMOOTH_SANDSTONE_STAIRS, STONE, TUFF, WHEAT,
 };
 use crate::coordinate_system::cartesian::{XZBBox, XZPoint};
 use crate::floodfill_cache::BuildingFootprintBitmap;
 use crate::ground::Ground;
 use crate::ground_decoration::{LOOSE_PLANTS, PLANT_LOWER_HALVES, STACKED_PLANT_PARTS};
-use crate::land_cover::{LC_BUILT_UP, LC_CROPLAND, LC_GRASSLAND, LC_SHRUBLAND, LC_TREE_COVER};
+use crate::land_cover::{
+    LC_BARE, LC_BEACH, LC_BUILT_UP, LC_CROPLAND, LC_GRASSLAND, LC_SHRUBLAND, LC_TREE_COVER,
+};
+use crate::nature_args::{NatureArgs, STONES, STONE_LOCAL};
 use crate::structures::schematic::{load_structure, place_structure, StructureSchematic};
 use crate::trees::schematic::rotate_xz;
 use crate::world_editor::WorldEditor;
@@ -24,6 +31,8 @@ const SALT: u64 = 0x5CA7_7E12_B0C4_0000;
 const SALT_MAPPED: u64 = 0x5CA7_7E12_B0C4_0001;
 /// Rock blocks a flat rock top may carry moss on.
 const MOSSABLE: &[Block] = &[ANDESITE, TUFF, STONE, COBBLESTONE];
+/// Ground a rock may also stand on where bare land or shores are picked.
+const BARE_GROUND: &[Block] = &[SAND, RED_SAND, GRAVEL, STONE, SANDSTONE, RED_SANDSTONE];
 
 /// Ground a bush may stand on.
 const SOIL: &[Block] = &[GRASS_BLOCK, COARSE_DIRT, DIRT, FARMLAND, MOSS_BLOCK, PODZOL];
@@ -96,6 +105,179 @@ fn bushes() -> &'static [StructureSchematic] {
     POOL.get_or_init(|| parse_pool(&BUSH_BYTES))
 }
 
+/// The widest a resized rock gets, so it still stays inside its chunk.
+const MAX_ROCK_WIDTH: i32 = 15;
+
+/// Full block, slab and stairs of each of `STONES`, then calcite for `local`.
+const FAMILIES: [(Block, Option<Block>, Option<Block>); 9] = [
+    (ANDESITE, Some(ANDESITE_SLAB), Some(ANDESITE_STAIRS)),
+    (TUFF, Some(ANDESITE_SLAB), Some(ANDESITE_STAIRS)),
+    (GRANITE, Some(POLISHED_GRANITE_SLAB), Some(GRANITE_STAIRS)),
+    (DIORITE, Some(POLISHED_DIORITE_SLAB), Some(DIORITE_STAIRS)),
+    (
+        SANDSTONE,
+        Some(SMOOTH_SANDSTONE_SLAB),
+        Some(SMOOTH_SANDSTONE_STAIRS),
+    ),
+    (RED_SANDSTONE, Some(SMOOTH_RED_SANDSTONE_SLAB), None),
+    (SMOOTH_BASALT, None, None),
+    (
+        MOSSY_COBBLESTONE,
+        Some(MOSSY_COBBLESTONE_SLAB),
+        Some(MOSSY_COBBLESTONE_STAIRS),
+    ),
+    (CALCITE, None, None),
+];
+const CALCITE_FAMILY: usize = STONES.len();
+
+/// The rocks at `percent` of their size, taken block by nearest block. Enlarged ones are
+/// made of full blocks, as a slab or stair doubled would leave gaps.
+fn sized_rocks(percent: u32) -> Vec<StructureSchematic> {
+    let resize = |s: &StructureSchematic| {
+        let widest = s.width.max(s.length);
+        let k = (f64::from(percent) / 100.0).min(f64::from(MAX_ROCK_WIDTH) / f64::from(widest));
+        let height = s.voxels.iter().map(|v| v.1).max().unwrap_or(0) + 1;
+        let size = |n: i32| ((f64::from(n) * k).round() as i32).max(1);
+        let at = |i: i32, n: i32| (((f64::from(i) + 0.5) / k) as i32).min(n - 1);
+        let source: std::collections::HashMap<(i32, i32, i32), &BlockWithProperties> = s
+            .voxels
+            .iter()
+            .map(|(x, y, z, b)| ((*x, *y, *z), b))
+            .collect();
+        let (width, length) = (size(s.width), size(s.length));
+        let mut voxels = Vec::new();
+        for y in 0..size(height) {
+            for z in 0..length {
+                for x in 0..width {
+                    let from = (at(x, s.width), at(y, height), at(z, s.length));
+                    let Some(&block) = source.get(&from) else {
+                        continue;
+                    };
+                    let block = if percent > 100 {
+                        full_block(block)
+                    } else {
+                        block.clone()
+                    };
+                    voxels.push((x, y, z, block));
+                }
+            }
+        }
+        StructureSchematic {
+            width,
+            length,
+            voxels,
+            anchor_x: 0,
+            anchor_z: 0,
+            max_extent: 0,
+        }
+        .base_anchored()
+    };
+    if percent == 100 {
+        parse_pool(&ROCK_BYTES)
+    } else {
+        rocks().iter().map(resize).collect()
+    }
+}
+
+/// A rock's slab or stair as the full block of its stone.
+fn full_block(b: &BlockWithProperties) -> BlockWithProperties {
+    if b.block == ANDESITE_SLAB || b.block == ANDESITE_STAIRS {
+        BlockWithProperties::new(ANDESITE, None)
+    } else {
+        b.clone()
+    }
+}
+
+/// The rock made of one stone, its slabs and stairs kept where the stone has them.
+fn in_stone(s: &StructureSchematic, family: usize) -> StructureSchematic {
+    let (full, slab, stairs) = FAMILIES[family];
+    let voxels = s
+        .voxels
+        .iter()
+        .map(|(x, y, z, b)| {
+            let shaped = if b.block == ANDESITE_SLAB {
+                slab
+            } else if b.block == ANDESITE_STAIRS {
+                stairs
+            } else {
+                None
+            };
+            let block = match shaped {
+                Some(block) => BlockWithProperties::from_arc(block, b.properties.clone()),
+                None => BlockWithProperties::new(full, None),
+            };
+            (*x, *y, *z, block)
+        })
+        .collect();
+    StructureSchematic {
+        voxels,
+        width: s.width,
+        length: s.length,
+        anchor_x: s.anchor_x,
+        anchor_z: s.anchor_z,
+        max_extent: s.max_extent,
+    }
+}
+
+/// The stones of the land at world block (x, z), a name once per share it gets.
+fn local_stones(ground: &Ground, point: XZPoint, x: i32, z: i32) -> &'static [usize] {
+    use crate::climate::Climate;
+    use crate::ecoregion::EcoBiome::*;
+    const ANDESITE_AT: usize = 0;
+    const TUFF_AT: usize = 1;
+    const GRANITE_AT: usize = 2;
+    const DIORITE_AT: usize = 3;
+    const SANDSTONE_AT: usize = 4;
+    const RED_AT: usize = 5;
+    const MOSSY_AT: usize = 7;
+    let climate = ground.climate_at(point);
+    let red = crate::terrain_surface::Rock::at(climate, x, z, |sx, sz| {
+        ground.ecoregion(XZPoint::new(point.x + sx - x, point.z + sz - z))
+    });
+    if red == crate::terrain_surface::Rock::Red {
+        return &[RED_AT];
+    }
+    let biome = ground.ecoregion(point).map(|e| e.biome);
+    if matches!(climate, Climate::HotDesert | Climate::ColdDesert) || biome == Some(Desert) {
+        &[SANDSTONE_AT]
+    } else if biome == Some(Mediterranean) {
+        &[
+            DIORITE_AT,
+            DIORITE_AT,
+            CALCITE_FAMILY,
+            CALCITE_FAMILY,
+            ANDESITE_AT,
+        ]
+    } else if matches!(climate, Climate::Boreal | Climate::Tundra | Climate::IceCap)
+        || matches!(biome, Some(Boreal | Tundra | MontaneGrassland))
+    {
+        &[GRANITE_AT, ANDESITE_AT]
+    } else if matches!(
+        biome,
+        Some(TemperateBroadleaf | TemperateConifer | MoistTropical | TropicalConifer)
+    ) {
+        &[ANDESITE_AT, TUFF_AT, MOSSY_AT]
+    } else {
+        &[ANDESITE_AT, TUFF_AT]
+    }
+}
+
+/// The stone the rock at (x, z) is made of; `None` for the classic mix as drawn.
+fn stone_at(stone: u16, ground: Option<&Ground>, point: XZPoint, x: i32, z: i32) -> Option<usize> {
+    if stone == 0 {
+        return None;
+    }
+    let pick = crate::land_cover::coord_hash(x ^ 0x5709, z ^ 0x1E5) as usize;
+    if stone == STONE_LOCAL {
+        let list = local_stones(ground?, point, x, z);
+        return Some(list[pick % list.len()]);
+    }
+    let list: Vec<usize> = (0..STONES.len())
+        .filter(|i| stone & (1 << i) != 0)
+        .collect();
+    Some(list[pick % list.len()])
+}
+
 /// Voxel offsets from the anchor once the piece is turned `rot` quarter-turns,
 /// as `place_structure` lays them out.
 fn rotated_offsets(schem: &StructureSchematic, rot: u8) -> Vec<(i32, i32, i32)> {
@@ -130,32 +312,41 @@ fn chunk_piece(
     rock_density: f64,
     bush_density: f64,
     rugged: f64,
-) -> Option<(&'static StructureSchematic, bool, u8, i32, i32)> {
+    big_rocks: u32,
+    sized: &[StructureSchematic],
+) -> Option<(&StructureSchematic, bool, u8, i32, i32)> {
     let mut rng = crate::deterministic_rng::coord_rng(chunk_x, chunk_z, SALT);
     // Both rolls are drawn either way, so one kind's flag never moves the other.
     let rock_roll = rng.random::<f64>();
     let bush_hit = rng.random::<f64>() < bush_density;
     // Rugged ground adds rocks only to chunks no bush rolled for.
     let rock_hit = rock_roll < rock_density || (!bush_hit && rock_roll < rock_density * rugged);
-    let pool = match (rock_hit, bush_hit) {
-        (true, _) => rocks(),
-        (false, true) => bushes(),
-        (false, false) => return None,
-    };
-    let schem = if rock_hit {
+    if !rock_hit && !bush_hit {
+        return None;
+    }
+    let schem = if rock_hit && big_rocks != NatureArgs::default().big_rocks {
+        let large = rng.random_range(0..100) < big_rocks;
+        let of_size: Vec<usize> = (0..rocks().len())
+            .filter(|&i| is_large(&rocks()[i]) == large)
+            .collect();
+        &sized[of_size[rng.random_range(0..of_size.len())]]
+    } else if rock_hit {
+        let pool = rocks();
         // Big rocks weigh 1 against 6 for small ones: about one rock in eleven.
         let weight = |s: &StructureSchematic| if is_large(s) { 1 } else { 6 };
         let mut roll = rng.random_range(0..pool.iter().map(weight).sum::<u32>());
-        pool.iter()
-            .find(|s| {
+        let at = pool
+            .iter()
+            .position(|s| {
                 let w = weight(s);
                 let hit = roll < w;
                 roll = roll.saturating_sub(w);
                 hit
             })
-            .unwrap_or(&pool[0])
+            .unwrap_or(0);
+        &sized[at]
     } else {
-        &pool[rng.random_range(0..pool.len())]
+        &bushes()[rng.random_range(0..bushes().len())]
     };
     let rot = rng.random_range(0..4u8);
     let offsets = rotated_offsets(schem, rot);
@@ -229,8 +420,13 @@ pub fn place_mapped_rock(
     z: i32,
     id: u64,
     large: bool,
+    nature: &NatureArgs,
 ) {
-    let pool: Vec<&StructureSchematic> = rocks().iter().filter(|s| is_large(s) == large).collect();
+    let sized = sized_rocks(nature.rock_size);
+    let pool: Vec<&StructureSchematic> = (0..sized.len())
+        .filter(|&i| is_large(&rocks()[i]) == large)
+        .map(|i| &sized[i])
+        .collect();
     if pool.is_empty() {
         return;
     }
@@ -274,7 +470,22 @@ pub fn place_mapped_rock(
     if occupied {
         return;
     }
-    place_structure(editor, schem, ax, az, low + 1, rot, None);
+    let ground = editor.ground_at(x, z);
+    let point = ground.as_ref().map_or(XZPoint::new(0, 0), |g| g.1);
+    match stone_at(
+        nature.rock_stone,
+        ground.as_ref().map(|g| &*g.0),
+        point,
+        x,
+        z,
+    ) {
+        Some(family) => {
+            place_structure(editor, &in_stone(schem, family), ax, az, low + 1, rot, None);
+        }
+        None => {
+            place_structure(editor, schem, ax, az, low + 1, rot, None);
+        }
+    }
 }
 
 /// Scatters rocks and bushes over `[min_x..=max_x] x [min_z..=max_z]`, once the
@@ -301,6 +512,28 @@ pub fn scatter_region(
     {
         return;
     }
+    let nature = &args.nature;
+    let sized = sized_rocks(nature.rock_size);
+    // A wide rock that does not fit a slope gives way to smaller ones, and sinks deeper.
+    let smaller: Vec<Vec<StructureSchematic>> = if nature.rock_size > 100 {
+        [(nature.rock_size + 100) / 2, 100].map(sized_rocks).into()
+    } else {
+        Vec::new()
+    };
+    let rock_step = (MAX_BASE_STEP * nature.rock_size.max(100) as i32 + 50) / 100;
+    // Bits of --rock-places, in PLACES order.
+    let rock_place = |cover: u8| {
+        let bit = match cover {
+            LC_GRASSLAND => 0,
+            LC_CROPLAND => 1,
+            LC_TREE_COVER | LC_SHRUBLAND => 2,
+            LC_BARE => 3,
+            LC_BEACH => 4,
+            _ => return false,
+        };
+        nature.rock_places & (1 << bit) != 0
+    };
+
     let inside = |x: i32, z: i32| {
         (min_x..=max_x).contains(&x)
             && (min_z..=max_z).contains(&z)
@@ -321,61 +554,112 @@ pub fn scatter_region(
                 (chunk_z << 4) + 8 - xzbbox.min_z(),
             );
             let rugged = ruggedness_factor(ground.slope_and_gradient(centre).0);
-            let Some((schem, is_rock, rot, ax, az)) =
-                chunk_piece(chunk_x, chunk_z, rock_density, bush_density, rugged)
-            else {
+            let Some((schem, is_rock, rot, ax, az)) = chunk_piece(
+                chunk_x,
+                chunk_z,
+                rock_density,
+                bush_density,
+                rugged,
+                nature.big_rocks,
+                &sized,
+            ) else {
                 continue;
             };
             let anchor = XZPoint::new(ax - xzbbox.min_x(), az - xzbbox.min_z());
             let cover = ground.cover_class(anchor);
             let woods = cover == LC_TREE_COVER || cover == LC_SHRUBLAND;
-            if cover != LC_CROPLAND && cover != LC_GRASSLAND && !(is_rock && woods) {
+            let grows = cover == LC_CROPLAND || cover == LC_GRASSLAND;
+            if !(if is_rock { rock_place(cover) } else { grows }) {
                 continue;
             }
-            if near_town(ground, xzbbox, ax, az) || editor.is_lawn(ax, az) {
+            // Farmers clear their fields; a piece reaches a few blocks past its anchor.
+            let on_field = [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3)]
+                .iter()
+                .any(|(dx, dz)| {
+                    editor.field_ground(ax + dx, az + dz)
+                        == crate::element_processing::parcel_fields::Laid::Kept
+                });
+            if on_field
+                || near_town(ground, xzbbox, ax, az)
+                || editor.is_lawn(ax, az)
+                || editor.above_mini_tree_line(ax, az)
+            {
                 continue;
             }
-            let offsets = rotated_offsets(schem, rot);
-            if !offsets.iter().all(|&(dx, _, dz)| {
-                inside(ax + dx, az + dz) && !editor.in_raceway_runoff(ax + dx, az + dz)
-            }) {
-                continue;
-            }
-
             // The base sits on the lowest ground it covers, so nothing floats.
             let soil = if is_rock { ROCK_SOIL } else { SOIL };
-            let (mut low, mut high, mut ok) = (i32::MAX, i32::MIN, true);
-            for &(dx, dy, dz) in &offsets {
-                let (x, z) = (ax + dx, az + dz);
-                if dy != 0 {
-                    continue;
+            let step = if is_rock { rock_step } else { MAX_BASE_STEP };
+            let fit = |editor: &WorldEditor, schem: &StructureSchematic| {
+                let offsets = rotated_offsets(schem, rot);
+                if !offsets.iter().all(|&(dx, _, dz)| {
+                    let (x, z) = (ax + dx, az + dz);
+                    inside(x, z)
+                        && (x >> 4, z >> 4) == (chunk_x, chunk_z)
+                        && !editor.in_raceway_runoff(x, z)
+                }) {
+                    return None;
                 }
-                let y = ground_y(editor, x, z);
-                if editor.surface_is_sealed(x, z)
-                    || !editor.check_for_block_absolute(x, y, z, Some(soil), None)
-                {
-                    ok = false;
-                    break;
+                let (mut low, mut high) = (i32::MAX, i32::MIN);
+                for &(dx, dy, dz) in &offsets {
+                    let (x, z) = (ax + dx, az + dz);
+                    if dy != 0 {
+                        continue;
+                    }
+                    let y = ground_y(editor, x, z);
+                    let bare = is_rock && (cover == LC_BARE || cover == LC_BEACH);
+                    if editor.surface_is_sealed(x, z)
+                        || !(editor.check_for_block_absolute(x, y, z, Some(soil), None)
+                            || bare
+                                && editor.check_for_block_absolute(
+                                    x,
+                                    y,
+                                    z,
+                                    Some(BARE_GROUND),
+                                    None,
+                                ))
+                    {
+                        return None;
+                    }
+                    low = low.min(y);
+                    high = high.max(y);
                 }
-                low = low.min(y);
-                high = high.max(y);
+                if low == i32::MAX || high - low > step {
+                    return None;
+                }
+                let base_y = low + 1;
+                let occupied = offsets.iter().any(|&(dx, dy, dz)| {
+                    let (x, y, z) = (ax + dx, base_y + dy, az + dz);
+                    y > ground_y(editor, x, z)
+                        && editor.block_exists_absolute(x, y, z)
+                        && !editor.check_for_block_absolute(x, y, z, Some(LOOSE_PLANTS), None)
+                        && !editor.check_for_block_absolute(x, y, z, Some(CROPS), None)
+                });
+                (!occupied).then_some((base_y, offsets))
+            };
+            let mut found = fit(editor, schem).map(|f| (schem, f));
+            if found.is_none() && is_rock {
+                let index = sized.iter().position(|s| std::ptr::eq(s, schem));
+                found = index.and_then(|i| {
+                    smaller
+                        .iter()
+                        .find_map(|pool| fit(editor, &pool[i]).map(|f| (&pool[i], f)))
+                });
             }
-            if !ok || low == i32::MAX || high - low > MAX_BASE_STEP {
+            let Some((schem, (base_y, offsets))) = found else {
                 continue;
-            }
-            let base_y = low + 1;
-            let occupied = offsets.iter().any(|&(dx, dy, dz)| {
-                let (x, y, z) = (ax + dx, base_y + dy, az + dz);
-                y > ground_y(editor, x, z)
-                    && editor.block_exists_absolute(x, y, z)
-                    && !editor.check_for_block_absolute(x, y, z, Some(LOOSE_PLANTS), None)
-                    && !editor.check_for_block_absolute(x, y, z, Some(CROPS), None)
-            });
-            if occupied {
-                continue;
-            }
+            };
 
-            place_structure(editor, schem, ax, az, base_y, rot, None);
+            let stone = is_rock
+                .then(|| stone_at(nature.rock_stone, Some(ground), anchor, ax, az))
+                .flatten();
+            match stone {
+                Some(family) => {
+                    place_structure(editor, &in_stone(schem, family), ax, az, base_y, rot, None);
+                }
+                None => {
+                    place_structure(editor, schem, ax, az, base_y, rot, None);
+                }
+            }
             if is_rock && woods && mossy_woods(ground, anchor) {
                 moss_tops(editor, &offsets, ax, az, base_y);
             }
@@ -440,7 +724,9 @@ mod tests {
         }
         for cx in -40..40 {
             for cz in -40..40 {
-                if let Some((schem, _, rot, x, z)) = chunk_piece(cx, cz, 0.5, 0.5, 1.0) {
+                if let Some((schem, _, rot, x, z)) =
+                    chunk_piece(cx, cz, 0.5, 0.5, 1.0, 9, super::rocks())
+                {
                     for (dx, _, dz) in rotated_offsets(schem, rot) {
                         assert_eq!(((x + dx) >> 4, (z + dz) >> 4), (cx, cz));
                     }
@@ -456,7 +742,7 @@ mod tests {
             let mut bushes = 0;
             for cx in 0..100 {
                 for cz in 0..100 {
-                    match chunk_piece(cx, cz, rock, bush, 1.0) {
+                    match chunk_piece(cx, cz, rock, bush, 1.0, 9, super::rocks()) {
                         Some((_, true, ..)) => rocks += 1,
                         Some((_, false, ..)) => bushes += 1,
                         None => {}
@@ -475,8 +761,11 @@ mod tests {
         // A bush chunk stays a bush chunk whether or not rocks are on.
         for cx in 0..30 {
             for cz in 0..30 {
-                if let Some((_, false, rot, x, z)) = chunk_piece(cx, cz, 0.02, 0.05, 1.0) {
-                    let alone = chunk_piece(cx, cz, 0.0, 0.05, 1.0).map(|p| (p.2, p.3, p.4));
+                if let Some((_, false, rot, x, z)) =
+                    chunk_piece(cx, cz, 0.02, 0.05, 1.0, 9, super::rocks())
+                {
+                    let alone = chunk_piece(cx, cz, 0.0, 0.05, 1.0, 9, super::rocks())
+                        .map(|p| (p.2, p.3, p.4));
                     assert_eq!(alone, Some((rot, x, z)));
                 }
             }
@@ -603,8 +892,8 @@ mod tests {
         let (mut bushes_flat, mut bushes_rugged, mut rocks_flat, mut rocks_rugged) = (0, 0, 0, 0);
         for cx in -60..60 {
             for cz in -60..60 {
-                let flat = chunk_piece(cx, cz, 0.02, 0.05, 1.0).map(|p| p.1);
-                let rugged = chunk_piece(cx, cz, 0.02, 0.05, 3.0).map(|p| p.1);
+                let flat = chunk_piece(cx, cz, 0.02, 0.05, 1.0, 9, super::rocks()).map(|p| p.1);
+                let rugged = chunk_piece(cx, cz, 0.02, 0.05, 3.0, 9, super::rocks()).map(|p| p.1);
                 bushes_flat += i32::from(flat == Some(false));
                 bushes_rugged += i32::from(rugged == Some(false));
                 rocks_flat += i32::from(flat == Some(true));
@@ -701,7 +990,15 @@ mod tests {
         for (id, large) in [(7u64, true), (8, false)] {
             let mut editor = WorldEditor::new(tmp.path().to_path_buf(), &xzbbox, llbbox);
             let buildings = BuildingFootprintBitmap::new(&xzbbox);
-            place_mapped_rock(&mut editor, &buildings, 32, 32, id, large);
+            place_mapped_rock(
+                &mut editor,
+                &buildings,
+                32,
+                32,
+                id,
+                large,
+                &NatureArgs::default(),
+            );
             let rock: Vec<(i32, i32)> = (0..64)
                 .flat_map(|x| (0..64).map(move |z| (x, z)))
                 .filter(|&(x, z)| {
@@ -726,7 +1023,15 @@ mod tests {
         for (x, z) in (31..=33).flat_map(|x| (31..=33).map(move |z| (x, z))) {
             buildings.set(x, z);
         }
-        place_mapped_rock(&mut editor, &buildings, 32, 32, 7, true);
+        place_mapped_rock(
+            &mut editor,
+            &buildings,
+            32,
+            32,
+            7,
+            true,
+            &NatureArgs::default(),
+        );
         let any_rock = (0..64).any(|x| {
             (0..64).any(|z| (-70..20).any(|y| editor.get_block_absolute(x, y, z).is_some()))
         });
@@ -738,7 +1043,9 @@ mod tests {
         let (mut rocks, mut large) = (0, 0);
         for cx in 0..100 {
             for cz in 0..100 {
-                if let Some((schem, true, ..)) = chunk_piece(cx, cz, 1.0, 0.0, 1.0) {
+                if let Some((schem, true, ..)) =
+                    chunk_piece(cx, cz, 1.0, 0.0, 1.0, 9, super::rocks())
+                {
                     rocks += 1;
                     large += is_large(schem) as u32;
                 }
@@ -756,7 +1063,9 @@ mod tests {
         // Both densities at 1.0: every chunk rolls both, and every piece is a rock.
         for cx in 0..20 {
             for cz in 0..20 {
-                if let Some((_, is_rock, ..)) = chunk_piece(cx, cz, 1.0, 1.0, 1.0) {
+                if let Some((_, is_rock, ..)) =
+                    chunk_piece(cx, cz, 1.0, 1.0, 1.0, 9, super::rocks())
+                {
                     assert!(is_rock);
                 }
             }
@@ -767,7 +1076,7 @@ mod tests {
     fn density_zero_places_nothing() {
         for cx in -20..20 {
             for cz in -20..20 {
-                assert!(chunk_piece(cx, cz, 0.0, 0.0, 1.0).is_none());
+                assert!(chunk_piece(cx, cz, 0.0, 0.0, 1.0, 9, super::rocks()).is_none());
             }
         }
     }
@@ -782,5 +1091,45 @@ mod tests {
         assert_eq!(args.scatter.bush_density, 0.05);
         let args = Args::parse_from(["arnis", bbox[0], bbox[1], "--rocks=false", "--bushes"]);
         assert!(!args.scatter.rocks && args.scatter.bushes);
+    }
+
+    #[test]
+    fn resized_rocks_stay_in_a_chunk_and_take_their_stone() {
+        for percent in [50, 100, 150] {
+            let pool = sized_rocks(percent);
+            assert_eq!(pool.len(), rocks().len());
+            for (s, base) in pool.iter().zip(rocks()) {
+                assert!(
+                    s.width <= MAX_ROCK_WIDTH && s.length <= MAX_ROCK_WIDTH,
+                    "{percent}"
+                );
+                assert!(!s.voxels.is_empty());
+                assert_eq!(percent >= 100, s.voxels.len() >= base.voxels.len());
+            }
+        }
+        for (family, &(full, slab, stairs)) in FAMILIES.iter().enumerate() {
+            let rock = in_stone(&rocks()[0], family);
+            let known = [Some(full), slab, stairs];
+            assert!(rock.voxels.iter().all(|v| known.contains(&Some(v.3.block))));
+        }
+    }
+
+    #[test]
+    fn the_share_of_large_rocks_follows_the_option() {
+        for (share, low, high) in [(0, 0, 0), (50, 45, 55), (100, 100, 100)] {
+            let (mut large, mut all) = (0u32, 0u32);
+            for cx in 0..100 {
+                for cz in 0..100 {
+                    if let Some((schem, ..)) = chunk_piece(cx, cz, 1.0, 0.0, 1.0, share, rocks()) {
+                        large += u32::from(is_large(schem));
+                        all += 1;
+                    }
+                }
+            }
+            assert!(
+                (low..=high).contains(&(large * 100 / all)),
+                "{share}: {large} of {all}"
+            );
+        }
     }
 }

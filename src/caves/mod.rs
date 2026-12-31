@@ -1053,6 +1053,8 @@ mod tests {
         let plan_for = |region: Rect| {
             let shape = CaveShape::new(&gen, SEED, world, region, rolling_surface);
             let water = water::plan(&shape, &decor, SEED, region);
+            // Past the world edge there is no ground to ask about (a debug build stopped there).
+            assert!(!water.solid(&shape, world.max_x + 1, shape.floor() + 1, 0));
             let geodes = decoration::plan_geodes(decor.seed, &shape, &water, region, &|_, _| false);
             (water, geodes)
         };
@@ -1210,3 +1212,14 @@ mod tests {
         assert!(cave_air > 0, "nothing was carved");
     }
 }
+
+// Additions the callers in this tree need beyond upstream's cave code.
+pub mod prof;
+pub mod structures;
+
+/// No GPU erosion in this build: the caller runs its own loop.
+pub fn gpu_erode(_: &[i32], _: i32, _: i32, _: i32) -> Option<Vec<i32>> {
+    None
+}
+
+pub fn gpu_prewarm() {}

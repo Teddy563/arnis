@@ -8,30 +8,41 @@ use fastnbt::Value;
 use super::common::{min_y, world_max_y, ChunkToModify, SectionToModify, WorldColumnBitVec};
 use super::WorldEditor;
 use crate::block_definitions::{
-    intern_props, Block, BlockWithProperties, AIR, ANDESITE, BIRCH_LEAVES, BLACK_CONCRETE, BRICK,
-    BROWN_TERRACOTTA, CALCITE, COARSE_DIRT, COBBLESTONE, COBBLESTONE_SLAB, COBBLESTONE_STAIRS,
-    COBBLESTONE_WALL, COBWEB, CRACKED_DEEPSLATE_BRICKS, CRACKED_DEEPSLATE_TILES,
-    CRACKED_NETHER_BRICKS, CRACKED_POLISHED_BLACKSTONE_BRICKS, CRACKED_STONE_BRICKS, DEAD_BUSH,
+    create_stair_with_properties, intern_props, Block, BlockWithProperties, StairFacing,
+    StairShape, AIR, ANDESITE, ANDESITE_SLAB, BIRCH_LEAVES, BLACK_CONCRETE, BRICK, BRICK_SLAB,
+    BROWN_CONCRETE, BROWN_TERRACOTTA, CALCITE, COARSE_DIRT, COBBLED_DEEPSLATE,
+    COBBLED_DEEPSLATE_SLAB, COBBLESTONE, COBBLESTONE_SLAB, COBBLESTONE_STAIRS, COBBLESTONE_WALL,
+    COBWEB, CRACKED_DEEPSLATE_BRICKS, CRACKED_DEEPSLATE_TILES, CRACKED_NETHER_BRICKS,
+    CRACKED_POLISHED_BLACKSTONE_BRICKS, CRACKED_STONE_BRICKS, CYAN_TERRACOTTA, DEAD_BUSH,
     DEEPSLATE_BRICKS, DEEPSLATE_TILES, DIORITE, DIRT, DIRT_PATH, FARMLAND, FIRE, GRANITE, GRASS,
-    GRASS_BLOCK, GRAVEL, GRAY_CONCRETE, GRAY_TERRACOTTA, ICE, LIGHT_GRAY_CONCRETE,
+    GRASS_BLOCK, GRAVEL, GRAY_CONCRETE, GRAY_CONCRETE_POWDER, GRAY_CONCRETE_SLAB, GRAY_TERRACOTTA,
+    ICE, LIGHT_GRAY_CONCRETE, LIGHT_GRAY_CONCRETE_POWDER, LIGHT_GRAY_CONCRETE_SLAB,
     MOSSY_COBBLESTONE, MOSSY_COBBLESTONE_SLAB, MOSSY_COBBLESTONE_STAIRS, MOSSY_COBBLESTONE_WALL,
     MOSSY_STONE_BRICKS, MOSSY_STONE_BRICK_SLAB, MOSSY_STONE_BRICK_STAIRS, MOSSY_STONE_BRICK_WALL,
     MOSS_BLOCK, MOSS_CARPET, MUD, NETHERRACK, NETHER_BRICK, OAK_LEAVES, OAK_LOG, OAK_PLANKS,
-    PODZOL, POLISHED_ANDESITE, POLISHED_BLACKSTONE_BRICKS, QUARTZ_BLOCK, RED_TERRACOTTA, SANDSTONE,
-    SMOOTH_QUARTZ, SMOOTH_QUARTZ_SLAB, SMOOTH_QUARTZ_STAIRS, SMOOTH_SANDSTONE, SMOOTH_STONE,
+    ORANGE_TERRACOTTA, PODZOL, POLISHED_ANDESITE, POLISHED_ANDESITE_SLAB,
+    POLISHED_BLACKSTONE_BRICKS, QUARTZ_BLOCK, RED_TERRACOTTA, SANDSTONE, SMOOTH_QUARTZ,
+    SMOOTH_QUARTZ_SLAB, SMOOTH_QUARTZ_STAIRS, SMOOTH_SANDSTONE, SMOOTH_STONE, SMOOTH_STONE_SLAB,
     SNOWY_GRASS_BLOCK, SNOWY_PODZOL, SNOW_BLOCK, SNOW_LAYERS, SPRUCE_PLANKS, STONE, STONE_BRICKS,
-    STONE_BRICK_SLAB, STONE_BRICK_STAIRS, STONE_BRICK_WALL, TALL_GRASS_BOTTOM, TALL_GRASS_TOP,
-    TERRACOTTA, TINTED_GLASS, TUFF, VINES, WHITE_CONCRETE, WHITE_TERRACOTTA,
+    STONE_BRICK_SLAB, STONE_BRICK_STAIRS, STONE_BRICK_WALL, STONE_STAIRS, TALL_GRASS_BOTTOM,
+    TALL_GRASS_TOP, TERRACOTTA, TINTED_GLASS, TUFF, VINES, WATER, WHITE_CONCRETE,
+    WHITE_CONCRETE_SLAB, WHITE_TERRACOTTA, YELLOW_CONCRETE, YELLOW_CONCRETE_SLAB,
 };
 use crate::coordinate_system::cartesian::XZPoint;
-use crate::floodfill_cache::{CoordinateBitmap, SealedSurfaceBitmap};
+use crate::element_processing::surfaces::{fit_slabs, road_slab, road_surface, stairs_of};
+use crate::floodfill_cache::{BuildingIds, CoordinateBitmap, SealedSurfaceBitmap};
 use crate::ground::Ground;
 use crate::ground_generation::patch_noise;
 use crate::land_cover::{coord_hash, LC_WATER};
+use fnv::FnvHashMap;
+use rayon::prelude::*;
 
+mod decay;
+pub(crate) use decay::print_profile;
+
+const SALT_RUST: u32 = 0x5255_5354;
 const SALT_JAG: u32 = 0x4A41_4747;
 const SALT_HOLE: u32 = 0x484F_4C45;
-const SALT_CRACK: u32 = 0x4352_4B53;
 const SALT_RUBBLE: u32 = 0x5242_4C45;
 const SALT_DEPTH: u32 = 0x534E_4F57;
 const SALT_PLOW: u32 = 0x504C_4F57;
@@ -77,8 +88,17 @@ const LAMP_REACH: i32 = 12;
 pub(crate) struct WorldStyle<'a> {
     pub winter: bool,
     pub ruins: bool,
+    /// The milder decay: most buildings stand, overgrown and weathered (ruins win if both).
+    pub decay: bool,
+    /// `decay` plus small holes, street rubble and growth patches (implies `decay`).
+    pub decay2: bool,
+    /// Land made clean beside this run, as world block boxes `[min_x, min_z, max_x, max_z]`:
+    /// the decay fades out toward them.
+    pub clean: &'a [[i32; 4]],
     /// Building footprints, which the ruins break open and pile rubble around.
     pub footprints: Option<&'a CoordinateBitmap>,
+    /// The element each footprint cell belongs to, so a building decays alike in every piece.
+    pub ids: Option<&'a BuildingIds>,
     /// Mapped wall columns on the outlines omitted from the filled interiors.
     pub ruin_outlines: Option<&'a CoordinateBitmap>,
     /// A ground marking snow leaves bare: the blueprint's building outline.
@@ -87,7 +107,12 @@ pub(crate) struct WorldStyle<'a> {
 
 impl WorldStyle<'_> {
     pub(crate) fn is_active(&self) -> bool {
-        self.winter || self.ruins
+        self.winter || self.ruins || self.decay
+    }
+
+    /// Whether buildings are broken open: ruins or decay.
+    fn breaks_buildings(&self) -> bool {
+        self.ruins || self.decay
     }
 }
 
@@ -350,10 +375,635 @@ impl Terrain<'_> {
     }
 }
 
+/// An open street surface column, for levelling: its surface block and the kerb slab on it.
+struct StreetCell {
+    y: i32,
+    block: Block,
+    cap: Option<Block>,
+    road: bool,
+    sunk: bool,
+}
+
+fn is_street_slab(block: Block) -> bool {
+    matches!(
+        block,
+        GRAY_CONCRETE_SLAB
+            | LIGHT_GRAY_CONCRETE_SLAB
+            | SMOOTH_STONE_SLAB
+            | ANDESITE_SLAB
+            | POLISHED_ANDESITE_SLAB
+            | STONE_BRICK_SLAB
+            | COBBLESTONE_SLAB
+    )
+}
+
+/// The half step of a street's surface block; None for what is no street.
+fn step_slab(block: Block) -> Option<Block> {
+    Some(match block {
+        GRAY_CONCRETE | GRAY_CONCRETE_POWDER | CYAN_TERRACOTTA => GRAY_CONCRETE_SLAB,
+        WHITE_CONCRETE => WHITE_CONCRETE_SLAB,
+        YELLOW_CONCRETE => YELLOW_CONCRETE_SLAB,
+        LIGHT_GRAY_CONCRETE_POWDER => LIGHT_GRAY_CONCRETE_SLAB,
+        SMOOTH_STONE => SMOOTH_STONE_SLAB,
+        ANDESITE => ANDESITE_SLAB,
+        POLISHED_ANDESITE => POLISHED_ANDESITE_SLAB,
+        STONE_BRICKS => STONE_BRICK_SLAB,
+        COBBLED_DEEPSLATE => COBBLED_DEEPSLATE_SLAB,
+        COBBLESTONE => COBBLESTONE_SLAB,
+        BRICK => BRICK_SLAB,
+        _ => return None,
+    })
+}
+
 impl WorldEditor<'_> {
     /// Applies the run's styles to one region. Call once per region, after its last block
     /// is placed and before it is written.
     pub(crate) fn style_region(&mut self, rx: i32, rz: i32, style: &WorldStyle) {
+        self.apply_styles(rx, rz, style);
+        if let Some(surface) = road_surface().block() {
+            self.lay_road_surface(rx, rz, surface, style.footprints);
+        }
+        let regional = crate::element_processing::regional_streets::on();
+        if regional {
+            self.level_street_strips(rx, rz, style.footprints);
+        }
+        let fit = fit_slabs();
+        if regional || fit {
+            self.slab_street_steps(rx, rz, style.footprints, fit);
+        }
+    }
+
+    /// `--regional-style`: a street is level from kerb to kerb and climbs only along its
+    /// length. A walk a block off the road takes the road's level, then a strip or pit a
+    /// block off and up to three wide takes the level both sides of it share. Only
+    /// open street surfaces at ground level move, with the kerb stone on them.
+    fn level_street_strips(&mut self, rx: i32, rz: i32, buildings: Option<&CoordinateBitmap>) {
+        const WALK: i32 = 4;
+        let Some(region) = self.world.regions.get(&(rx, rz)) else {
+            return;
+        };
+        let terrain = Terrain {
+            ground: self.ground.as_deref(),
+            origin: (self.ground_origin_x, self.ground_origin_z),
+            overrides: &self.road_surface_overrides,
+            sealed: self.sealed_surface.as_deref(),
+            sunk: self.sunk_streets.as_deref(),
+            transparent_to_snow: &self.transparent_to_snow,
+        };
+        let at = |x: i32, y: i32, z: i32| self.world.get_block(x, y, z);
+        let chunks: Vec<_> = region.chunks.iter().map(|c| c.0).collect();
+        let found: Vec<((i32, i32), StreetCell)> = chunks
+            .into_par_iter()
+            .flat_map_iter(|(cx, cz)| {
+                let mut cells = Vec::new();
+                let (bx, bz) = (((rx << 5) + cx) << 4, ((rz << 5) + cz) << 4);
+                for (x, z) in (bz..bz + 16).flat_map(|z| (bx..bx + 16).map(move |x| (x, z))) {
+                    if buildings.is_some_and(|b| b.contains(x, z)) {
+                        continue;
+                    }
+                    let g = terrain.ground_y(x, z);
+                    let Some((y, block)) = (g - 4..=g + 4).rev().find_map(|y| {
+                        let block = at(x, y, z)?;
+                        step_slab(block).map(|_| (y, block))
+                    }) else {
+                        continue;
+                    };
+                    let cap = at(x, y + 1, z).filter(|&b| is_street_slab(b));
+                    let top = y + i32::from(cap.is_some());
+                    if at(x, top + 1, z).is_some() || at(x, top + 2, z).is_some() {
+                        continue;
+                    }
+                    let road = matches!(
+                        block,
+                        GRAY_CONCRETE
+                            | GRAY_CONCRETE_POWDER
+                            | CYAN_TERRACOTTA
+                            | WHITE_CONCRETE
+                            | YELLOW_CONCRETE
+                    );
+                    let sunk = self.on_sunk_street(x, z);
+                    cells.push((
+                        (x, z),
+                        StreetCell {
+                            y,
+                            block,
+                            cap,
+                            road,
+                            sunk,
+                        },
+                    ));
+                }
+                cells
+            })
+            .collect();
+        let mut cells: FnvHashMap<(i32, i32), StreetCell> = FnvHashMap::default();
+        for (c, cell) in found {
+            cells.insert(c, cell);
+        }
+        let was: Vec<((i32, i32), i32)> = cells.iter().map(|(&c, s)| (c, s.y)).collect();
+        const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        // A whole walk a block off the road beside it takes the road's level.
+        let door =
+            |x: i32, y: i32, z: i32| at(x, y, z).is_some_and(|b| b.name().ends_with("_door"));
+        let mut walks: FnvHashMap<(i32, i32), Option<i32>> = FnvHashMap::default();
+        for (&(x, z), road) in cells.iter().filter(|(_, c)| c.road && !c.sunk) {
+            for (dx, dz) in SIDES {
+                let cell = |k: i32| cells.get(&(x + k * dx, z + k * dz));
+                let Some(first) = cell(1).filter(|c| !c.road && (c.y - road.y).abs() == 1) else {
+                    continue;
+                };
+                let same = |c: &&StreetCell| !c.road && !c.sunk && c.y == first.y;
+                let run = (1..=WALK)
+                    .take_while(|&k| cell(k).is_some_and(|c| same(&c)))
+                    .count() as i32;
+                // The walk ends here: at a wall or a garden, or back at the road's level. It
+                // stays up where lowering it would bare the earth side of a garden.
+                let end = (x + (run + 1) * dx, z + (run + 1) * dz);
+                if cell(run + 1).is_some_and(|c| c.y != road.y)
+                    || (road.y < first.y
+                        && at(end.0, first.y, end.1).is_some_and(|b| {
+                            matches!(b, GRASS_BLOCK | DIRT | COARSE_DIRT | PODZOL)
+                        }))
+                {
+                    continue;
+                }
+                for k in 1..=run {
+                    let to = walks
+                        .entry((x + k * dx, z + k * dz))
+                        .or_insert(Some(road.y));
+                    if *to != Some(road.y) {
+                        *to = None;
+                    }
+                }
+            }
+        }
+        let found: Vec<((i32, i32), i32)> = walks
+            .into_iter()
+            .filter_map(|((x, z), y)| {
+                let y = y?;
+                // Raised pavement would bury the foot of a door.
+                let buries =
+                    y > cells[&(x, z)].y && SIDES.iter().any(|&(dx, dz)| door(x + dx, y, z + dz));
+                (!buries).then_some(((x, z), y))
+            })
+            .collect();
+        for (c, y) in found {
+            if let Some(cell) = cells.get_mut(&c) {
+                cell.y = y;
+            }
+        }
+        // Strips and pits: the narrowest first, so the road beside a strip is no pit. Each cell's
+        // level and whether it is sunk, on the region's own grid.
+        let place = |x: i32, z: i32| {
+            (x >> 9 == rx && z >> 9 == rz).then(|| ((z & 511) * 512 + (x & 511)) as usize)
+        };
+        let mut grid: Vec<Option<(i32, bool)>> = vec![None; 512 * 512];
+        for (&(x, z), cell) in &cells {
+            grid[place(x, z).expect("a cell of the region")] = Some((cell.y, cell.sunk));
+        }
+        for width in [1, 2, 3, 1, 2, 3, 1, 2, 3] {
+            let level = |x: i32, z: i32| place(x, z).and_then(|i| grid[i]);
+            let found: Vec<((i32, i32), i32)> = was
+                .par_iter()
+                .filter_map(|&((x, z), _)| {
+                    let (y, sunk) = level(x, z)?;
+                    let beside = |y: i32| {
+                        SIDES
+                            .iter()
+                            .filter(|&&(dx, dz)| level(x + dx, z + dz).is_some_and(|n| n.0 == y))
+                            .count()
+                    };
+                    [(1, 0), (0, 1)].iter().find_map(|&(dx, dz)| {
+                        // The first cell each way at another level.
+                        let side = |s: i32| {
+                            (1..=width).find_map(|k| {
+                                match level(x + s * k * dx, z + s * k * dz) {
+                                    Some(n) if n.1 != sunk => Some(None),
+                                    Some(n) if n.0 == y => None,
+                                    n => Some(n.map(|n| (k, n.0))),
+                                }
+                            })?
+                        };
+                        let ((a, la), (b, lb)) = (side(-1)?, side(1)?);
+                        (la == lb
+                            && (la - y).abs() == 1
+                            && a + b - 1 <= width
+                            && beside(la) >= beside(y))
+                        .then_some(((x, z), la))
+                    })
+                })
+                .collect();
+            for ((x, z), y) in found {
+                if let Some(cell) = place(x, z).and_then(|i| grid[i].as_mut()) {
+                    cell.0 = y;
+                }
+            }
+        }
+        for ((x, z), from) in was {
+            let Some((to, _)) = place(x, z).and_then(|i| grid[i]).filter(|c| c.0 != from) else {
+                continue;
+            };
+            let (block, cap) = (cells[&(x, z)].block, cells[&(x, z)].cap);
+            let mut put = |y: i32, block: Block| {
+                self.world
+                    .set_block_with_properties(x, y, z, BlockWithProperties::simple(block));
+            };
+            for y in to + 1..=from + 1 {
+                put(y, AIR);
+            }
+            put(to, block);
+            if let Some(cap) = cap {
+                put(to + 1, cap);
+            }
+        }
+    }
+
+    /// A half step (or a curb Arnis laid) with another one a block higher beside it leaves a
+    /// whole block between them: the lower one becomes a stair climbing to it.
+    fn stair_up_slabs(&mut self, rx: i32, rz: i32) {
+        const SIDES: [((i32, i32), StairFacing); 4] = [
+            ((1, 0), StairFacing::East),
+            ((-1, 0), StairFacing::West),
+            ((0, 1), StairFacing::South),
+            ((0, -1), StairFacing::North),
+        ];
+        let Some(region) = self.world.regions.get(&(rx, rz)) else {
+            return;
+        };
+        let terrain = Terrain {
+            ground: self.ground.as_deref(),
+            origin: (self.ground_origin_x, self.ground_origin_z),
+            overrides: &self.road_surface_overrides,
+            sealed: self.sealed_surface.as_deref(),
+            sunk: self.sunk_streets.as_deref(),
+            transparent_to_snow: &self.transparent_to_snow,
+        };
+        // Walk slabs have no stairs of their own before 26.3: stone ones look closest.
+        let stairs_of = |b: Block| {
+            stairs_of(b).or_else(|| {
+                matches!(b, LIGHT_GRAY_CONCRETE_SLAB | SMOOTH_STONE_SLAB).then_some(STONE_STAIRS)
+            })
+        };
+        let mut found = Vec::new();
+        for ((cx, cz), chunk) in region.chunks.iter() {
+            let (bx, bz) = (((rx << 5) + cx) << 4, ((rz << 5) + cz) << 4);
+            for (x, z) in (bz..bz + 16).flat_map(|z| (bx..bx + 16).map(move |x| (x, z))) {
+                let g = terrain.ground_y(x, z);
+                for y in g - 40..=g + 41 {
+                    let Some(block) = chunk.get_block((x & 15) as u8, y, (z & 15) as u8) else {
+                        continue;
+                    };
+                    let Some(stairs) = stairs_of(block) else {
+                        continue;
+                    };
+                    // Not on roofs: a road, or the paving of a walk, lies under the slab.
+                    let walk = terrain.sealed(x, z)
+                        || chunk
+                            .get_block((x & 15) as u8, y - 1, (z & 15) as u8)
+                            .is_some_and(|b| {
+                                matches!(b, GRAY_CONCRETE | GRAY_CONCRETE_POWDER | CYAN_TERRACOTTA)
+                                    || crate::element_processing::highways::SIDEWALK_PAVING
+                                        .contains(&b)
+                            });
+                    if !walk {
+                        continue;
+                    }
+                    let air = |x: i32, y: i32, z: i32| self.world.get_block(x, y, z).is_none();
+                    if !air(x, y + 1, z) {
+                        continue;
+                    }
+                    let up = SIDES.iter().find(|((dx, dz), _)| {
+                        let (nx, nz) = (x + dx, z + dz);
+                        let higher = self.world.get_block(nx, y + 1, nz);
+                        higher.is_some_and(|b| {
+                            stairs_of(b).is_some() || b.name().ends_with("_stairs")
+                        }) && air(nx, y + 2, nz)
+                    });
+                    if let Some(&(_, facing)) = up {
+                        found.push((x, y, z, stairs, facing));
+                    }
+                }
+            }
+        }
+        for (x, y, z, stairs, facing) in found {
+            let block = create_stair_with_properties(stairs, facing, StairShape::Straight);
+            self.world.set_block_with_properties(x, y, z, block);
+        }
+    }
+
+    /// `--regional-style`: where a road or pavement rises a whole block, the lower side takes
+    /// a half step in its own material. Only surfaces at ground level with a sealed column on
+    /// one side of the step, so floors, roofs and rock keep their edges.
+    fn slab_street_steps(
+        &mut self,
+        rx: i32,
+        rz: i32,
+        buildings: Option<&CoordinateBitmap>,
+        fit: bool,
+    ) {
+        let Some(region) = self.world.regions.get(&(rx, rz)) else {
+            return;
+        };
+        let terrain = Terrain {
+            ground: self.ground.as_deref(),
+            origin: (self.ground_origin_x, self.ground_origin_z),
+            overrides: &self.road_surface_overrides,
+            sealed: self.sealed_surface.as_deref(),
+            sunk: self.sunk_streets.as_deref(),
+            transparent_to_snow: &self.transparent_to_snow,
+        };
+        let inside = |x: i32, z: i32| buildings.is_some_and(|b| b.contains(x, z));
+        let regional = crate::element_processing::regional_streets::on();
+        // The slab a surface takes here. Fitted slabs go by the road mask, and without
+        // `--regional-style` they are all this pass lays.
+        let paved = |x: i32, z: i32, block: Block| {
+            terrain.sealed(x, z) || matches!(block, GRAY_CONCRETE | GRAY_CONCRETE_POWDER)
+        };
+        let slab_of = |x: i32, z: i32, block: Block| {
+            if !fit {
+                return step_slab(block);
+            }
+            let road = paved(x, z, block).then(|| road_slab(block)).flatten();
+            road.or_else(|| regional.then(|| step_slab(block)).flatten())
+        };
+        let chunks: Vec<_> = region.chunks.iter().collect();
+        let found: Vec<(i32, i32, i32, BlockWithProperties)> = chunks
+            .into_par_iter()
+            .flat_map_iter(|((cx, cz), chunk)| {
+                let mut found = Vec::new();
+                let (bx, bz) = (((rx << 5) + cx) << 4, ((rz << 5) + cz) << 4);
+                for (x, z) in (bz..bz + 16).flat_map(|z| (bx..bx + 16).map(move |x| (x, z))) {
+                    // Where the street really lies: the topmost street block by the ground level,
+                    // which a road laid over its cross section can miss by a block or two.
+                    let g = terrain.ground_y(x, z);
+                    let at = |y: i32| {
+                        let block = chunk.get_block((x & 15) as u8, y, (z & 15) as u8)?;
+                        Some((y, slab_of(x, z, block)?))
+                    };
+                    let street = (g - 2..=g + 2).rev().find_map(at);
+                    // Ramps and bridge decks the ground level knows nothing of.
+                    // ponytail: 40 blocks up; a taller viaduct keeps its full steps.
+                    let deck: Vec<(i32, Block)> = if fit {
+                        (g - 40..=g + 40)
+                            .filter_map(|y| {
+                                let block = chunk.get_block((x & 15) as u8, y, (z & 15) as u8)?;
+                                let open = |y: i32| self.world.get_block(x, y, z).is_none();
+                                let slab = road_slab(block)
+                                    .filter(|_| paved(x, z, block) && open(y + 1) && open(y + 2))?;
+                                (street.is_none_or(|s| s.0 != y)).then_some((y, slab))
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    // Tunnel floors and decks of the graded roads, wherever the ground is.
+                    let graded: Vec<(i32, bool)> = if fit {
+                        crate::grading::floors(x, z).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let mut here: Vec<(i32, Block)> = street.into_iter().chain(deck).collect();
+                    for &(y, _) in &graded {
+                        let block = chunk.get_block((x & 15) as u8, y, (z & 15) as u8);
+                        if let Some(slab) = block.and_then(road_slab) {
+                            if here.iter().all(|h| h.0 != y) {
+                                here.push((y, slab));
+                            }
+                        }
+                    }
+                    for (y, slab) in here {
+                        let planned = graded.iter().any(|g| g.0 == y);
+                        let open = |y: i32| self.world.get_block(x, y, z).is_none();
+                        // A car park keeps the drawing Arnis gives it; fitted slabs match it.
+                        let lot = !fit && self.in_car_park(x, z);
+                        if (inside(x, z) && !planned) || lot || !open(y + 1) || !open(y + 2) {
+                            continue;
+                        }
+                        // Whether column (nx, nz) is an open street whose top block is at `h`.
+                        let top_at = |nx: i32, nz: i32, h: i32| {
+                            let carried = fit && crate::grading::floors(nx, nz).any(|f| f.0 == h);
+                            if inside(nx, nz) && !carried {
+                                return false;
+                            }
+                            // The region next door may be gone: its road mask tells it.
+                            if (nx >> 9, nz >> 9) != (rx, rz) {
+                                return carried
+                                    || terrain.sealed(nx, nz) && terrain.ground_y(nx, nz) == h;
+                            }
+                            let block = |y: i32| self.world.get_block(nx, y, nz);
+                            block(h)
+                                .and_then(|b| {
+                                    if carried {
+                                        road_slab(b)
+                                    } else {
+                                        slab_of(nx, nz, b)
+                                    }
+                                })
+                                .is_some()
+                                && block(h + 1).is_none()
+                        };
+                        const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+                        let rises = SIDES.map(|(dx, dz)| {
+                            let (nx, nz) = (x + dx, z + dz);
+                            (planned
+                                || terrain.sealed(nx, nz)
+                                || chunk
+                                    .get_block((x & 15) as u8, y, (z & 15) as u8)
+                                    .is_some_and(|b| paved(x, z, b)))
+                                && top_at(nx, nz, y + 1)
+                        });
+                        let higher: Vec<(i32, i32)> = SIDES
+                            .into_iter()
+                            .zip(rises)
+                            .filter_map(|(d, rises)| rises.then_some(d))
+                            .collect();
+                        // One slab per surface: a stone brick of the road's works lying in
+                        // the road takes the road's slab, not its own light one.
+                        let patch = fit
+                            && chunk
+                                .get_block((x & 15) as u8, y, (z & 15) as u8)
+                                .is_some_and(|b| b == STONE_BRICKS || b == STONE)
+                            && SIDES
+                                .iter()
+                                .filter(|&&(dx, dz)| {
+                                    (y - 1..=y + 1).any(|h| {
+                                        matches!(
+                                            self.world.get_block(x + dx, h, z + dz),
+                                            Some(
+                                                GRAY_CONCRETE
+                                                    | GRAY_CONCRETE_POWDER
+                                                    | CYAN_TERRACOTTA
+                                            )
+                                        )
+                                    })
+                                })
+                                .count()
+                                >= 2;
+                        let road_piece = patch.then(|| road_slab(GRAY_CONCRETE)).flatten();
+                        let slab = road_piece.unwrap_or(slab);
+                        let asphalt = chunk
+                            .get_block((x & 15) as u8, y, (z & 15) as u8)
+                            .is_some_and(|b| paved(x, z, b));
+                        let road = fit && (planned || asphalt);
+                        // The higher cell takes a half step of its own where the climb goes on
+                        // past it: a slab here would leave a whole block to it, a stair does not.
+                        let goes_on = |&(dx, dz): &(i32, i32)| {
+                            SIDES
+                                .iter()
+                                .any(|&(ex, ez)| top_at(x + dx + ex, z + dz + ez, y + 2))
+                        };
+                        let climb = road.then(|| higher.iter().copied().find(goes_on)).flatten();
+                        let Some(&(dx, dz)) = higher.first() else {
+                            // Where the true height passes the half; not above a lower cell,
+                            // which would then be a whole block down.
+                            let half = graded.contains(&(y, true))
+                                && SIDES.iter().all(|&(dx, dz)| !top_at(x + dx, z + dz, y - 1));
+                            if half {
+                                found.push((x, y + 1, z, BlockWithProperties::simple(slab)));
+                            }
+                            continue;
+                        };
+                        // A road climbing a block a cell takes stairs, facing the climb; where
+                        // it has just started climbing, one that came from a stair below does too.
+                        let (dx, dz) = climb.unwrap_or((dx, dz));
+                        let climbing = road
+                            && (climb.is_some()
+                                || (higher.len() == 1 && top_at(x - dx, z - dz, y - 1)));
+                        let stairs = climbing
+                            .then(|| {
+                                road_piece.or_else(|| {
+                                    road_slab(chunk.get_block((x & 15) as u8, y, (z & 15) as u8)?)
+                                })
+                            })
+                            .flatten()
+                            .and_then(stairs_of);
+                        let half = match stairs {
+                            Some(stairs) => {
+                                let facing = match (dx, dz) {
+                                    (1, 0) => StairFacing::East,
+                                    (-1, 0) => StairFacing::West,
+                                    (0, 1) => StairFacing::South,
+                                    _ => StairFacing::North,
+                                };
+                                create_stair_with_properties(stairs, facing, StairShape::Straight)
+                            }
+                            None => BlockWithProperties::simple(slab),
+                        };
+                        found.push((x, y + 1, z, half));
+                    }
+                }
+                found
+            })
+            .collect();
+        // Before 26.3 concrete has no slab, and the nearest look like holes in a flat road: a
+        // Mini Earth keeps full steps there.
+        let plain = crate::mini_earth::on()
+            && crate::java_version::target() != crate::java_version::JavaVersion::V26_3;
+        let odd = |b: &BlockWithProperties| {
+            let name = b.block.name();
+            [
+                "gray_concrete_",
+                "white_concrete_",
+                "yellow_concrete_",
+                "deepslate_tile_",
+                "smooth_quartz_",
+            ]
+            .iter()
+            .any(|kind| {
+                name.strip_prefix(kind)
+                    .is_some_and(|n| n == "slab" || n == "stairs")
+            })
+        };
+        let found = found.into_iter().filter(|f| !(plain && odd(&f.3)));
+        for (x, y, z, block) in found {
+            self.world.set_block_with_properties(x, y, z, block);
+        }
+        if fit {
+            self.stair_up_slabs(rx, rz);
+        }
+    }
+
+    /// Turns the powder a plain `--road-surface` was laid in into `surface`. Powder that would
+    /// fall or lies by water becomes the concrete water makes of it. Beside gray concrete
+    /// roads, the walks laid in the same grey take the lighter one of other paths.
+    fn lay_road_surface(
+        &mut self,
+        rx: i32,
+        rz: i32,
+        surface: Block,
+        buildings: Option<&crate::floodfill_cache::CoordinateBitmap>,
+    ) {
+        let Some(region) = self.world.regions.get(&(rx, rz)) else {
+            return;
+        };
+        let wet = |x: i32, y: i32, z: i32| {
+            if (x >> 9, z >> 9) == (rx, rz) {
+                self.world.get_block(x, y, z) == Some(WATER)
+            } else {
+                // The region next door may be gone already: the map tells it, in every run.
+                self.water_at(x, z)
+            }
+        };
+        let chunks: Vec<_> = region.chunks.iter().collect();
+        let found: Vec<(i32, i32, i32, Block)> = chunks
+            .into_par_iter()
+            .flat_map_iter(|((cx, cz), chunk)| {
+                let mut found = Vec::new();
+                let (bx, bz) = (((rx << 5) + cx) << 4, ((rz << 5) + cz) << 4);
+                for sy in chunk.sections.keys() {
+                    let Some(section) = chunk.sections.get(sy) else {
+                        continue;
+                    };
+                    let walks =
+                        surface == GRAY_CONCRETE && section.storage.may_contain(GRAY_CONCRETE);
+                    if !walks && !section.storage.may_contain(GRAY_CONCRETE_POWDER) {
+                        continue;
+                    }
+                    for (index, block) in section.storage.iter().enumerate() {
+                        let road = block == GRAY_CONCRETE_POWDER;
+                        if !road && !(walks && block == GRAY_CONCRETE) {
+                            continue;
+                        }
+                        let (x, y, z) = (
+                            bx + (index & 15) as i32,
+                            i32::from(sy) * 16 + (index >> 8) as i32,
+                            bz + ((index >> 4) & 15) as i32,
+                        );
+                        // A wall or roof of powder is not a road.
+                        if buildings.is_some_and(|b| b.contains(x, z)) && !self.on_carriageway(x, z)
+                        {
+                            continue;
+                        }
+                        let new = if !road {
+                            if !self.on_mapped_path(x, z) || self.on_carriageway(x, z) {
+                                continue;
+                            }
+                            POLISHED_ANDESITE
+                        } else if surface != GRAY_CONCRETE_POWDER {
+                            surface
+                        } else if self.world.get_block(x, y - 1, z).is_none_or(|b| b == WATER)
+                            || self.world.get_block(x, y + 1, z) == Some(WATER)
+                            || [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                                .iter()
+                                .any(|&(dx, dz)| wet(x + dx, y, z + dz))
+                        {
+                            GRAY_CONCRETE
+                        } else {
+                            continue;
+                        };
+                        found.push((x, y, z, new));
+                    }
+                }
+                found
+            })
+            .collect();
+        for (x, y, z, block) in found {
+            self.world
+                .set_block_with_properties(x, y, z, BlockWithProperties::simple(block));
+        }
+    }
+
+    fn apply_styles(&mut self, rx: i32, rz: i32, style: &WorldStyle) {
         if !style.is_active() {
             return;
         }
@@ -365,17 +1015,23 @@ impl WorldEditor<'_> {
             sunk: self.sunk_streets.as_deref(),
             transparent_to_snow: &self.transparent_to_snow,
         };
+        // The heights of this region and its neighbours before any of them is ruined, so the
+        // eaves at a region line read what stands on the other side.
+        if let Some(f) = style.footprints.filter(|_| style.breaks_buildings()) {
+            for (nx, nz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (rx + dx, rz + dz))) {
+                if let Some(r) = self.world.regions.get(&(nx, nz)) {
+                    self.ruin_tops
+                        .add_region((nx, nz), r.chunks.iter(), f, style.ruin_outlines);
+                }
+            }
+        }
+        let tops = style
+            .footprints
+            .filter(|_| style.breaks_buildings())
+            .map(|_| &self.ruin_tops);
         let Some(region) = self.world.regions.get_mut(&(rx, rz)) else {
             return;
         };
-        let tops = style.footprints.filter(|_| style.ruins).map(|f| {
-            RegionTops::build(
-                (rx << 9, rz << 9),
-                region.chunks.iter(),
-                f,
-                style.ruin_outlines,
-            )
-        });
         for ((cx, cz), chunk) in region.chunks.iter_mut() {
             let base = (((rx << 5) + cx) << 4, ((rz << 5) + cz) << 4);
             let columns: Vec<(Column, i32)> = (0..16u8)
@@ -389,10 +1045,11 @@ impl WorldEditor<'_> {
                 let in_building =
                     |col: &Column| style.footprints.is_some_and(|f| f.contains(col.x, col.z));
                 let mut fires = Vec::new();
+                let growth = decay::Growth::new(base, style, &terrain);
                 let plans = style
                     .footprints
                     .zip(tops.as_ref())
-                    .map(|(f, tops)| plan_ruins(&columns, f, tops));
+                    .map(|(f, tops)| plan_ruins(&columns, f, tops, style.ids));
                 for &(col, ground_y) in &columns {
                     let plan = plans
                         .as_ref()
@@ -400,7 +1057,9 @@ impl WorldEditor<'_> {
                     if let Some(plan) = plan {
                         ruin_building(chunk, col, ground_y, plan, &mut fires);
                     } else {
-                        ruin_open_ground(chunk, col, ground_y, &terrain, style, &mut fires);
+                        ruin_open_ground(
+                            chunk, col, ground_y, &terrain, style, &growth, &mut fires,
+                        );
                     }
                 }
                 // Once every wall of the chunk has come down as far as it will.
@@ -413,12 +1072,14 @@ impl WorldEditor<'_> {
                             hang_vines(chunk, col, ground_y, footprints);
                         }
                     }
-                    wreck_a_car(chunk, base, &columns, &terrain, footprints);
+                    wreck_a_car(chunk, base, &columns, &terrain, footprints, WRECK_ODDS);
                 }
                 // Last, so the clearance check sees every plant and vine of the chunk.
                 for spot in fires {
                     light_fire(chunk, spot);
                 }
+            } else if style.decay {
+                decay::decay_chunk(chunk, base, &columns, &terrain, style, tops);
             }
             if style.winter {
                 for &(col, ground_y) in &columns {
@@ -426,10 +1087,148 @@ impl WorldEditor<'_> {
                 }
             }
         }
+        if style.breaks_buildings() {
+            self.remove_orphan_halves(rx, rz);
+        }
+    }
+
+    /// Takes away the door or bed half the ruins left without its other half. Halves in a
+    /// region not in memory are taken to be there.
+    fn remove_orphan_halves(&mut self, rx: i32, rz: i32) {
+        let world = &self.world;
+        let Some(region) = world.regions.get(&(rx, rz)) else {
+            return;
+        };
+        let mut orphans = Vec::new();
+        for ((cx, cz), chunk) in region.chunks.iter() {
+            let (bx, bz) = (((rx << 5) + cx) << 4, ((rz << 5) + cz) << 4);
+            for sy in sections_down(chunk) {
+                let Some(section) = chunk.sections.get(sy) else {
+                    continue;
+                };
+                for index in 0..4096usize {
+                    if !is_paired(section.get_block_at_index(index)) {
+                        continue;
+                    }
+                    let at = (
+                        bx + (index & 15) as i32,
+                        i32::from(sy) * 16 + (index >> 8) as i32,
+                        bz + ((index >> 4) & 15) as i32,
+                    );
+                    let seen = |x: i32, y: i32, z: i32| {
+                        world.regions.contains_key(&(x >> 9, z >> 9)).then(|| {
+                            world
+                                .get_block(x, y, z)
+                                .map(|b| (b, world.get_properties(x, y, z)))
+                        })
+                    };
+                    if is_orphan(at, seen) {
+                        orphans.push(at);
+                    }
+                }
+            }
+        }
+        for (x, y, z) in orphans {
+            self.world
+                .set_block_with_properties(x, y, z, BlockWithProperties::from_arc(AIR, None));
+        }
     }
 }
 
-#[derive(Clone, Copy)]
+/// Doors and beds, the blocks that come in twos.
+fn is_paired(block: Block) -> bool {
+    static TABLE: OnceLock<Vec<bool>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        (0..=u16::MAX)
+            .map(|id| {
+                Block::from_raw_id(id)
+                    .try_name()
+                    .is_some_and(|n| n.ends_with("_door") || n.ends_with("_bed"))
+            })
+            .collect()
+    });
+    table[usize::from(block.id())]
+}
+
+fn prop<'v>(props: Option<&'v Value>, key: &str) -> Option<&'v str> {
+    match props? {
+        Value::Compound(map) => match map.get(key)? {
+            Value::String(s) => Some(s.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The state of a block: what was stored with it, or else what its id bakes in.
+fn state_of(block: Block, stored: Option<Arc<Value>>) -> Option<Arc<Value>> {
+    stored.or_else(|| block.properties().map(intern_props))
+}
+
+/// Where the other half of a door or bed at `at` stands, and which half that is.
+fn partner_of(
+    at: (i32, i32, i32),
+    block: Block,
+    props: Option<&Value>,
+) -> Option<((i32, i32, i32), &'static str)> {
+    let name = block.try_name()?;
+    if name.ends_with("_door") {
+        return Some(if prop(props, "half") == Some("upper") {
+            ((at.0, at.1 - 1, at.2), "lower")
+        } else {
+            ((at.0, at.1 + 1, at.2), "upper")
+        });
+    }
+    if !name.ends_with("_bed") {
+        return None;
+    }
+    let (dx, dz) = match prop(props, "facing") {
+        Some("north") => (0, -1),
+        Some("south") => (0, 1),
+        Some("east") => (1, 0),
+        Some("west") => (-1, 0),
+        _ => return None,
+    };
+    // A bed's foot faces toward its head.
+    Some(if prop(props, "part") == Some("head") {
+        ((at.0 - dx, at.1, at.2 - dz), "foot")
+    } else {
+        ((at.0 + dx, at.1, at.2 + dz), "head")
+    })
+}
+
+/// Whether the door or bed half at `at` has lost its other half. `lookup` gives None for
+/// somewhere it cannot see, and Some(None) for air there.
+#[allow(clippy::type_complexity)]
+fn is_orphan(
+    at: (i32, i32, i32),
+    lookup: impl Fn(i32, i32, i32) -> Option<Option<(Block, Option<Arc<Value>>)>>,
+) -> bool {
+    let Some((block, stored)) = lookup(at.0, at.1, at.2).flatten() else {
+        return false;
+    };
+    let props = state_of(block, stored);
+    let Some((other, want)) = partner_of(at, block, props.as_deref()) else {
+        return false;
+    };
+    match lookup(other.0, other.1, other.2) {
+        None => false,
+        Some(None) => true,
+        Some(Some((b, stored))) => {
+            let key = if want == "head" || want == "foot" {
+                "part"
+            } else {
+                "half"
+            };
+            let p = state_of(b, stored);
+            b.try_name() != block.try_name()
+                || prop(p.as_deref(), key) != Some(want)
+                || prop(p.as_deref(), "facing") != prop(props.as_deref(), "facing")
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Column {
     lx: u8,
     lz: u8,
@@ -561,6 +1360,8 @@ struct RuinPlan {
     eave: i32,
     /// The column's top before the ruins.
     top: i32,
+    /// What names the building, the same in every piece that sees it.
+    key: u64,
 }
 
 /// How far up or down the next column over a corner walk looks, so it follows a slanted
@@ -596,11 +1397,12 @@ fn building_corner(footprints: &CoordinateBitmap, x: i32, z: i32) -> (i32, i32) 
     at
 }
 
-/// The heights of a region's building columns before the ruins, so a building's walls and
-/// eaves read alike from each of its chunks.
-struct RegionTops {
-    min: (i32, i32),
-    tops: Vec<i16>,
+/// The heights of building columns before the ruins, region by region, so a building's walls
+/// and eaves read alike from each of its chunks, and across a region line.
+// ponytail: a region's table lives as long as the editor; drop far regions if a huge run needs it.
+#[derive(Default)]
+pub(super) struct RegionTops {
+    regions: FnvHashMap<(i32, i32), Vec<i16>>,
 }
 
 const NO_TOP: i16 = i16::MIN;
@@ -608,12 +1410,19 @@ const NO_TOP: i16 = i16::MIN;
 const EAVE_REACH: i32 = 48;
 
 impl RegionTops {
-    fn build<'c>(
-        min: (i32, i32),
+    /// Records region `at`, once, from its blocks as they stand. Do it before any block of
+    /// the region or its neighbours is ruined.
+    pub(super) fn add_region<'c>(
+        &mut self,
+        at: (i32, i32),
         chunks: impl Iterator<Item = ((i32, i32), &'c ChunkToModify)>,
         footprints: &CoordinateBitmap,
         outlines: Option<&CoordinateBitmap>,
-    ) -> Self {
+    ) {
+        if self.regions.contains_key(&at) {
+            return;
+        }
+        let min = (at.0 << 9, at.1 << 9);
         let mut tops = vec![NO_TOP; 512 * 512];
         for ((cx, cz), chunk) in chunks {
             let sections = sections_down(chunk);
@@ -628,30 +1437,44 @@ impl RegionTops {
                         continue;
                     }
                     if let Some((y, _)) = (Column { lx, lz, x, z }).top_in(chunk, &sections) {
-                        let at = ((z - min.1) * 512 + (x - min.0)) as usize;
-                        if let Some(slot) = tops.get_mut(at) {
+                        let i = ((z - min.1) * 512 + (x - min.0)) as usize;
+                        if let Some(slot) = tops.get_mut(i) {
                             *slot = y.clamp(i32::from(NO_TOP) + 1, i32::from(i16::MAX)) as i16;
                         }
                     }
                 }
             }
         }
-        Self { min, tops }
+        self.regions.insert(at, tops);
     }
 
     fn get(&self, x: i32, z: i32) -> Option<i32> {
-        let (dx, dz) = (x - self.min.0, z - self.min.1);
-        if !(0..512).contains(&dx) || !(0..512).contains(&dz) {
-            return None;
-        }
-        let top = self.tops[(dz * 512 + dx) as usize];
+        let tops = self.regions.get(&(x >> 9, z >> 9))?;
+        let top = tops[((z & 511) * 512 + (x & 511)) as usize];
         (top != NO_TOP).then_some(i32::from(top))
     }
 }
 
+/// What names a building to the decay: its element id where known, which no piece or region
+/// edge changes, else the corner the walk over the footprints reaches.
+fn building_key(ids: Option<&BuildingIds>, footprints: &CoordinateBitmap, x: i32, z: i32) -> u64 {
+    match ids.and_then(|i| i.get(x, z)) {
+        Some(id) => id_key(id),
+        None => corner_key(building_corner(footprints, x, z)),
+    }
+}
+
+fn id_key(id: u64) -> u64 {
+    coord_hash(id as i32, (id >> 32) as i32)
+}
+
+fn corner_key(corner: (i32, i32)) -> u64 {
+    coord_hash(corner.0, corner.1)
+}
+
 /// Mostly the building's own, with a slow drift for terraces, whose footprints join up.
-fn decay_of(corner: (i32, i32), x: i32, z: i32) -> Decay {
-    let own = (coord_hash(corner.0, corner.1) >> 16) as f64 % 1000.0 / 1000.0;
+fn decay_of(key: u64, x: i32, z: i32) -> Decay {
+    let own = (key >> 16) as f64 % 1000.0 / 1000.0;
     let v = 0.75 * own + 0.25 * patch_noise(x, z, 40, SALT_DECAY);
     match v {
         v if v < 0.17 => Decay::Fallen,
@@ -668,6 +1491,7 @@ fn plan_ruins(
     columns: &[(Column, i32)],
     footprints: &CoordinateBitmap,
     tops: &RegionTops,
+    ids: Option<&BuildingIds>,
 ) -> [[Option<RuinPlan>; 16]; 16] {
     let mut plans = [[None; 16]; 16];
     let Some(&(first, _)) = columns.first() else {
@@ -714,11 +1538,16 @@ fn plan_ruins(
             // Keep the interior plan based on the fill, whose edges also mark the eaves.
             if top > ground_y + 1 {
                 if let Some((1, wx, wz)) = nearest_footprint(footprints, x, z) {
+                    let key = match ids.and_then(|i| i.get(wx, wz)) {
+                        Some(id) => id_key(id),
+                        None => corner_key(corner_of(wx, wz)),
+                    };
                     plans[usize::from(col.lz)][usize::from(col.lx)] = Some(RuinPlan {
-                        decay: decay_of(corner_of(wx, wz), wx, wz),
+                        decay: decay_of(key, wx, wz),
                         wall: true,
                         eave: top,
                         top,
+                        key,
                     });
                 }
             }
@@ -743,11 +1572,16 @@ fn plan_ruins(
                 }
             }
         }
+        let key = match ids.and_then(|i| i.get(x, z)) {
+            Some(id) => id_key(id),
+            None => corner_key(corner_of(x, z)),
+        };
         plans[usize::from(col.lz)][usize::from(col.lx)] = Some(RuinPlan {
-            decay: decay_of(corner_of(x, z), x, z),
+            decay: decay_of(key, x, z),
             wall,
             eave,
             top,
+            key,
         });
     }
     plans
@@ -1091,7 +1925,7 @@ fn hang_vines(
     }
 }
 
-/// Streets and yards: cracked paving with grass coming through, rubble along the ruins,
+/// Streets and yards: paving grown over in patches as in the decay, rubble along the ruins,
 /// and lamps gone dark.
 fn ruin_open_ground(
     chunk: &mut ChunkToModify,
@@ -1099,6 +1933,7 @@ fn ruin_open_ground(
     ground_y: i32,
     terrain: &Terrain,
     style: &WorldStyle,
+    growth: &decay::Growth,
     fires: &mut Vec<FireSpot>,
 ) {
     let Some((top, block)) = col.top(chunk) else {
@@ -1116,7 +1951,7 @@ fn ruin_open_ground(
 
     if let Some(footprints) = style.footprints {
         if let Some((d, wx, wz)) = nearest_footprint(footprints, col.x, col.z) {
-            let decay = decay_of(building_corner(footprints, wx, wz), wx, wz);
+            let decay = decay_of(building_key(style.ids, footprints, wx, wz), wx, wz);
             let height = heap_height(col, d, decay);
             if height > 0 {
                 let material = wall_material(chunk, col, wx, wz, ground_y);
@@ -1126,28 +1961,19 @@ fn ruin_open_ground(
         }
     }
 
-    if terrain.sealed(col.x, col.z) {
-        // A crack network: broken patches the roots have opened up.
-        if patch_noise(col.x, col.z, 7, SALT_CRACK) < 0.32 {
-            let ground = match h % 10 {
-                0..=3 => GRASS_BLOCK,
-                4 | 5 => COARSE_DIRT,
-                6 | 7 => GRAVEL,
-                8 => MOSS_BLOCK,
-                _ => COBBLESTONE,
-            };
-            col.set(chunk, top, ground);
-            if matches!(ground, GRASS_BLOCK | MOSS_BLOCK) {
-                if (h >> 16).is_multiple_of(14) {
-                    col.set(chunk, top + 1, street_bush(h));
-                } else {
-                    grow(chunk, col, top + 1, h >> 8, 70);
-                }
-            }
-        }
-    } else if block == GRASS_BLOCK {
-        // Lawns gone wild.
-        grow(chunk, col, top + 1, h >> 8, 30);
+    let open = col.get(chunk, top + 1).is_none();
+    let t = growth.ruin_growth_t(col.x, col.z);
+    decay::grow_over(chunk, col, top, block, terrain, 1.0, Some(t));
+    // Here and there a bush has come up where the paving gave way.
+    if open
+        && terrain.sealed(col.x, col.z)
+        && (h >> 16).is_multiple_of(45)
+        && col
+            .get(chunk, top)
+            .is_some_and(|b| matches!(b, GRASS_BLOCK | MOSS_BLOCK))
+        && col.get(chunk, top + 2).is_none()
+    {
+        col.set(chunk, top + 1, street_bush(h));
     }
 }
 
@@ -1162,7 +1988,16 @@ fn street_bush(h: u64) -> Block {
 
 /// How far the nearest footprint cell is, up to `RUBBLE_REACH`, and where it is.
 fn nearest_footprint(footprints: &CoordinateBitmap, x: i32, z: i32) -> Option<(i32, i32, i32)> {
-    (1..=RUBBLE_REACH).find_map(|d| {
+    nearest_within(footprints, x, z, RUBBLE_REACH)
+}
+
+fn nearest_within(
+    footprints: &CoordinateBitmap,
+    x: i32,
+    z: i32,
+    reach: i32,
+) -> Option<(i32, i32, i32)> {
+    (1..=reach).find_map(|d| {
         (-d..=d).find_map(|dz| {
             (-d..=d)
                 .filter(|dx| dx.abs() == d || dz.abs() == d)
@@ -1257,9 +2092,10 @@ fn wreck_a_car(
     columns: &[(Column, i32)],
     terrain: &Terrain,
     footprints: &CoordinateBitmap,
+    odds: u64,
 ) {
     let h = coord_hash(base.0, base.1);
-    if !h.is_multiple_of(WRECK_ODDS) {
+    if !h.is_multiple_of(odds) {
         return;
     }
     let (lx, lz) = (4 + ((h >> 8) % 8) as i32, 4 + ((h >> 16) % 8) as i32);
@@ -1363,6 +2199,53 @@ fn weathered(block: Block, h: u64) -> Option<Block> {
         _ => return None,
     };
     (roll < share).then_some(variant)
+}
+
+/// A prop's block after the years: a pure function of the position, so cells agree.
+pub(super) fn decayed(
+    placed: BlockWithProperties,
+    x: i32,
+    y: i32,
+    z: i32,
+    solid: bool,
+) -> Option<BlockWithProperties> {
+    let h = coord_hash(x ^ y.wrapping_mul(0x9E37), z ^ y.wrapping_mul(0x79B9));
+    let roll = (h >> 16) % 100;
+    match kind(placed.block) {
+        Kind::Light => return None,
+        Kind::Glass => return (roll < if solid { 50 } else { 25 }).then_some(placed),
+        Kind::Thin => return (solid || roll < 85).then_some(placed),
+        Kind::Solid | Kind::Shaped => {}
+        _ => return Some(placed),
+    }
+    if !solid && roll < 6 {
+        return None;
+    }
+    if kind(placed.block) == Kind::Solid && placed.properties.is_none() {
+        let patch = patch_noise(
+            x.wrapping_add(y.wrapping_mul(5)),
+            z.wrapping_sub(y.wrapping_mul(3)),
+            3,
+            SALT_RUST,
+        );
+        let swap = if solid {
+            (patch < 0.08).then_some(MOSS_BLOCK)
+        } else {
+            (patch < 0.4).then_some(match h % 4 {
+                0 => ORANGE_TERRACOTTA,
+                1 => BROWN_CONCRETE,
+                2 => TERRACOTTA,
+                _ => BROWN_TERRACOTTA,
+            })
+        };
+        if let Some(block) = swap {
+            return Some(BlockWithProperties::simple(block));
+        }
+    }
+    Some(match weathered(placed.block, h >> 24) {
+        Some(block) => BlockWithProperties::from_arc(block, placed.properties),
+        None => placed,
+    })
 }
 
 fn rubble(h: u64) -> Block {
@@ -1538,6 +2421,28 @@ mod tests {
     };
 
     #[test]
+    fn props_rust_and_models_only_weather() {
+        let count = |block: Block, solid: bool| {
+            let (mut kept, mut gone, mut changed) = (0, 0, 0);
+            for i in 0..4000 {
+                let (x, y, z) = (i % 20, i / 400, i / 20 % 20);
+                match decayed(BlockWithProperties::simple(block), x, y, z, solid) {
+                    None => gone += 1,
+                    Some(b) if b.block == block => kept += 1,
+                    Some(_) => changed += 1,
+                }
+            }
+            (kept, gone, changed)
+        };
+        let (kept, gone, changed) = count(BLACK_CONCRETE, false);
+        assert!(kept > 1500 && (100..500).contains(&gone) && changed > 800);
+        let (kept, gone, changed) = count(BLACK_CONCRETE, true);
+        assert!(kept > 3000 && gone == 0 && changed > 50);
+        assert_eq!(count(LANTERN, true).1, 4000);
+        assert!(count(GLASS, false).1 > 2500);
+    }
+
+    #[test]
     fn blocks_sort_into_what_snow_and_ruin_do_with_them() {
         assert_eq!(kind(AIR), Kind::Air);
         assert_eq!(kind(crate::block_definitions::WATER), Kind::Water);
@@ -1660,6 +2565,7 @@ mod tests {
                     wall,
                     eave: 30,
                     top: 30,
+                    key: 0,
                 };
                 ruin_building(&mut chunk, col, 0, plan, &mut Vec::new());
                 assert_eq!(col.get(&chunk, 0), Some(STONE));
@@ -1673,7 +2579,7 @@ mod tests {
     }
 
     /// Stands a block of `size` by `size` at the origin of a chunk and maps its footprint.
-    fn square_building(
+    pub(super) fn square_building(
         size: i32,
         height: i32,
     ) -> (ChunkToModify, Vec<(Column, i32)>, CoordinateBitmap) {
@@ -1709,8 +2615,10 @@ mod tests {
         (chunk, columns, footprints)
     }
 
-    fn tops_of(chunk: &ChunkToModify, footprints: &CoordinateBitmap) -> RegionTops {
-        RegionTops::build((0, 0), std::iter::once(((0, 0), chunk)), footprints, None)
+    pub(super) fn tops_of(chunk: &ChunkToModify, footprints: &CoordinateBitmap) -> RegionTops {
+        let mut tops = RegionTops::default();
+        tops.add_region((0, 0), std::iter::once(((0, 0), chunk)), footprints, None);
+        tops
     }
 
     #[test]
@@ -1760,7 +2668,7 @@ mod tests {
     #[test]
     fn a_building_has_one_corner_and_one_plan_all_across() {
         let (chunk, columns, footprints) = square_building(10, 20);
-        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints));
+        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints), None);
         assert!(plans[0][0].is_none());
         for z in 2..12 {
             for x in 2..12 {
@@ -1784,14 +2692,15 @@ mod tests {
         );
         outlines.set(1, 6);
         outlines.set(1, 7);
-        let original = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints));
-        let tops = RegionTops::build(
+        let original = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints), None);
+        let mut tops = RegionTops::default();
+        tops.add_region(
             (0, 0),
             std::iter::once(((0, 0), &chunk)),
             &footprints,
             Some(&outlines),
         );
-        let styled = plan_ruins(&columns, &footprints, &tops);
+        let styled = plan_ruins(&columns, &footprints, &tops, None);
         let wall = styled[6][1].expect("the mapped wall stands on the polygon edge");
         assert!(original[6][1].is_none() && wall.wall);
         assert!(styled[7][1].is_none(), "bare ground keeps its own plan");
@@ -1819,6 +2728,7 @@ mod tests {
             wall,
             eave: 20,
             top: 20,
+            key: 0,
         };
         let (wall, inside) = (at(2, 6), at(6, 6));
         ruin_building(&mut chunk, wall, 0, plan(true), &mut Vec::new());
@@ -1843,6 +2753,7 @@ mod tests {
             wall: true,
             eave: 100,
             top: 100,
+            key: 0,
         };
         assert!(standing_height(col, 100, 0, plan) >= 55);
         assert!(standing_height(col, 20, 0, plan) <= 10);
@@ -1895,7 +2806,7 @@ mod tests {
         };
         // The wall stood to 12 and has come down to 6: the slab hanging off it goes.
         let mut chunk = standing(12);
-        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints));
+        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints), None);
         for y in 7..=12 {
             wall.set(&mut chunk, y, AIR);
         }
@@ -1905,7 +2816,7 @@ mod tests {
 
         // Beside a wall still standing that high it stays.
         let mut chunk = standing(12);
-        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints));
+        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints), None);
         drop_overhangs(&mut chunk, eave, 0, &plans);
         assert_eq!(eave.get(&chunk, 12), Some(STONE_BRICK_SLAB));
 
@@ -1914,7 +2825,7 @@ mod tests {
         for y in 1..=12 {
             eave.set(&mut chunk, y, OAK_LOG);
         }
-        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints));
+        let plans = plan_ruins(&columns, &footprints, &tops_of(&chunk, &footprints), None);
         for y in 7..=12 {
             wall.set(&mut chunk, y, AIR);
         }
@@ -2165,5 +3076,288 @@ mod tests {
             .count();
         assert_eq!(turned, 550);
         assert_eq!(weathered(OAK_LOG, 0), None);
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn world(
+        blocks: &[((i32, i32, i32), Block)],
+    ) -> impl Fn(i32, i32, i32) -> Option<Option<(Block, Option<Arc<Value>>)>> {
+        let map: std::collections::HashMap<_, _> = blocks.iter().copied().collect();
+        move |x, y, z| {
+            // Nothing is known past x = 100.
+            (x < 100).then(|| map.get(&(x, y, z)).map(|&b| (b, None)))
+        }
+    }
+
+    #[test]
+    fn a_door_or_bed_half_alone_is_an_orphan() {
+        use crate::block_definitions::{
+            OAK_DOOR, OAK_DOOR_UPPER, RED_BED_NORTH_FOOT, RED_BED_NORTH_HEAD, RED_BED_SOUTH_HEAD,
+        };
+        let door = world(&[((5, 1, 5), OAK_DOOR), ((5, 2, 5), OAK_DOOR_UPPER)]);
+        assert!(!is_orphan((5, 1, 5), &door));
+        assert!(!is_orphan((5, 2, 5), &door));
+        let lower = world(&[((5, 1, 5), OAK_DOOR)]);
+        assert!(is_orphan((5, 1, 5), &lower));
+        let upper = world(&[((5, 2, 5), OAK_DOOR_UPPER)]);
+        assert!(is_orphan((5, 2, 5), &upper));
+
+        // A north bed has its head at lower z than its foot.
+        let bed = world(&[
+            ((5, 1, 5), RED_BED_NORTH_FOOT),
+            ((5, 1, 4), RED_BED_NORTH_HEAD),
+        ]);
+        assert!(!is_orphan((5, 1, 5), &bed));
+        assert!(!is_orphan((5, 1, 4), &bed));
+        let head = world(&[((5, 1, 4), RED_BED_NORTH_HEAD)]);
+        assert!(is_orphan((5, 1, 4), &head));
+        let foot = world(&[((5, 1, 5), RED_BED_NORTH_FOOT)]);
+        assert!(is_orphan((5, 1, 5), &foot));
+        // Another bed's head beside it is no partner.
+        let wrong = world(&[
+            ((5, 1, 5), RED_BED_NORTH_FOOT),
+            ((5, 1, 4), RED_BED_SOUTH_HEAD),
+        ]);
+        assert!(is_orphan((5, 1, 5), &wrong));
+        // A half whose partner stands where nothing is known stays.
+        let edge = world(&[((99, 1, 5), RED_BED_NORTH_FOOT)]);
+        assert!(is_orphan((99, 1, 5), &edge));
+        let bed_east = world(&[((99, 1, 5), crate::block_definitions::RED_BED_EAST_FOOT)]);
+        assert!(!is_orphan((99, 1, 5), &bed_east));
+        assert!(is_paired(OAK_DOOR) && !is_paired(STONE));
+    }
+
+    #[test]
+    fn a_building_decays_the_same_whichever_piece_sees_it() {
+        // One building, x 0..20, cut by a piece edge: one piece sees x < 10, the other x >= 10.
+        let cut = |lo: i32, hi: i32| {
+            let bbox =
+                crate::coordinate_system::cartesian::XZBBox::rect_from_min_max(lo, 0, hi, 20)
+                    .unwrap();
+            let mut fp = CoordinateBitmap::new(&bbox);
+            for x in lo..=hi {
+                for z in 0..=20 {
+                    fp.set(x, z);
+                }
+            }
+            fp
+        };
+        let (left, right) = (cut(0, 9), cut(10, 19));
+        let mut ids = BuildingIds::default();
+        for x in 0..20 {
+            for z in 0..=20 {
+                ids.claim(x, z, 2, 123_456_789_012);
+            }
+        }
+        // Without ids the corner differs across the cut: the old bug.
+        assert_ne!(
+            building_key(None, &left, 5, 5),
+            building_key(None, &right, 15, 5)
+        );
+        let key = |fp: &CoordinateBitmap, x, z| building_key(Some(&ids), fp, x, z);
+        assert_eq!(key(&left, 5, 5), key(&right, 15, 5));
+        assert_eq!(key(&left, 0, 0), key(&right, 19, 20));
+        // So the building keeps one roll from end to end.
+        assert_eq!(
+            decay_of(key(&left, 5, 5), 5, 5),
+            decay_of(key(&right, 15, 5), 5, 5)
+        );
+        // Another building rolls on its own id.
+        assert_ne!(id_key(1), id_key(2));
+    }
+
+    #[test]
+    fn overlapping_buildings_go_to_the_outline_then_the_lower_id() {
+        let mut ids = BuildingIds::default();
+        for (rank, id) in [(1, 5), (2, 9), (2, 7), (0, 1), (1, 2)] {
+            ids.claim(0, 0, rank, id);
+        }
+        assert_eq!(ids.get(0, 0), Some(7));
+        assert_eq!(ids.get(1, 0), None);
+    }
+
+    #[test]
+    fn eaves_read_across_a_region_line() {
+        let mut footprints = CoordinateBitmap::new(
+            &crate::coordinate_system::cartesian::XZBBox::rect_from_min_max(500, 0, 520, 15)
+                .unwrap(),
+        );
+        let (left, right) = (ChunkToModify::default(), ChunkToModify::default());
+        let mut left = left;
+        let mut right = right;
+        // Chunk (31, 0) of region 0 and chunk (0, 0) of region 1 both hold a wall column.
+        for (chunk, x) in [(&mut left, 511), (&mut right, 512)] {
+            chunk.set_block((x & 15) as u8, 12, 3, STONE_BRICKS);
+            footprints.set(x, 3);
+        }
+        let mut tops = RegionTops::default();
+        tops.add_region((0, 0), std::iter::once(((31, 0), &left)), &footprints, None);
+        assert_eq!(tops.get(512, 3), None);
+        tops.add_region((1, 0), std::iter::once(((0, 0), &right)), &footprints, None);
+        assert_eq!(tops.get(511, 3), Some(12));
+        assert_eq!(tops.get(512, 3), Some(12));
+        assert_eq!(tops.get(-1, 3), None);
+    }
+
+    #[test]
+    fn a_plain_road_surface_is_one_block_everywhere_but_in_walls() {
+        use crate::block_definitions::GRASS_BLOCK;
+        use crate::coordinate_system::cartesian::XZBBox;
+        let area = XZBBox::rect_from_xz_lengths(64.0, 64.0).unwrap();
+        let llbbox = crate::coordinate_system::geographic::LLBBox::new(0.0, 0.0, 1.0, 1.0).unwrap();
+        let mut walls = CoordinateBitmap::new(&area);
+        walls.set(40, 40);
+        let mut paths = CoordinateBitmap::new(&area);
+        paths.set(30, 30);
+        for surface in [GRAY_CONCRETE, GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA] {
+            let mut e = WorldEditor::new("unused".into(), &area, llbbox);
+            e.set_mapped_paths(Arc::new(paths.clone()));
+            for (x, z) in (10..20).flat_map(|x| (10..20).map(move |z| (x, z))) {
+                e.set_block_absolute(GRASS_BLOCK, x, 1, z, None, None);
+                e.set_block_absolute(GRAY_CONCRETE_POWDER, x, 2, z, None, None);
+            }
+            // A road over nothing, one by water, a wall of powder, and a walk.
+            e.set_block_absolute(GRAY_CONCRETE_POWDER, 25, 5, 25, None, None);
+            e.set_block_absolute(WATER, 20, 2, 15, None, None);
+            e.set_block_absolute(GRAY_CONCRETE_POWDER, 40, 3, 40, None, None);
+            e.set_block_absolute(GRAY_CONCRETE, 30, 2, 30, None, None);
+            e.lay_road_surface(0, 0, surface, Some(&walls));
+            assert_eq!(e.get_block_absolute(12, 2, 12), Some(surface));
+            assert_eq!(e.get_block_absolute(40, 3, 40), Some(GRAY_CONCRETE_POWDER));
+            // Powder neither falls nor lies by water.
+            let safe = if surface == GRAY_CONCRETE_POWDER {
+                GRAY_CONCRETE
+            } else {
+                surface
+            };
+            assert_eq!(e.get_block_absolute(25, 5, 25), Some(safe));
+            assert_eq!(e.get_block_absolute(19, 2, 15), Some(safe));
+            // A walk in the road's own grey would not show.
+            let walk = if surface == GRAY_CONCRETE {
+                POLISHED_ANDESITE
+            } else {
+                GRAY_CONCRETE
+            };
+            assert_eq!(e.get_block_absolute(30, 2, 30), Some(walk));
+        }
+    }
+
+    #[test]
+    fn a_street_is_level_from_kerb_to_kerb_and_still_climbs() {
+        use crate::coordinate_system::cartesian::XZBBox;
+        let area = XZBBox::rect_from_xz_lengths(64.0, 64.0).unwrap();
+        let llbbox = crate::coordinate_system::geographic::LLBBox::new(0.0, 0.0, 1.0, 1.0).unwrap();
+        let mut e = WorldEditor::new("unused".into(), &area, llbbox);
+        // A road along x, 10..=14 across, pavement at z = 15, climbing a block at x = 30.
+        for x in 5..50 {
+            for z in 10..=15 {
+                let level = 10 + i32::from(x >= 30);
+                let y = match (x, z) {
+                    (_, 12) if x < 20 => level + 1,  // a strip
+                    (22..=24, 11..=12) => level - 1, // a pit
+                    (_, 15) => level + 1,            // pavement a block up
+                    _ => level,
+                };
+                e.register_road_surface_y(x, z, level);
+                let block = if z == 15 { SMOOTH_STONE } else { GRAY_CONCRETE };
+                e.set_block_absolute(block, x, y, z, None, None);
+            }
+        }
+        // A walk a block up before a lawn stays, or the lawn would show its earth.
+        for (x, z, y, block) in [
+            (55, 10, 10, GRAY_CONCRETE),
+            (55, 11, 11, SMOOTH_STONE),
+            (55, 12, 11, GRASS_BLOCK),
+        ] {
+            e.register_road_surface_y(x, z, y);
+            e.set_block_absolute(block, x, y, z, None, None);
+        }
+        e.level_street_strips(0, 0, None);
+        assert_eq!(e.get_block_absolute(55, 11, 11), Some(SMOOTH_STONE));
+        for x in 7..48 {
+            let level = 10 + i32::from(x >= 30);
+            for z in 10..=15 {
+                assert!(e.get_block_absolute(x, level, z).is_some(), "{x},{z} low");
+                assert_eq!(e.get_block_absolute(x, level + 1, z), None, "{x},{z} high");
+            }
+        }
+    }
+
+    #[test]
+    fn a_street_that_rises_a_block_gets_a_half_step() {
+        use crate::coordinate_system::cartesian::XZBBox;
+        let area = XZBBox::rect_from_xz_lengths(64.0, 64.0).unwrap();
+        let llbbox = crate::coordinate_system::geographic::LLBBox::new(0.0, 0.0, 1.0, 1.0).unwrap();
+        let mut sealed = SealedSurfaceBitmap::new(&area);
+        let mut walls = CoordinateBitmap::new(&area);
+        walls.set(20, 12);
+        let mut e = WorldEditor::new("unused".into(), &area, llbbox);
+        for (x, z) in (10..30).flat_map(|x| (10..14).map(move |z| (x, z))) {
+            // A road that climbs a block at x = 20; past z = 12 a pavement, not sealed.
+            let y = if x < 20 { 1 } else { 2 };
+            if z < 12 {
+                sealed.set(x, z);
+            }
+            e.register_road_surface_y(x, z, y);
+            let block = if z < 12 { GRAY_CONCRETE } else { SMOOTH_STONE };
+            e.set_block_absolute(block, x, y, z, None, None);
+        }
+        // A road laid a block over its ground level, as on a cross slope, steps down too.
+        for (x, y, z) in [(40, 1, 10), (41, 2, 10)] {
+            sealed.set(x, z);
+            e.register_road_surface_y(x, z, 1);
+            e.set_block_absolute(GRAY_CONCRETE, x, y, z, None, None);
+        }
+        e.set_sealed_surface(Arc::new(sealed));
+        e.slab_street_steps(0, 0, Some(&walls), false);
+        assert_eq!(e.get_block_absolute(40, 2, 10), Some(GRAY_CONCRETE_SLAB));
+        assert_eq!(e.get_block_absolute(19, 2, 10), Some(GRAY_CONCRETE_SLAB));
+        // Nothing on the upper side, away from the step, on unsealed ground or at a wall.
+        assert_eq!(e.get_block_absolute(20, 3, 10), None);
+        assert_eq!(e.get_block_absolute(18, 2, 10), None);
+        assert_eq!(e.get_block_absolute(19, 2, 13), None);
+        assert_eq!(e.get_block_absolute(19, 2, 12), None);
+    }
+
+    #[test]
+    fn a_fitted_road_climbing_a_block_a_cell_takes_stairs() {
+        use crate::coordinate_system::cartesian::XZBBox;
+        let area = XZBBox::rect_from_xz_lengths(64.0, 64.0).unwrap();
+        let llbbox = crate::coordinate_system::geographic::LLBBox::new(0.0, 0.0, 1.0, 1.0).unwrap();
+        let mut sealed = SealedSurfaceBitmap::new(&area);
+        let mut e = WorldEditor::new("unused".into(), &area, llbbox);
+        // Level to x = 20, then a block a cell up to x = 24.
+        let height = |x: i32| 1 + (x - 20).clamp(0, 4);
+        for x in 10..30 {
+            sealed.set(x, 10);
+            e.register_road_surface_y(x, 10, height(x));
+            e.set_block_absolute(GRAY_CONCRETE, x, height(x), 10, None, None);
+        }
+        e.set_sealed_surface(Arc::new(sealed));
+        e.slab_street_steps(0, 0, None, true);
+        for x in 20..24 {
+            let b = e.get_block_absolute(x, height(x) + 1, 10).unwrap();
+            assert!(b.name().ends_with("_stairs"), "{x}: {}", b.name());
+        }
+        assert_eq!(e.get_block_absolute(19, 2, 10), None);
+    }
+
+    #[test]
+    fn a_fitted_road_on_a_deck_above_the_ground_takes_half_steps() {
+        use crate::coordinate_system::cartesian::XZBBox;
+        let area = XZBBox::rect_from_xz_lengths(64.0, 64.0).unwrap();
+        let llbbox = crate::coordinate_system::geographic::LLBBox::new(0.0, 0.0, 1.0, 1.0).unwrap();
+        let mut sealed = SealedSurfaceBitmap::new(&area);
+        let mut e = WorldEditor::new("unused".into(), &area, llbbox);
+        for x in 10..30 {
+            sealed.set(x, 10);
+            let y = if x < 20 { 8 } else { 9 };
+            e.set_block_absolute(STONE_BRICKS, x, y - 1, 10, None, None);
+            e.set_block_absolute(GRAY_CONCRETE, x, y, 10, None, None);
+        }
+        e.set_sealed_surface(Arc::new(sealed));
+        e.slab_street_steps(0, 0, None, true);
+        assert!(e.get_block_absolute(19, 9, 10).is_some());
+        assert_eq!(e.get_block_absolute(18, 9, 10), None);
     }
 }

@@ -4,7 +4,9 @@
 //! built from it carries the obligation to name the photographer. Mapillary's
 //! own guidance asks for one line per image, shaped
 //!
-//!     "Title" [link to the image] by "username" [link to the profile], licensed under CC-BY-SA
+//! ```text
+//! "Title" [link to the image] by "username" [link to the profile], licensed under CC-BY-SA
+//! ```
 //!
 //! so their example reads `[Madeira, Portugal] by [nunocaldeira], licensed
 //! under CC-BY-SA`.

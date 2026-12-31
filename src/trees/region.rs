@@ -1,5 +1,8 @@
 //! Region-aware tree library: loads a realm pack + vanilla-plus and picks a schematic per cell. Seam-safe.
 
+mod planted;
+mod wild;
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -8,7 +11,8 @@ use serde::Deserialize;
 
 use crate::ecoregion::{EcoBiome, Ecoregion};
 use crate::land_cover::coord_hash;
-use crate::trees::schematic::{load_schem, Schematic};
+use crate::trees::kinds::{self, TreeMix, KINDS};
+use crate::trees::schematic::{load_schem, true_look, Schematic};
 use crate::trees::size_weights::SizeWeights;
 use crate::trees::tree_library::{size_for_height, SizeFilter, TreeSize};
 use crate::trees::tree_pack::TreePackSource;
@@ -81,7 +85,7 @@ const PALM_GENERA: &[&str] = &[
     "Washingtonia",
 ];
 
-fn is_palm(name: &str) -> bool {
+pub(crate) fn is_palm(name: &str) -> bool {
     let genus = name.split('_').next().unwrap_or(name);
     PALM_GENERA.iter().any(|g| g.eq_ignore_ascii_case(genus))
 }
@@ -248,6 +252,50 @@ fn build_pools(
     })
 }
 
+/// What the height sliders ask of the models. The default asks nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    /// Times the measured or usual height.
+    pub height: f64,
+    /// Lowest and highest model in blocks; wins over the size cap.
+    pub range: Option<(i32, i32)>,
+    /// Share of slots that ask for a tree of 20 to 32 m.
+    pub big: f64,
+    /// What each kind of `--tree-mix` asks on top of these.
+    pub mix: Option<TreeMix>,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Shape {
+            height: 1.0,
+            range: None,
+            big: 0.0,
+            mix: None,
+        }
+    }
+}
+
+/// Which models a pick may take.
+#[derive(Clone, Copy, Default)]
+struct Allow {
+    no_palms: bool,
+    /// Heights in blocks; takes the place of the size tiers.
+    range: Option<(i32, i32)>,
+}
+
+const SALT_BIG: i32 = 0x0B16_7EE5;
+const SALT_KIND: u32 = 0x3C0_C33D;
+
+/// The models of the kinds a `--tree-mix` asks for, one community per kind.
+struct Mixed {
+    mix: TreeMix,
+    /// Among each ecoregion's communities; `None` where no ecoregion has a mix.
+    near: HashMap<(Option<u16>, usize), Community>,
+    /// From every pack.
+    all: Vec<Option<Community>>,
+}
+
 /// Whether a model, turned a number of quarter turns, fits where it is asked for.
 pub type Fits<'a> = &'a dyn Fn(usize, u8) -> bool;
 
@@ -268,6 +316,8 @@ pub struct SlotRequest<'a> {
     pub beach: bool,
     /// Which models fit the ground, as beside a road; `None` takes any.
     pub fits: Option<Fits<'a>>,
+    /// The wild forest the slot stands in.
+    pub wood: Option<crate::nature_region::forests::Wood>,
 }
 
 /// What OSM says about a mapped tree.
@@ -279,6 +329,8 @@ pub struct MappedRequest<'a> {
     pub want_height: Option<i32>,
     pub eco: Option<Ecoregion>,
     pub beach: bool,
+    /// The height sliders act on this tree too (`--keep-mapped-trees false`).
+    pub sliders: bool,
 }
 
 /// What a mapped tree grows as: its own pool, which is its genus, its leaf type or else
@@ -286,11 +338,11 @@ pub struct MappedRequest<'a> {
 pub struct MappedPick<'a> {
     lib: &'a RegionLibrary,
     own: Cow<'a, Community>,
-    own_no_palms: bool,
+    own_allow: Allow,
     choice: Choice,
     /// The habitat's community, where it is not the own pool already.
     community: Option<&'a Community>,
-    no_palms: bool,
+    allow: Allow,
     x: i32,
     z: i32,
     height: i32,
@@ -305,10 +357,7 @@ impl MappedPick<'_> {
     /// nearest height and slimmest trunk first.
     pub fn own_models(&self) -> Vec<usize> {
         let mut models = vec![self.model];
-        models.extend(
-            self.lib
-                .stand_ins(&self.own, &self.choice, self.own_no_palms),
-        );
+        models.extend(self.lib.stand_ins(&self.own, &self.choice, self.own_allow));
         models
     }
 
@@ -323,7 +372,7 @@ impl MappedPick<'_> {
             return Some((self.model, rot));
         }
         self.lib
-            .stand_ins(&self.own, &self.choice, self.own_no_palms)
+            .stand_ins(&self.own, &self.choice, self.own_allow)
             .into_iter()
             .filter(|&i| distance(i) <= limit)
             .find_map(|i| turn_to_fit(i, self.rot, fits).map(|r| (i, r)))
@@ -334,14 +383,14 @@ impl MappedPick<'_> {
         let Some(c) = self.community else {
             return Vec::new();
         };
-        let Some(choice) =
-            self.lib
-                .choose_in_community(c, self.x, self.z, self.height, self.no_palms)
+        let Some(choice) = self
+            .lib
+            .choose_in_community(c, self.x, self.z, self.height, self.allow)
         else {
             return Vec::new();
         };
         let mut models = vec![choice.picked];
-        models.extend(self.lib.stand_ins(c, &choice, self.no_palms));
+        models.extend(self.lib.stand_ins(c, &choice, self.allow));
         models
     }
 }
@@ -373,9 +422,14 @@ pub struct RegionLibrary {
     vanilla_pack: Pack,
     scale: f64,
     ground_level: i32,
+    /// One World: the floor montane is measured from, per world block (the lowest land
+    /// around it), so every run picks the same trees there. `None`: `ground_level`.
+    floor_at: Option<std::sync::Arc<dyn Fn(i32, i32) -> i32 + Send + Sync>>,
     blocks_per_meter: f64,
     sizes: SizeFilter,
     size_weights: Option<SizeWeights>,
+    shape: Shape,
+    mixed: Option<Mixed>,
     total_realm: usize,
     total_vanilla: usize,
     /// Palms were left out at load, so mixes leave them out too.
@@ -389,6 +443,10 @@ pub struct RegionLibrary {
     crowns: Vec<f64>,
     /// Model files parsed so far, for the communities mixes borrow from other packs.
     loaded: Loaded,
+    /// Models of genera planted here that neither pack grows (`attach_planted`).
+    planted: HashMap<String, Community>,
+    /// Models of the kinds in the wild forests of the area (`attach_wild`).
+    wild: HashMap<&'static str, Community>,
 }
 
 // Metres above the selection's lowest point at which a cell counts as montane.
@@ -494,7 +552,8 @@ fn preload<'a>(
         })
         .collect();
     for ((rel, wclass), schem) in todo.into_iter().zip(parsed) {
-        let idx = schem.map(|schem| {
+        let idx = schem.map(|mut schem| {
+            true_look(&rel, &mut schem);
             // A user file in a size folder takes that size.
             let size = crate::trees::pack_dir::tier_of(&rel)
                 .unwrap_or_else(|| size_for_height(schem.height));
@@ -756,9 +815,12 @@ impl RegionLibrary {
             vanilla_pack,
             scale,
             ground_level,
+            floor_at: None,
             blocks_per_meter,
             sizes,
             size_weights: None,
+            shape: Shape::default(),
+            mixed: None,
             total_realm,
             total_vanilla,
             palms_stripped: exclude_palms,
@@ -767,6 +829,8 @@ impl RegionLibrary {
             pack_dir: source.dir(),
             crowns: Vec::new(),
             loaded,
+            planted: HashMap::new(),
+            wild: HashMap::new(),
         };
         lib.mark_palms();
         lib.build_crowns();
@@ -803,7 +867,7 @@ impl RegionLibrary {
     /// Leaf columns a tree of `height` blocks covers in this pack, on average,
     /// held to the size cap the picker obeys.
     pub fn crown_columns(&self, height: i32) -> f64 {
-        let h = (self.capped_height(height).max(1) as usize).min(CROWN_TABLE_MAX);
+        let h = (self.capped_height(height, self.shape.range).max(1) as usize).min(CROWN_TABLE_MAX);
         self.crowns.get(h).copied().unwrap_or(50.0).max(4.0)
     }
 
@@ -896,8 +960,11 @@ impl RegionLibrary {
                 },
             );
         }
-        // Mixes load models from other packs.
-        self.build_crowns();
+        // Mixes load models from other packs. A Mini Earth keeps the crowns of the home realm:
+        // how thick trees stand must not depend on what else a job holds.
+        if !crate::mini_earth::on() {
+            self.build_crowns();
+        }
     }
 
     /// The palm species of `communities` as one appended community, if there are any.
@@ -1017,7 +1084,16 @@ impl RegionLibrary {
         Some(self.realm_pack.communities.len() - 1)
     }
 
-    fn is_montane(&self, elev_y: i32) -> bool {
+    /// Measures montane from `floor` at each world block instead of the area's floor.
+    pub fn set_floor_at(&mut self, floor: std::sync::Arc<dyn Fn(i32, i32) -> i32 + Send + Sync>) {
+        self.floor_at = Some(floor);
+    }
+
+    fn is_montane(&self, x: i32, z: i32, elev_y: i32) -> bool {
+        let floor = self
+            .floor_at
+            .as_ref()
+            .map_or(self.ground_level, |f| f(x, z));
         // Inverting the metre->Y affine needs the vertical blocks per metre, which compression
         // pulls well below the horizontal scale; fall back to the scale only if it is missing.
         let per_metre = if self.blocks_per_meter > 0.0 {
@@ -1025,7 +1101,7 @@ impl RegionLibrary {
         } else {
             self.scale
         };
-        f64::from(elev_y - self.ground_level) / per_metre.max(0.001) > MONTANE_METRES
+        f64::from(elev_y - floor) / per_metre.max(0.001) > MONTANE_METRES
     }
 
     /// Reweight the height bands per size tier (`--tree-size-weights`).
@@ -1033,8 +1109,209 @@ impl RegionLibrary {
         self.size_weights = Some(weights);
     }
 
+    /// Loads what `mix` asks for, from every pack. Call after `attach_ecoregions`: crown
+    /// sizes, and so how thick trees stand, stay those of the local models.
+    pub fn set_mix(&mut self, mix: TreeMix) {
+        if mix.is_local() {
+            return;
+        }
+        let wanted: Vec<usize> = (1..KINDS.len()).filter(|&k| mix.share[k] > 0).collect();
+        let mut kind_at: HashMap<usize, usize> = HashMap::new();
+        let mut species_at: HashMap<usize, String> = HashMap::new();
+        // Bundled models already loaded, the user's own among them by their leaves.
+        let table: HashMap<&str, usize> = kinds::table().collect();
+        for (key, idx) in &self.loaded {
+            let Some(i) = *idx else { continue };
+            let kind = table
+                .get(key.as_str())
+                .copied()
+                .unwrap_or_else(|| kinds::kind_of(&self.entries[i].0));
+            kind_at.insert(i, kind);
+            species_at.insert(i, kinds::species_of(key).to_string());
+        }
+        let missing: Vec<(&str, usize)> = kinds::table()
+            .filter(|(path, kind)| wanted.contains(kind) && !self.loaded.contains_key(*path))
+            .collect();
+        let parsed: Vec<Option<Schematic>> = missing
+            .par_iter()
+            .map(|(path, _)| {
+                crate::trees::tree_pack::embedded_read(path).and_then(|b| load_schem(&b).ok())
+            })
+            .collect();
+        for ((path, kind), schem) in missing.into_iter().zip(parsed) {
+            let Some(mut schem) = schem else { continue };
+            true_look(path, &mut schem);
+            let size = size_for_height(schem.height);
+            // Trunk width as the manifests class it, unknown here: all the thinnest.
+            self.entries.push((schem, size, 1));
+            let i = self.entries.len() - 1;
+            self.loaded.insert(path.to_string(), Some(i));
+            kind_at.insert(i, kind);
+            species_at.insert(i, kinds::species_of(path).to_string());
+        }
+        self.palm.resize(self.entries.len(), false);
+        for (&i, &kind) in &kind_at {
+            self.palm[i] |= kind == kinds::PALM;
+        }
+
+        let community = |models: &mut Vec<usize>, kind: usize| {
+            models.sort_unstable_by(|a, b| (&species_at[a], a).cmp(&(&species_at[b], b)));
+            models.dedup();
+            let mut species: Vec<Vec<usize>> = Vec::new();
+            let mut names: Vec<String> = Vec::new();
+            for &i in models.iter().filter(|&i| kind_at.get(i) == Some(&kind)) {
+                if names.last() != Some(&species_at[&i]) {
+                    names.push(species_at[&i].clone());
+                    species.push(Vec::new());
+                }
+                if let Some(last) = species.last_mut() {
+                    last.push(i);
+                }
+            }
+            (!species.is_empty()).then(|| Community {
+                name: String::new(),
+                habitat: Habitat::Lowland,
+                genera: names.clone(),
+                species,
+                names,
+                density: default_density(),
+            })
+        };
+        // Sorted by path first, so the order of the pool is the same in every run.
+        let mut every: Vec<(&String, usize)> = self
+            .loaded
+            .iter()
+            .filter_map(|(key, idx)| Some((key, (*idx)?)))
+            .collect();
+        every.sort_unstable();
+        let mut all: Vec<Option<Community>> = vec![None; KINDS.len()];
+        for &kind in &wanted {
+            all[kind] = community(&mut every.iter().map(|e| e.1).collect(), kind);
+        }
+        let models = |communities: &mut dyn Iterator<Item = &Community>| -> Vec<usize> {
+            communities
+                .flat_map(|c| c.species.iter().flatten().copied())
+                .collect()
+        };
+        let mut near = HashMap::new();
+        let own = models(
+            &mut self.realm_pack.communities[..self.realm_pack.own]
+                .iter()
+                .chain(&self.vanilla_pack.communities),
+        );
+        let areas = self.mixes.iter().map(|(&id, eco)| {
+            let list = eco
+                .communities
+                .iter()
+                .map(|&c| &self.realm_pack.communities[c]);
+            (Some(id), models(&mut { list }))
+        });
+        for (area, list) in areas.chain(std::iter::once((None, own))) {
+            for &kind in &wanted {
+                if let Some(c) = community(&mut list.clone(), kind) {
+                    near.insert((area, kind), c);
+                }
+            }
+        }
+        self.mixed = Some(Mixed { mix, near, all });
+    }
+
+    /// The community of the kind the mix rolls for the slot at (x, z); `None` for local
+    /// trees. Woods tagged needleleaved keep their own while the mix has local ones.
+    fn mixed_community(
+        &self,
+        x: i32,
+        z: i32,
+        eco: Option<u16>,
+        height: i32,
+        conifer_tagged: bool,
+        allow: Allow,
+    ) -> Option<&Community> {
+        let mixed = self.mixed.as_ref()?;
+        if conifer_tagged && mixed.mix.share[kinds::LOCAL] > 0 {
+            return None;
+        }
+        let kind = mixed.mix.pick(Self::grove_roll(x, z, SALT_KIND));
+        if kind == kinds::LOCAL {
+            return None;
+        }
+        let area = eco.filter(|id| self.mixes.contains_key(id));
+        let tol = height_tolerance(height);
+        let near = mixed.near.get(&(area, kind)).filter(|c| {
+            c.species
+                .iter()
+                .flatten()
+                .filter(|&&i| {
+                    self.sized(i, allow.range) && (self.entries[i].0.height - height).abs() <= tol
+                })
+                .count()
+                >= 3
+        });
+        near.or(mixed.all[kind].as_ref())
+    }
+
+    pub fn set_shape(&mut self, shape: Shape) {
+        self.shape = shape;
+    }
+
+    /// Height factor and share of big trees of the slot at (x, z): the general ones, with
+    /// those of the kind the mix rolls there.
+    fn asked(&self, x: i32, z: i32, conifer_tagged: bool) -> (f64, f64) {
+        let shape = self.shape;
+        let Some(mix) = shape.mix else {
+            return (shape.height, shape.big);
+        };
+        let kind = if conifer_tagged && mix.share[kinds::LOCAL] > 0 {
+            kinds::LOCAL
+        } else {
+            mix.pick(Self::grove_roll(x, z, SALT_KIND))
+        };
+        (
+            shape.height * f64::from(mix.height[kind]) / 100.0,
+            mix.big[kind].map_or(shape.big, |b| f64::from(b) / 100.0),
+        )
+    }
+
+    /// Whether the slot at (x, z) asks for a big tree.
+    pub fn big_slot(&self, x: i32, z: i32, conifer_tagged: bool) -> bool {
+        let big = self.asked(x, z, conifer_tagged).1;
+        big > 0.0 && crate::nature_args::roll(x, z, SALT_BIG) < big
+    }
+
+    fn shaped(&self, height: i32, x: i32, z: i32, conifer_tagged: bool, big: bool) -> i32 {
+        let mut h = height;
+        if big && self.big_slot(x, z, conifer_tagged) {
+            let t = crate::nature_args::roll(x, z, SALT_BIG ^ 1);
+            h = ((20.0 + t * 12.0) * self.scale).round() as i32;
+        }
+        let factor = self.asked(x, z, conifer_tagged).0;
+        if factor != 1.0 {
+            h = (f64::from(h) * factor).round() as i32;
+        }
+        match self.shape.range {
+            Some((lo, hi)) => h.clamp(lo, hi),
+            None => h.max(1),
+        }
+    }
+
+    /// The model height in blocks the sliders make of `height` for the slot at (x, z).
+    #[cfg(test)]
+    pub fn shaped_height(&self, height: i32, x: i32, z: i32) -> i32 {
+        self.shaped(height, x, z, false, true)
+    }
+
+    /// The height that sets how thick trees stand: big trees are a share of the trees,
+    /// so their wide crowns must not make them rarer.
+    pub fn crown_height(&self, height: i32, x: i32, z: i32) -> i32 {
+        self.shaped(height, x, z, false, false)
+    }
+
     pub fn schem(&self, idx: usize) -> &Schematic {
         &self.entries[idx].0
+    }
+
+    pub fn is_palm(&self, idx: usize) -> bool {
+        self.palm.get(idx) == Some(&true)
     }
 
     /// Model height in blocks for a slot nothing measured.
@@ -1044,13 +1321,16 @@ impl RegionLibrary {
 
     /// `want` held under the size cap and the 1:1 giant gate, so communities are
     /// judged by what they can grow within it.
-    fn capped_height(&self, want: i32) -> i32 {
+    fn capped_height(&self, want: i32, range: Option<(i32, i32)>) -> i32 {
         let gate = if self.scale >= 1.0 {
             i32::MAX
         } else {
             crate::trees::tree_library::size_cap_height(TreeSize::Tall)
         };
-        want.min(self.sizes.max_height()).min(gate)
+        match range {
+            Some((lo, hi)) => want.clamp(lo, hi).min(gate),
+            None => want.min(self.sizes.max_height()).min(gate),
+        }
     }
 
     /// Whether a size may appear: the UI tier toggle AND a scale gate (Giant only at 1:1).
@@ -1064,25 +1344,37 @@ impl RegionLibrary {
         }
     }
 
+    /// Whether model `i` is of a size asked for: within the height range where one is set,
+    /// else of an allowed tier.
+    fn sized(&self, i: usize, range: Option<(i32, i32)>) -> bool {
+        let (schem, size, _) = &self.entries[i];
+        match range {
+            Some((lo, hi)) => {
+                (lo..=hi).contains(&schem.height) && (*size != TreeSize::Giant || self.scale >= 1.0)
+            }
+            None => self.size_allowed(*size),
+        }
+    }
+
     /// Whether palms may grow in a cell with this mix.
     fn palms_at(&self, mix: Option<&EcoMix>) -> bool {
         mix.map_or(self.palms_default, |m| m.palms)
     }
 
     /// Whether `c` has a model within reach of `want` blocks.
-    fn fits(&self, c: &Community, want: i32, no_palms: bool) -> bool {
+    fn fits(&self, c: &Community, want: i32, allow: Allow) -> bool {
         let tol = height_tolerance(want);
         c.species.iter().flatten().any(|&i| {
-            !(no_palms && self.palm[i])
-                && self.size_allowed(self.entries[i].1)
+            !(allow.no_palms && self.palm[i])
+                && self.sized(i, allow.range)
                 && (self.entries[i].0.height - want).abs() <= tol
         })
     }
 
     /// Whether model `i` may be picked: no palm where they are kept out, and within the
     /// size cap unless nothing of the community is.
-    fn candidate(&self, i: usize, no_palms: bool, any_capped: bool) -> bool {
-        !(no_palms && self.palm[i]) && (!any_capped || self.size_allowed(self.entries[i].1))
+    fn candidate(&self, i: usize, allow: Allow, any_capped: bool) -> bool {
+        !(allow.no_palms && self.palm[i]) && (!any_capped || self.sized(i, allow.range))
     }
 
     /// The model of `c` closest to `want` blocks. The species is rolled among
@@ -1094,17 +1386,17 @@ impl RegionLibrary {
         x: i32,
         z: i32,
         want: i32,
-        no_palms: bool,
+        allow: Allow,
     ) -> Option<Choice> {
-        let usable = |i: usize| !(no_palms && self.palm[i]);
+        let usable = |i: usize| !(allow.no_palms && self.palm[i]);
         let any_capped = c
             .species
             .iter()
             .flatten()
-            .any(|&i| usable(i) && self.size_allowed(self.entries[i].1));
-        let cand = |i: usize| self.candidate(i, no_palms, any_capped);
+            .any(|&i| usable(i) && self.sized(i, allow.range));
+        let cand = |i: usize| self.candidate(i, allow, any_capped);
         // Nothing under the cap: the community's smallest come closest to it.
-        let want = if any_capped {
+        let want = if any_capped || allow.range.is_some() {
             want
         } else {
             c.species
@@ -1179,8 +1471,8 @@ impl RegionLibrary {
 
     /// What stands in for a pick that does not fit, as beside a road: the rest of its
     /// species, then the community's other species, nearest height and slimmest trunk first.
-    fn stand_ins(&self, c: &Community, choice: &Choice, no_palms: bool) -> Vec<usize> {
-        let cand = |i: usize| i != choice.picked && self.candidate(i, no_palms, choice.any_capped);
+    fn stand_ins(&self, c: &Community, choice: &Choice, allow: Allow) -> Vec<usize> {
+        let cand = |i: usize| i != choice.picked && self.candidate(i, allow, choice.any_capped);
         let order = |i: &usize| {
             (
                 (self.entries[*i].0.height - choice.want).abs(),
@@ -1216,18 +1508,18 @@ impl RegionLibrary {
         x: i32,
         z: i32,
         want: i32,
-        no_palms: bool,
+        allow: Allow,
         rot: u8,
         fits: Option<Fits>,
     ) -> Option<(usize, u8)> {
-        let choice = self.choose_in_community(c, x, z, want, no_palms)?;
+        let choice = self.choose_in_community(c, x, z, want, allow)?;
         let Some(fits) = fits else {
             return Some((choice.picked, rot));
         };
         if let Some(r) = turn_to_fit(choice.picked, rot, fits) {
             return Some((choice.picked, r));
         }
-        self.stand_ins(c, &choice, no_palms)
+        self.stand_ins(c, &choice, allow)
             .into_iter()
             .find_map(|i| turn_to_fit(i, rot, fits).map(|r| (i, r)))
     }
@@ -1282,19 +1574,19 @@ impl RegionLibrary {
         x: i32,
         z: i32,
         height: i32,
-        no_palms: bool,
+        allow: Allow,
     ) -> Option<&Community> {
         let (place, tag) = want.pool();
         let pool = &mix.pools[place][tag];
         let roll = Self::grove_roll(x, z, SALT_MIX);
         let c = &self.realm_pack.communities[weighted(pool, roll)?];
-        if self.fits(c, height, no_palms) {
+        if self.fits(c, height, allow) {
             return Some(c);
         }
         let fitting = |pack: &Pack, pool: &[(usize, u32)]| -> Vec<(usize, u32)> {
             pool.iter()
                 .copied()
-                .filter(|&(i, _)| self.fits(&pack.communities[i], height, no_palms))
+                .filter(|&(i, _)| self.fits(&pack.communities[i], height, allow))
                 .collect()
         };
         if let Some(i) = weighted(&fitting(&self.realm_pack, pool), roll) {
@@ -1361,15 +1653,19 @@ impl RegionLibrary {
     ) -> Option<(i32, i32, usize, u8)> {
         let s = self.slot_spacing(req.density_decided);
         let (sx, sz) = crate::trees::schematic::trunk_slot_s(x, z, s);
-        let montane =
-            self.is_montane(elev_y) && crate::ground_generation::value_noise_01(sx, sz, 64) < 0.6;
+        let montane = self.is_montane(sx, sz, elev_y)
+            && crate::ground_generation::value_noise_01(sx, sz, 64) < 0.6;
         let blend = coord_hash(sx + 7, sz + 13) % 100;
         let mix = req.eco.and_then(|e| self.mixes.get(&e.id));
-        let no_palms = !self.palms_at(mix);
-        let height = self.capped_height(
-            req.want_height
-                .unwrap_or_else(|| self.default_height(sx, sz)),
-        );
+        let allow = Allow {
+            no_palms: !self.palms_at(mix),
+            range: self.shape.range,
+        };
+        let height = req
+            .want_height
+            .unwrap_or_else(|| self.default_height(sx, sz));
+        let conifer = req.tagged && hint == Habitat::Conifer;
+        let height = self.capped_height(self.shaped(height, sx, sz, conifer, true), allow.range);
         let from_mix = mix.and_then(|mix| {
             let want = Want {
                 tagged: req.tagged.then_some(hint),
@@ -1384,14 +1680,14 @@ impl RegionLibrary {
             } else if vanilla && (67..97).contains(&blend) {
                 // The sprinkle only stands in for trees its models can reach.
                 let sprinkle = self.pick_vanilla(mix, want, sx, sz);
-                if self.fits(sprinkle, height, no_palms) {
+                if self.fits(sprinkle, height, allow) {
                     Some(sprinkle)
                 } else {
-                    self.pick_from_mix(mix, want, sx, sz, height, no_palms)
+                    self.pick_from_mix(mix, want, sx, sz, height, allow)
                         .or(Some(sprinkle))
                 }
             } else {
-                self.pick_from_mix(mix, want, sx, sz, height, no_palms)
+                self.pick_from_mix(mix, want, sx, sz, height, allow)
                     .or_else(|| vanilla.then(|| self.pick_vanilla(mix, want, sx, sz)))
             }
         });
@@ -1404,7 +1700,7 @@ impl RegionLibrary {
             }
             let ci = (coord_hash(sx + 5, sz + 9) % n as u64) as usize;
             let c = &self.realm_pack.communities[ci];
-            if self.fits(c, height, no_palms) {
+            if self.fits(c, height, allow) {
                 c
             } else {
                 self.pick_community(&self.realm_pack, hint, sx, sz, montane)
@@ -1412,7 +1708,7 @@ impl RegionLibrary {
         } else {
             let sprinkle = (blend >= 67 && !self.vanilla_pack.is_empty())
                 .then(|| self.pick_community(&self.vanilla_pack, hint, sx, sz, montane))
-                .filter(|c| self.fits(c, height, no_palms));
+                .filter(|c| self.fits(c, height, allow));
             sprinkle.unwrap_or_else(|| self.pick_community(&self.realm_pack, hint, sx, sz, montane))
         };
         // The grove noise invents clearings, which would thin the same trees
@@ -1424,9 +1720,29 @@ impl RegionLibrary {
                 return None;
             }
         }
+        // The mix picks the kind after the clearings, so it changes which trees, not how many.
+        let eco = req.eco.map(|e| e.id);
+        let (community, allow) = match self.mixed_community(sx, sz, eco, height, conifer, allow) {
+            Some(c) => (
+                c,
+                Allow {
+                    no_palms: false,
+                    ..allow
+                },
+            ),
+            None => (community, allow),
+        };
         let rot = (coord_hash(sx ^ 0x5bd1, sz ^ 0x9e37) % 4) as u8;
-        let (idx, rot) =
-            self.pick_in_community(community, sx, sz, height, no_palms, rot, req.fits)?;
+        // So does the wild forest of the place, which gives way to a mix asked for.
+        let wild = req.wood.filter(|_| self.mixed.is_none()).and_then(|wood| {
+            let tag = req.tagged.then_some(hint);
+            let (c, want) = self.wild_tree(wood, tag, sx, sz, req.want_height, allow)?;
+            self.pick_in_community(c, sx, sz, want, allow, rot, req.fits)
+        });
+        if let Some((idx, rot)) = wild {
+            return Some((sx, sz, idx, rot));
+        }
+        let (idx, rot) = self.pick_in_community(community, sx, sz, height, allow, rot, req.fits)?;
         Some((sx, sz, idx, rot))
     }
 
@@ -1457,11 +1773,19 @@ impl RegionLibrary {
     ) -> Option<MappedPick<'a>> {
         let rot = (coord_hash(x ^ 0x5bd1, z ^ 0x9e37) % 4) as u8;
         let mix = req.eco.and_then(|e| self.mixes.get(&e.id));
-        let no_palms = !self.palms_at(mix);
-        let height =
-            self.capped_height(req.want_height.unwrap_or_else(|| self.default_height(x, z)));
-        let montane =
-            self.is_montane(elev_y) && crate::ground_generation::value_noise_01(x, z, 64) < 0.6;
+        let allow = Allow {
+            no_palms: !self.palms_at(mix),
+            range: self.shape.range.filter(|_| req.sliders),
+        };
+        let height = req.want_height.unwrap_or_else(|| self.default_height(x, z));
+        let height = if req.sliders {
+            self.shaped(height, x, z, req.conifer == Some(true), true)
+        } else {
+            height
+        };
+        let height = self.capped_height(height, allow.range);
+        let montane = self.is_montane(x, z, elev_y)
+            && crate::ground_generation::value_noise_01(x, z, 64) < 0.6;
         let want = Want {
             tagged: req.conifer.map(|c| {
                 if c {
@@ -1477,18 +1801,22 @@ impl RegionLibrary {
             .filter(|_| req.beach && !want.wet && req.conifer != Some(true))
             .and_then(|m| self.beach_palms(m, x, z));
         let community = beach
-            .or_else(|| mix.and_then(|m| self.pick_from_mix(m, want, x, z, height, no_palms)))
+            .or_else(|| mix.and_then(|m| self.pick_from_mix(m, want, x, z, height, allow)))
             .unwrap_or_else(|| self.pick_community(&self.realm_pack, hint, x, z, montane));
         let pick = |own: Cow<'a, Community>, own_no_palms: bool, fallback: bool| {
-            let choice = self.choose_in_community(&own, x, z, height, own_no_palms)?;
+            let own_allow = Allow {
+                no_palms: own_no_palms,
+                ..allow
+            };
+            let choice = self.choose_in_community(&own, x, z, height, own_allow)?;
             Some(MappedPick {
                 lib: self,
                 model: choice.picked,
                 own,
-                own_no_palms,
+                own_allow,
                 choice,
                 community: fallback.then_some(community),
-                no_palms,
+                allow,
                 x,
                 z,
                 height,
@@ -1507,6 +1835,17 @@ impl RegionLibrary {
                 })
             })
         };
+        // With the sliders on mapped trees too, the mix takes the place of the genus.
+        if let Some(c) = req
+            .sliders
+            .then(|| {
+                let eco = req.eco.map(|e| e.id);
+                self.mixed_community(x, z, eco, height, req.conifer == Some(true), allow)
+            })
+            .flatten()
+        {
+            return pick(Cow::Borrowed(c), false, false);
+        }
         let mix_communities = || {
             mix.into_iter()
                 .flat_map(|m| &m.communities)
@@ -1515,8 +1854,13 @@ impl RegionLibrary {
         // A mapped genus is what stands there, planted palm or not.
         if let Some(genus) = req.genus {
             let same = |g: &str| g.eq_ignore_ascii_case(genus);
-            let found = pool(species_where(mix_communities(), same))
-                .and_then(|p| pick(p, false, true))
+            let green = genus == crate::nature_region::trees::GREEN_PLUM;
+            let stand_in = self.planted.get(genus).filter(|_| green);
+            let found = stand_in
+                .and_then(|c| pick(Cow::Borrowed(c), false, true))
+                .or_else(|| {
+                    pool(species_where(mix_communities(), same)).and_then(|p| pick(p, false, true))
+                })
                 .or_else(|| {
                     [&self.realm_pack, &self.vanilla_pack]
                         .into_iter()
@@ -1524,7 +1868,8 @@ impl RegionLibrary {
                             pool(species_where(&pack.communities, same))
                                 .and_then(|p| pick(p, false, true))
                         })
-                });
+                })
+                .or_else(|| pick(Cow::Borrowed(self.planted.get(genus)?), false, true));
             if found.is_some() {
                 return found;
             }
@@ -1532,18 +1877,18 @@ impl RegionLibrary {
         let of_type = req.conifer.and_then(|conifer| {
             let of_type = |g: &str| crate::trees::mapped::is_conifer_genus(g) == conifer;
             pool(species_where([community], of_type))
-                .and_then(|p| pick(p, no_palms, true))
+                .and_then(|p| pick(p, allow.no_palms, true))
                 .or_else(|| {
                     pool(species_where(mix_communities(), of_type))
-                        .and_then(|p| pick(p, no_palms, true))
+                        .and_then(|p| pick(p, allow.no_palms, true))
                 })
                 .or_else(|| {
                     pool(species_where(&self.realm_pack.communities, of_type))
-                        .and_then(|p| pick(p, no_palms, true))
+                        .and_then(|p| pick(p, allow.no_palms, true))
                 })
         });
         of_type
-            .or_else(|| pick(Cow::Borrowed(community), no_palms, false))
+            .or_else(|| pick(Cow::Borrowed(community), allow.no_palms, false))
             // A mapped tree always stands, even if only a palm is left to stand for it.
             .or_else(|| pick(Cow::Borrowed(community), false, false))
     }
@@ -1593,6 +1938,92 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_height_sliders_shape_what_a_slot_asks_for() {
+        let source = TreePackSource::embedded("eur");
+        let mut lib =
+            RegionLibrary::load(&source, 1.0, 0, 1.0, SizeFilter::default(), false).unwrap();
+        assert_eq!(
+            lib.shaped_height(14, 3, 4),
+            14,
+            "the default changes nothing"
+        );
+        lib.set_shape(Shape {
+            height: 1.5,
+            ..Shape::default()
+        });
+        assert_eq!(lib.shaped_height(14, 3, 4), 21);
+        lib.set_shape(Shape {
+            height: 1.5,
+            range: Some((6, 12)),
+            big: 0.0,
+            mix: None,
+        });
+        assert_eq!(lib.shaped_height(14, 3, 4), 12);
+        // Every slot of a wood picks a model inside the range.
+        let mut out = 0;
+        for x in (0..400).step_by(5) {
+            let req = SlotRequest {
+                want_height: Some(30),
+                density_decided: true,
+                ..SlotRequest::default()
+            };
+            let (_, _, idx, _) = lib.pick_slot(x, 7, Habitat::Lowland, 0, req).unwrap();
+            out += u32::from(!(6..=12).contains(&lib.schem(idx).height));
+        }
+        assert_eq!(out, 0);
+        lib.set_shape(Shape {
+            big: 0.5,
+            ..Shape::default()
+        });
+        let big = (0..1000)
+            .filter(|&x| (20..=32).contains(&lib.shaped_height(8, x, 0)))
+            .count();
+        assert!((430..570).contains(&big), "{big}");
+    }
+
+    #[test]
+    fn a_mix_gives_its_shares_of_kinds() {
+        let source = TreePackSource::embedded("eur");
+        let load = |mix: &str| {
+            let mut lib =
+                RegionLibrary::load(&source, 1.0, 0, 1.0, SizeFilter::default(), false).unwrap();
+            lib.set_mix(mix.parse().unwrap());
+            lib
+        };
+        let shares = |lib: &RegionLibrary, hint: Habitat, tagged: bool| {
+            let mut n = [0u32; 3];
+            let req = SlotRequest {
+                density_decided: true,
+                tagged,
+                ..SlotRequest::default()
+            };
+            for x in (0..600).step_by(5) {
+                for z in (0..600).step_by(5) {
+                    let (_, _, idx, _) = lib.pick_slot(x, z, hint, 0, req).unwrap();
+                    let kind = kinds::kind_of(lib.schem(idx));
+                    n[match kind {
+                        3 => 0,
+                        8 => 1,
+                        _ => 2,
+                    }] += 1;
+                }
+            }
+            n.map(|c| f64::from(c) / 144.0)
+        };
+        let [spruce, cherry, other] = shares(&load("spruce=30,cherry=70"), Habitat::Lowland, false);
+        assert!((spruce - 30.0).abs() < 3.0, "spruce {spruce} other {other}");
+        assert!((cherry - 70.0).abs() < 3.0, "cherry {cherry}");
+        // Needleleaved woods keep conifers while the mix has local trees, and only then.
+        let half = load("local=50,cherry=50");
+        let [_, cherry, _] = shares(&half, Habitat::Conifer, true);
+        assert!(cherry < 1.0, "{cherry}");
+        let [_, cherry, _] = shares(&half, Habitat::Lowland, false);
+        assert!((44.0..58.0).contains(&cherry), "{cherry}");
+        let [_, cherry, _] = shares(&load("cherry=1"), Habitat::Conifer, true);
+        assert!(cherry > 99.0, "{cherry}");
+    }
+
+    #[test]
     fn habitat_parse() {
         assert_eq!(Habitat::parse("conifer"), Habitat::Conifer);
         assert_eq!(Habitat::parse("anything"), Habitat::Lowland);
@@ -1618,14 +2049,14 @@ mod tests {
         };
 
         let uncompressed = lib(1.0);
-        assert!(!uncompressed.is_montane(base + 450));
-        assert!(uncompressed.is_montane(base + 451));
+        assert!(!uncompressed.is_montane(0, 0, base + 450));
+        assert!(uncompressed.is_montane(0, 0, base + 451));
 
         // Alps at scale 1 with the vanilla ceiling: 4441 m squeezed into 366 blocks,
         // so 450 m above the base lands 37.1 blocks up.
         let compressed = lib(366.0 / 4441.0);
-        assert!(!compressed.is_montane(base + 37));
-        assert!(compressed.is_montane(base + 38));
+        assert!(!compressed.is_montane(0, 0, base + 37));
+        assert!(compressed.is_montane(0, 0, base + 38));
     }
 
     #[test]

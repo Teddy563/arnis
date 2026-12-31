@@ -1,0 +1,25 @@
+/* The settings' drop-downs (js/pickers.js): a row of choices, or the page's own list under the field. */
+.settings-page .settings-select:hover:not(:disabled) { border-color: #6b6b6b; }
+.settings-page .settings-select:disabled { color: var(--ui-muted); cursor: not-allowed; }
+.settings-page .settings-select[aria-expanded="true"] { border-color: var(--ui-accent); }
+.settings-page .java-more[hidden], .settings-page .java-more-names[hidden], .settings-page .choice-line[hidden] { display: none; }
+
+/* The line on the chosen one stands under the row, on computers at its right edge. */
+.settings-page .settings-control:has(> .choice-line) { flex-wrap: wrap; row-gap: 4px; max-width: 60%; }
+.settings-page .choice-line { flex: 1 1 100%; margin: 0; text-align: right; }
+.settings-page .segmented-control .segment:disabled { cursor: not-allowed; }
+
+.picker-list {
+  position: fixed; z-index: 21000; box-sizing: border-box; padding: 4px; overflow: auto; max-width: min(420px, calc(100vw - 16px));
+  border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 9px; background: #2c2c2c; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  color: #f2f2f2; font: 13px/18px Inter, Avenir, Helvetica, Arial, sans-serif; text-align: left; outline: none; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+}
+.picker-list > div { position: relative; box-sizing: border-box; min-height: 32px; padding: 7px 34px 7px 10px; border-radius: 6px; cursor: pointer; }
+.picker-list > .is-at { background: rgba(255, 255, 255, 0.12); }
+/* The keyboard's place has a ring too; a pointer shows it by itself. */
+.picker-list:focus-visible > .is-at { box-shadow: inset 0 0 0 2px #fff; }
+.picker-list > [aria-selected="true"] { font-weight: 600; }
+.picker-list > [aria-selected="true"]::after { content: ""; position: absolute; top: 9px; right: 13px; width: 5px; height: 10px; border: solid var(--primary-accent, #fecc44); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.picker-list > [aria-disabled="true"] { color: #a4a4a4; cursor: not-allowed; }
+
+/* A finished Real Earth world (js/finished.js): quieter than Mini Earth's, Start stays the main button. */

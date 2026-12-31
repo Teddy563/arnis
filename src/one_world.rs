@@ -36,12 +36,20 @@ pub const CLIP_PAD_BLOCKS: i32 = 128;
 /// neighbour's ground reaches across the seam. Anything wider still loses its far side there.
 pub const PIECE_HALO_BLOCKS: i32 = 32;
 // Whole chunks, so the piece's own chunk snap gives its build rect back exactly.
-const _: () = assert!(PIECE_HALO_BLOCKS % 16 == 0);
+const _: () = assert!(PIECE_HALO_BLOCKS % 16 == 0 && MINI_HALO_BLOCKS % 16 == 0);
+/// The halo of a piece of a Mini Earth.
+pub const MINI_HALO_BLOCKS: i32 = 320;
 
 /// What a piece over `rect` builds: `rect` grown by `PIECE_HALO_BLOCKS`, but never past
 /// the job's `selection`, which a single run would not build either.
 pub fn piece_build_rect(rect: &XZBBox, selection: &XZBBox) -> XZBBox {
-    let h = PIECE_HALO_BLOCKS;
+    // A Mini Earth has its decks, tunnels, wide buildings and banks close together: at 32
+    // blocks they step at piece borders, at 300 none did in six test areas.
+    let h = if crate::mini_earth::get().is_some() {
+        MINI_HALO_BLOCKS
+    } else {
+        PIECE_HALO_BLOCKS
+    };
     XZBBox::rect_from_min_max(
         (rect.min_x() - h).max(selection.min_x()),
         (rect.min_z() - h).max(selection.min_z()),
@@ -128,12 +136,26 @@ pub struct Manifest {
     pub cave_seed: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cave_datum_y: Option<i32>,
+    /// Block column of `--strongholds one`, chosen by the first area that asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stronghold_one: Option<(i32, i32)>,
     /// Metre to Y mapping shared by every area. Set at creation; worlds from
     /// before version 3 take it from their first terrain area.
     pub elevation: Option<ElevationAffine>,
+    /// Server Earth: the preset hash this storey was built with, and which storey it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storey: Option<i32>,
     /// `--seed` of the first area; later areas and pieces build with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
+    /// `--seed-version` of a seeded world; absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_version: Option<u32>,
+    /// `infinite_city::CITY_RULES` of an Arnis Infinite world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city_rules: Option<u32>,
     /// Set once `--world-border` put the border around the world; later areas widen it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub world_border: bool,
@@ -148,6 +170,9 @@ pub struct Manifest {
     /// The world map item Arnis made: the only map a redraw repaints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_id: Option<i32>,
+    /// `--mini-earth`: which made-up data set the world is built from (`mini_earth::dataset`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<serde_json::Value>,
 }
 
 /// A job built in pieces: the window's settings for it and how far it got.
@@ -242,8 +267,26 @@ impl Manifest {
             height_multiplier,
             cave_seed: args.cave_seed,
             cave_datum_y: args.cave_datum_y,
+            stronghold_one: None,
             // One section up, so water carved at the lowest level stays above the floor.
             elevation: args.terrain().then(|| {
+                if let Some(run) = &args.cell_run {
+                    return run.cell.affine();
+                }
+                if let Some(run) = &args.storey_run {
+                    return run.affine();
+                }
+                // A mini world keeps its own metres: y = ground level + height, every run.
+                if crate::mini_earth::on() {
+                    let bpm = scale * height_multiplier;
+                    let low = crate::mini_earth::LOWEST_M;
+                    return ElevationAffine {
+                        min_height_m: low,
+                        blocks_per_meter: bpm,
+                        ground_level: args.ground_level + (low * bpm).round() as i32,
+                        soft_top: None,
+                    };
+                }
                 let mut e = ElevationAffine::whole_earth(
                     scale * height_multiplier,
                     crate::ground::min_ground_level_for(args) + 16,
@@ -256,13 +299,21 @@ impl Manifest {
                 }
                 e
             }),
-            seed: args.seed,
+            preset_hash: args.storey_run.as_ref().map(|r| r.hash.clone()),
+            storey: args.storey_run.as_ref().map(|r| r.k),
+            seed: args.seed.or(args.infinite_city.then_some(0)),
+            city_rules: args
+                .infinite_city
+                .then_some(crate::infinite_city::CITY_RULES),
+            seed_version: (args.seed.unwrap_or(0) != 0 && args.resolved_seed_version() == 2)
+                .then_some(2),
             world_border: false,
             next_area_id: 1,
             areas: Vec::new(),
             place_name: None,
             jobs: Vec::new(),
             map_id: None,
+            dataset: None,
         }
     }
 
@@ -346,6 +397,7 @@ impl Manifest {
         let path = Self::path_in(world_dir);
         let written = Manifest {
             version: self.written_version(),
+            dataset: crate::mini_earth::dataset().or_else(|| self.dataset.clone()),
             ..self.clone()
         };
         let text = serde_json::to_string_pretty(&written)
@@ -398,6 +450,18 @@ impl Manifest {
     }
 }
 
+/// Whether the world's overworld holds a region file with this extension.
+fn has_regions(world_dir: &Path, ext: &str) -> bool {
+    let dir = crate::world_utils::WorldLayout::of(world_dir)
+        .overworld_dir(world_dir)
+        .join("region");
+    std::fs::read_dir(dir).is_ok_and(|files| {
+        files
+            .flatten()
+            .any(|f| f.path().extension().is_some_and(|e| e == ext))
+    })
+}
+
 /// Chunks inside `rect` that already exist in the world's region files,
 /// read from the region headers alone.
 pub fn existing_chunks(world_dir: &Path, rect: &XZBBox) -> u64 {
@@ -410,6 +474,15 @@ pub fn existing_chunks(world_dir: &Path, rect: &XZBBox) -> u64 {
     for rz in (cz0 >> 5)..=(cz1 >> 5) {
         for rx in (cx0 >> 5)..=(cx1 >> 5) {
             let path = region_dir.join(format!("r.{rx}.{rz}.mca"));
+            if let Some(slots) =
+                crate::world_editor::blinear::chunks_present(&path.with_extension("b_linear"))
+            {
+                for (i, _) in slots.iter().enumerate().filter(|(_, there)| **there) {
+                    let (cx, cz) = (rx * 32 + i as i32 % 32, rz * 32 + i as i32 / 32);
+                    count += u64::from((cx0..=cx1).contains(&cx) && (cz0..=cz1).contains(&cz));
+                }
+                continue;
+            }
             let mut header = [0u8; 4096];
             let read = std::fs::File::open(&path).and_then(|mut f| f.read_exact(&mut header));
             if read.is_err() {
@@ -471,6 +544,9 @@ pub struct RunContext {
     pub piece: Option<PieceRef>,
     /// Set in a piece of a job, whose coordinator holds the world's lock and records the area.
     pub unit: Option<UnitLease>,
+    /// Set in a single run with `--halo-blocks`: the area it was asked for, which it writes and
+    /// records, and its bbox. The run builds that grown by the halo.
+    pub own: Option<([i32; 4], LLBBox)>,
 }
 
 /// What a job's coordinator tells one of its pieces, in the file `--one-world-unit` names.
@@ -502,6 +578,31 @@ impl UnitLease {
 }
 
 impl RunContext {
+    /// The block rectangle this run writes when it builds past it: a piece's own rect, or the
+    /// area of a run with `--halo-blocks`. `None` writes all it builds.
+    pub fn own_rect(&self) -> Option<[i32; 4]> {
+        self.unit
+            .as_ref()
+            .map(|u| u.rect)
+            .or(self.own.map(|(r, _)| r))
+    }
+
+    /// How far past its own rectangle this run builds (the largest margin on any side: where
+    /// the selection ends there is no neighbour to agree with). 0 when it writes all it builds.
+    pub fn halo_blocks(&self, built: &XZBBox) -> i32 {
+        let Some(r) = self.own_rect() else { return 0 };
+        [
+            r[0] - built.min_x(),
+            r[1] - built.min_z(),
+            built.max_x() - r[2],
+            built.max_z() - r[3],
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+        .max(0)
+    }
+
     pub fn preview_path(&self) -> PathBuf {
         self.world_dir
             .join(PREVIEW_DIR)
@@ -573,6 +674,11 @@ fn keep_seed(manifest: &Manifest, args: &mut Args) {
         println!("Note: One World keeps the seed it was created with ({kept}).");
     }
     args.seed = manifest.seed;
+    let version = manifest.seed_version.unwrap_or(1);
+    if args.seed_version.is_some_and(|v| v != version) {
+        println!("Note: One World keeps the seed version it was created with ({version}).");
+    }
+    args.seed_version = Some(version);
 }
 
 /// Opens or creates the One World at `world_dir`, locks it, and points `args`
@@ -697,7 +803,30 @@ fn resolve(
                     world_dir.display()
                 ));
             }
-            let errors = compatibility_errors(&manifest, args);
+            let mut errors = compatibility_errors(&manifest, args);
+            if let Some(run) = &args.cell_run {
+                if manifest.elevation != Some(run.cell.affine()) {
+                    errors.push(
+                        "the cell's elevation mapping in the catalogue differs from the one this cell folder was built with"
+                            .to_string(),
+                    );
+                }
+            }
+            if let Some(run) = &args.storey_run {
+                if manifest.preset_hash.as_deref() != Some(run.hash.as_str())
+                    || manifest.storey != Some(run.k)
+                    || manifest.elevation != Some(run.affine())
+                {
+                    errors.push(
+                        "the Server Earth preset differs from the one this storey was built with"
+                            .to_string(),
+                    );
+                }
+            } else if manifest.preset_hash.is_some() {
+                errors.push(
+                    "the world is a Server Earth storey, built with --server-earth".to_string(),
+                );
+            }
             if !errors.is_empty() {
                 return Err(format!(
                     "This area cannot be added to the One World at {}: {}. Change the setting, or use another world name to start a new One World.",
@@ -757,14 +886,25 @@ fn resolve(
                 ));
             }
             *owned = true;
-            if args.vanilla_height {
+            if args.vanilla_height
+                && !args.infinite_city
+                && args.cell_run.is_none()
+                && args.storey_run.is_none()
+                && !crate::mini_earth::on()
+            {
                 return Err(
                     "A new One World always has the extended build height, so any place on Earth fits. Leave out --vanilla-height."
                         .to_string(),
                 );
             }
             // Room for any place on Earth, so the first area does not limit later ones.
-            if !args.disable_height_limit {
+            // A mini world may be an ordinary one: its heights are made to fit.
+            if !args.disable_height_limit
+                && !args.infinite_city
+                && args.cell_run.is_none()
+                && args.storey_run.is_none()
+                && !(args.vanilla_height && crate::mini_earth::on())
+            {
                 println!(
                     "Note: One World uses the extended build height, so any place on Earth fits."
                 );
@@ -775,6 +915,25 @@ fn resolve(
         }
     };
 
+    if let Some(kept) = &manifest.dataset {
+        let now = crate::mini_earth::dataset();
+        let same = |key: &str| now.as_ref().is_some_and(|d| d[key] == kept[key]);
+        if !["id", "scale", "version", "heights"].into_iter().all(same) {
+            return Err(format!(
+                "This world is a Mini Earth 1:{} with data {} and {} heights. Add to it with the same data (--mini-world).",
+                kept["scale"], kept["version"].as_str().unwrap_or("?"), kept["heights"].as_str().unwrap_or("?")
+            ));
+        }
+    }
+
+    let rules = crate::infinite_city::CITY_RULES;
+    if !created && args.infinite_city && manifest.city_rules != Some(rules) {
+        let kept = manifest.city_rules.map_or("none".into(), |v| v.to_string());
+        return Err(format!(
+            "This world has city rules version {kept} and this Arnis builds version {rules}, so new regions would not fit its borders: continue it with the Arnis that made it, or start a new world."
+        ));
+    }
+
     args.scale = manifest.scale;
     keep_seed(&manifest, args);
     // Live tiles leave the border to the live session.
@@ -783,6 +942,30 @@ fn resolve(
         args.world_border = true;
     }
     let (xzbbox, llbbox) = snap_bbox_to_chunks(&manifest.projection(), requested)?;
+    // `--halo-blocks`: build past the area like a piece of a job, so what is rooted in a
+    // neighbouring area's ground reaches in; write and record the area only.
+    let halo = if unit.is_none() {
+        args.units.halo_blocks
+    } else {
+        0
+    };
+    let own = (halo > 0).then(|| {
+        let r = [
+            xzbbox.min_x(),
+            xzbbox.min_z(),
+            xzbbox.max_x(),
+            xzbbox.max_z(),
+        ];
+        (r, llbbox)
+    });
+    let (xzbbox, llbbox) = match own {
+        Some(([x0, z0, x1, z1], _)) => {
+            let grown = XZBBox::rect_from_min_max(x0 - halo, z0 - halo, x1 + halo, z1 + halo)?;
+            let ll = crate::projection::llbbox_for_rect(&manifest.projection(), &grown)?;
+            (grown, ll)
+        }
+        None => (xzbbox, llbbox),
+    };
 
     if created {
         let name = world_dir
@@ -821,13 +1004,29 @@ fn resolve(
         args.aws_only_elevation = manifest.aws_only_elevation;
     }
 
+    // A server reads one container only, so the other's chunks would vanish from the world.
+    let other = match args.blinear_level() {
+        Some(_) => "mca",
+        None => "b_linear",
+    };
+    if !created && has_regions(world_dir, other) {
+        return Err(format!(
+            "{} already has .{other} regions; build it with the same --region-format.",
+            world_dir.display()
+        ));
+    }
+
     // A piece builds a halo too but replaces only its own chunks.
     let replaced = match unit.map(|u| u.rect) {
         _ if created => 0,
         Some([x0, z0, x1, z1]) => {
             XZBBox::rect_from_min_max(x0, z0, x1, z1).map_or(0, |r| existing_chunks(world_dir, &r))
         }
-        None => existing_chunks(world_dir, &xzbbox),
+        None => match own {
+            Some(([x0, z0, x1, z1], _)) => XZBBox::rect_from_min_max(x0, z0, x1, z1)
+                .map_or(0, |r| existing_chunks(world_dir, &r)),
+            None => existing_chunks(world_dir, &xzbbox),
+        },
     };
     let extending = !manifest.areas.is_empty();
     let area_id = unit.map_or(manifest.next_area_id, |u| u.area_id);
@@ -842,8 +1041,18 @@ fn resolve(
         area_id,
         piece: None,
         unit: None,
+        own,
     });
     args.projection = crate::projection::ProjectionKind::WebMercator;
+    // Ground grids sampled straight at the world's Mercator rows (no re-spacing), so a
+    // block's ground does not depend on the extent of the run that builds it.
+    if args.body.is_earth() {
+        crate::elevation::providers::MERCATOR_ROWS
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        // Climate read per world-aligned cell, not once per run: runs on either side of a
+        // seam (also of an anchor cell's border) pick the same palettes, soil and trees.
+        args.climate_mode = crate::climate_field::ClimateMode::PerPosition;
+    }
     args.bbox = Some(llbbox);
     // The world is brought up to the run's light and LOD settings once a run or job is done.
     // A piece leaves that to its job, and Live keeps no LOD caches.
@@ -907,6 +1116,11 @@ fn resolve(
             String::new()
         }
     );
+    if let Some(([x0, z0, x1, z1], _)) = own {
+        println!(
+            "  halo: builds {halo} blocks past x {x0}..={x1} z {z0}..={z1} and writes only that"
+        );
+    }
     // Ground scale changes with latitude; far from the origin a request
     // becomes a much larger world than its size on the map suggests.
     let centre_lat = (llbbox.min().lat() + llbbox.max().lat()) / 2.0;
@@ -1031,8 +1245,10 @@ pub fn create_empty(
             MANIFEST_FILE
         ));
     }
-    args.disable_height_limit = true;
-    args.vanilla_height = false;
+    // A Mini Earth keeps the heights its data was asked for.
+    let ordinary = args.vanilla_height && crate::mini_earth::on();
+    args.disable_height_limit = !ordinary;
+    args.vanilla_height = ordinary;
     let name = world_dir
         .file_name()
         .and_then(|n| n.to_str())
@@ -1042,13 +1258,15 @@ pub fn create_empty(
     let made = (|| {
         crate::world_utils::write_world_skeleton(world_dir, &name, false)?;
         Manifest::new(args, origin_lat, origin_lon).save(world_dir)?;
-        let (min_y, max_y) = crate::world_utils::TALL_DATAPACK_FULL_RANGE;
-        crate::world_utils::install_tall_datapack(
-            world_dir,
-            min_y,
-            max_y,
-            crate::java_version::JavaVersion::default(),
-        )?;
+        if !ordinary {
+            let (min_y, max_y) = crate::world_utils::TALL_DATAPACK_FULL_RANGE;
+            crate::world_utils::install_tall_datapack(
+                world_dir,
+                min_y,
+                max_y,
+                crate::java_version::JavaVersion::default(),
+            )?;
+        }
         crate::world_utils::apply_java_world_settings(
             world_dir,
             args.gamemode,
@@ -1096,6 +1314,7 @@ pub fn record_live_tile(
         area_id,
         piece: None,
         unit: None,
+        own: None,
     };
     record_area(&run, llbbox, xzbbox, manifest.elevation, preview.as_deref())
 }
@@ -1112,6 +1331,17 @@ pub fn remember_elevation(run: &RunContext, elevation: ElevationAffine) -> Resul
     if manifest.elevation.is_none() {
         manifest.elevation = Some(elevation);
         manifest.save(&run.world_dir)?;
+    }
+    Ok(())
+}
+
+pub fn remember_stronghold(world_dir: &Path, at: (i32, i32)) -> Result<(), String> {
+    let Some(mut manifest) = Manifest::load(world_dir)? else {
+        return Ok(());
+    };
+    if manifest.stronghold_one.is_none() {
+        manifest.stronghold_one = Some(at);
+        manifest.save(world_dir)?;
     }
     Ok(())
 }
@@ -1221,6 +1451,10 @@ pub fn remove_cells(
 ) -> Result<RemoveReport, String> {
     if crate::scale::runs_on(world_dir) {
         return Err("A job is building this world; stop it first.".to_string());
+    }
+    // ponytail: cell removal only edits Anvil files; use blinear::drop_chunks when needed.
+    if has_regions(world_dir, "b_linear") {
+        return Err("Removing cells is not supported in a B_Linear world.".to_string());
     }
     let _lock = SessionLock::acquire(world_dir).map_err(|_| {
         "The world is in use (open in Minecraft, or another run writes it); close it first."

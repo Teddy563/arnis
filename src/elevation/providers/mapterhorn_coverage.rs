@@ -34,6 +34,7 @@ type TilePolygons = Vec<(bool, Vec<mvt::Ring>)>;
 
 /// Mapterhorn's source polygons over an area, in normalized web mercator (x east, y south,
 /// both 0..1 across the world), each as its rings.
+#[derive(Default)]
 pub(crate) struct Coverage {
     /// GLO-30's.
     surface: Vec<Vec<mvt::Ring>>,
@@ -134,7 +135,7 @@ fn tiles(bbox: &LLBBox) -> (u8, Vec<(u32, u32)>) {
 /// Mapterhorn's source coverage over `bbox`, from the cache in `dir` or the network. An
 /// error leaves the caller to treat none of the area as known GLO-30.
 pub(crate) fn fetch(bbox: &LLBBox, dir: &Path) -> Result<Coverage, String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::phone::http()
         .user_agent(concat!(
             "Arnis/",
             env!("CARGO_PKG_VERSION"),

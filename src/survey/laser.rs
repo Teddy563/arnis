@@ -1523,7 +1523,7 @@ mod tests {
         assert!(is_cached(&root, &swiss, 2663, 1210, &west));
         assert_eq!(missing_km2(&root, &swiss, 2663, 1210, &west), 0.0);
         assert!(!is_cached(&root, &swiss, 2663, 1210, &east));
-        let client = reqwest::blocking::Client::new();
+        let client = crate::phone::client();
         let got = tile(&client, &root, &swiss, (2663, 1210), &west, &[]).unwrap();
         assert!(matches!(got, Fetched::Absent));
         // Noted again, the blocks add up.
@@ -1573,7 +1573,7 @@ mod tests {
         let mut want = gone.clone();
         want[0] = true;
         assert!(is_cached(&root, &swiss, 2663, 1210, &want));
-        let client = reqwest::blocking::Client::new();
+        let client = crate::phone::client();
         match tile(&client, &root, &swiss, (2663, 1210), &want, &[]).unwrap() {
             Fetched::Tile(t) => assert_eq!(t.n_all[0], 7),
             Fetched::Absent => panic!("the cached block is had"),

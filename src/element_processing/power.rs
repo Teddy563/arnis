@@ -8,6 +8,7 @@
 use crate::block_definitions::*;
 use crate::bresenham::bresenham_line;
 use crate::element_processing::bridges::BridgeSurfaceMap;
+use crate::element_processing::railways::join_wire;
 use crate::floodfill_cache::{CoordinateBitmap, FloodFillCache};
 use crate::osm_parser::{ProcessedElement, ProcessedNode, ProcessedWay};
 use crate::world_editor::{min_y, world_max_y, WorldEditor};
@@ -558,6 +559,9 @@ fn generate_power_pole(editor: &mut WorldEditor, element: &ProcessedElement) {
 /// Generate a wooden/concrete power pole from a ProcessedNode
 fn generate_power_pole_from_node(editor: &mut WorldEditor, node: &ProcessedNode) {
     let height = pole_height(&node.tags);
+    if super::regional_streets::place_pole(editor, node, height) {
+        return;
+    }
     let pole_material = node
         .tags
         .get("material")
@@ -738,6 +742,7 @@ fn generate_power_line(editor: &mut WorldEditor, way: &ProcessedWay, bridges: &B
             tower: false,
         });
     let mount = |n: &ProcessedNode| support_mount(&n.tags).unwrap_or(line_mount);
+    let twin = super::regional_streets::wires(&way.tags);
 
     for i in 1..way.nodes.len() {
         let start = &way.nodes[i - 1];
@@ -789,6 +794,9 @@ fn generate_power_line(editor: &mut WorldEditor, way: &ProcessedWay, bridges: &B
             .iter()
             .enumerate()
             .map(|(idx, &(lx, _, lz))| {
+                if let Some((ox, oz)) = twin {
+                    return vec![(lx + ox, lz + oz), (lx - ox, lz - oz)];
+                }
                 if !three_phase {
                     return vec![(lx, lz)];
                 }
@@ -836,9 +844,20 @@ fn generate_power_line(editor: &mut WorldEditor, way: &ProcessedWay, bridges: &B
             })
             .collect();
         let wire = string_wire(start_y, end_y, max_sag, need, &decks, clearance);
+        // Last cell of the previous step, per conductor, so a cable stays one 6-connected piece.
+        let mut prev: [Option<(i32, i32, i32)>; 3] = [None; 3];
         for (bundle, y) in cells.iter().zip(wire) {
-            for &(x, z) in bundle {
+            for (k, &(x, z)) in bundle.iter().enumerate() {
+                // A house the map lacked when the line was planned.
+                if twin.is_some() && editor.on_wall_footprint(x, z) {
+                    prev[k] = None;
+                    continue;
+                }
                 editor.set_block_absolute(chain_block, x, y, z, None, None);
+                if let Some(p) = prev[k] {
+                    join_wire(editor, p, (x, y, z));
+                }
+                prev[k] = Some((x, y, z));
             }
         }
     }

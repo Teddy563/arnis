@@ -17,6 +17,7 @@ use colored::Colorize;
 ///    beats Overture's estimate);
 /// 2. Overture's heights for the buildings still without;
 /// 3. Overture's own buildings where OSM has none;
+///    then Mineplus building heights for any of them still without;
 /// 4. the roof shapes the laser saw, for outlines of either without one;
 /// 5. the building values of `--building-values`, where all of these left a
 ///    value open (see [`crate::building_values`]);
@@ -37,9 +38,11 @@ pub fn merge(
     let OvertureData {
         elements: overture_elements,
         hints: overture_hints,
+        heights,
         ..
     } = overture;
 
+    crate::element_processing::buildings::regional::reality::note_mapped(parsed_elements);
     // A roof at the highest height the survey records waits for Overture's.
     let (mut measured_heights, deferred) =
         crate::survey::heights::apply(parsed_elements, ground, xzbbox, scale);
@@ -65,7 +68,11 @@ pub fn merge(
 
     if !overture_elements.is_empty() {
         let before_count = parsed_elements.len();
-        let unique_overture = overture::deduplicate_against_osm(overture_elements, parsed_elements);
+        let unique_overture = overture::deduplicate_against_osm(
+            crate::element_processing::regional_streets::on(),
+            overture_elements,
+            parsed_elements,
+        );
         parsed_elements.extend(unique_overture);
         let added = parsed_elements.len() - before_count;
         println!(
@@ -74,6 +81,16 @@ pub fn merge(
         );
     } else if overture_wanted && enriched == 0 {
         println!("  No additional buildings from Overture Maps for this area");
+    }
+
+    // Last of the height sources: only what every one above left open.
+    let from_tiles = heights.apply(parsed_elements);
+    if from_tiles > 0 {
+        println!(
+            "  Filled heights on {} buildings from Mineplus building heights",
+            from_tiles.to_string().bright_white().bold()
+        );
+        println!("  {}", crate::open_heights::CREDIT);
     }
 
     // Overture's footprints too: any outline the laser saw a roof over.
@@ -242,7 +259,7 @@ mod tests {
     #[test]
     fn the_cli_and_the_window_merge_through_here() {
         for (name, src) in [
-            ("main.rs", include_str!("main.rs")),
+            ("lib.rs", include_str!("lib.rs")),
             ("gui.rs", include_str!("gui.rs")),
         ] {
             assert_eq!(

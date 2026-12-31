@@ -1,0 +1,169 @@
+/* Mini Earth on the window page (mini-mode.js): the switch, the title, the card's size row, the
+   two small online cards. Surfaces, borders and radii are those of the cards beside them
+   (styles.css). Buttons are at least 40 px high (44 on phones), text at least 13 px. */
+body:not(.mini-on) #mini-card,
+body:not(.mini-on) #promo-mini,
+body.mini-on #promo-real,
+body:not(.mini-on) #settings-section-mini,
+body:not(.mini-on) .settings-nav-item[data-target="settings-section-mini"] { display: none; }
+
+body.mini-on .controls-top > :not(#mini-card),
+body.mini-on .controls-content > .progress-section,
+body.mini-on .controls-box > #live-players,
+body.mini-on .settings-content > .settings-section:not(#settings-section-mini, #settings-section-application, #settings-section-about),
+body.mini-on .settings-nav-item:not([data-target="settings-section-mini"], [data-target="settings-section-application"], [data-target="settings-section-about"]),
+body.mini-on #arnis-logo { display: none !important; }
+
+.mini-map-container { width: 100%; height: 100%; border: 0; }
+.mini-map-container[hidden], .map-container[hidden] { display: none; }
+
+/* The title keeps the logo's place; taller, so MINI EARTH reads. */
+#mini-title { display: block; height: 96px; width: auto; margin: 0 auto; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7)); }
+#mini-title[hidden] { display: none; }
+
+/* The switch: the tool column's surface, beside it on the same top line, 40 px high. */
+/* Only the main actions are yellow; here the chosen side is a lighter grey. */
+
+#mini-card { display: flex; flex-direction: column; gap: 8px; }
+#mini-card button { min-height: 40px; white-space: nowrap; }
+#mini-card .button-block-row .format-toggle-btn { border-radius: 0; font-size: 14px; padding: 0 4px; }
+#mini-card .mini-editions .format-toggle-btn:first-child { border-radius: 0 0 0 8px; }
+#mini-card .mini-editions .format-toggle-btn:last-child { border-radius: 0 0 8px 0; }
+#mini-card .card-side { display: flex; }
+#mini-card .settings-button { border-radius: 0 8px 0 0; }
+#mini-card .start-button { padding-bottom: 0; min-height: 40px; }
+#mini-card .start-button:disabled { opacity: 0.55; cursor: default; }
+#mini-card .world-name-label { font-size: 13px; }
+#mini-card .progress-row { display: flex; align-items: center; gap: 8px; }
+#mini-card .progress-bar-container { flex: 1; }
+#mini-card .progress-bar { width: 0; }
+.mini-percent { min-width: 3em; text-align: right; font-size: 13px; }
+#mini-card .bbox-selection-text { font-size: 14px; overflow-wrap: anywhere; }
+#mini-card .bbox-selection-text.is-error { color: #ff9aac; }
+#mini-card .mini-secondary { margin: 0; border: 0; border-radius: 8px; background: #3a3a3a; color: #fff; font: inherit; cursor: pointer; }
+#mini-card .mini-secondary[hidden] { display: none; }
+.mini-update { display: flex; flex-direction: column; gap: 6px; }
+.mini-update[hidden] { display: none; }
+.mini-update p { margin: 0; font-size: 13px; line-height: 1.4; }
+
+/* The small cards under the card above, one row each: symbol, words, x and the button. */
+.world-promo { position: relative; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 52px; margin-top: 8px; padding: 5px 7px 5px 6px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; background: #2e2e2e; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); color: var(--ui-text, #f2f2f2); text-align: left; }
+.world-promo > img, .world-promo-globe, .world-promo-discord { flex: none; width: 40px; height: 40px; margin: 0; border-radius: 8px; }
+.world-promo-globe, .world-promo-discord { display: grid; place-items: center; }
+.world-promo-globe { background: #3a3a3a; }
+.world-promo-globe svg { width: 22px; height: 22px; }
+.world-promo-text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; font-size: 12px; line-height: 1.3; }
+.world-promo-text strong, .world-promo-text span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.world-promo-text strong { font-size: 13px; font-weight: 600; }
+.world-promo-text span { color: #b9b9b9; }
+.world-promo-text.is-tight strong { white-space: normal; }
+.world-promo-text.is-tight span { display: none; }
+.world-promo button { width: auto; height: 34px; min-height: 34px; flex: none; min-width: 56px; margin: 0; padding: 0 10px; border: 0; border-radius: 8px; box-shadow: none; white-space: nowrap; cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 600; }
+/* The x quiet, the main one as the chosen size: the app's yellow with dark text. */
+.world-promo .world-promo-close { width: 34px; min-width: 34px; padding: 0; background: #3a3a3a; color: #b9b9b9; font-weight: 400; }
+.world-promo .world-promo-close:hover { background: #4a4a4a; }
+.world-promo .world-promo-go { background: var(--primary-accent); color: #0f0f0f; }
+.world-promo .world-promo-go:hover { filter: brightness(1.08); }
+/* Discord's own blue, white on it. */
+.world-promo-discord svg { width: 28px; height: 28px; fill: #fff; }
+.world-promo.is-discord { border-color: #5865f2; background: #5865f2; color: #fff; }
+.world-promo.is-discord .world-promo-text span { color: #fff; }
+.world-promo.is-discord button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.world-promo.is-discord .world-promo-close { background: transparent; box-shadow: inset 0 0 0 1px #fff; color: #fff; }
+.world-promo.is-discord .world-promo-close:hover { background: rgba(255, 255, 255, 0.14); }
+.world-promo.is-discord .world-promo-go { background: #fff; color: #1e1f22; }
+.world-promo.is-discord .world-promo-go:hover { background: #dfe1fb; filter: none; }
+/* The finished world: one yellow button, as wide as the card; Start Generation steps back. */
+#mini-card .bbox-selection-text:empty { display: none; }
+/* The card below already offers it; the line stands in where the card is closed or folded away. */
+#mini-join { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; font-size: 13px; }
+#mini-join p { flex-basis: 100%; margin: 0; }
+#mini-join button { width: auto; min-height: 44px; margin: 0; padding: 0 10px; border: 0; border-radius: 8px; box-shadow: none; background: #3a3a3a; color: #fff; font: inherit; cursor: pointer; }
+.mini-link { width: auto !important; min-height: 0 !important; margin: 0; padding: 0; border: 0; box-shadow: none; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+#settings-section-mini input[type="text"] { width: 100%; }
+
+/* Narrow windows and large system scaling: the title centres in the room the card leaves. */
+@media (max-width: 900px) {
+  body.map-first .row { left: calc((100% - min(340px, 40vw)) / 2); }
+}
+/* Lower than the app's smallest window: the card keeps its room, the Mineplus card waits for the finished message. */
+@media (max-height: 520px) and (min-width: 561px) { .world-promo { display: none; } }
+
+/* Phones: the cards leave the sheet and come one at a time as small pop-ups over the map, above the
+   search row at the right (promo-pops in mini-mode.js): the same card, smaller. */
+.phone .controls-box .world-promo { display: none; }
+#promo-pops { position: fixed; z-index: 800; display: flex; flex-direction: column-reverse; align-items: stretch; gap: 8px; pointer-events: none; } /* as wide as the wider one */
+html:not(.phone) #promo-pops { display: none; }
+.controls-box > .world-promo:not(.is-current) { display: none; }
+.world-promo.promo-pop { width: 100%; min-height: 56px; margin: 0; padding: 6px 6px 6px 8px; pointer-events: auto; animation: promo-pop-in 0.35s ease-out; }
+.world-promo.promo-pop .world-promo-text { font-size: 13px; line-height: 17px; }
+.world-promo.promo-pop .world-promo-text strong { font-size: 14px; }
+.world-promo.promo-pop .world-promo-text strong, .world-promo.promo-pop .world-promo-text span { white-space: normal; }
+.world-promo.promo-pop button { position: relative; height: 40px; min-height: 40px; min-width: 64px; }
+.world-promo.promo-pop .world-promo-close { min-width: 40px; width: 40px; }
+/* 40 px to see, 44 to touch. */
+.world-promo.promo-pop button::after { content: ""; position: absolute; inset: -2px; }
+@keyframes promo-pop-in { from { transform: translateY(16px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .world-promo.promo-pop { animation: none; } }
+html:not(.phone) #map-credit { display: none; }
+html:not(.phone) :is(#phone-format-note, .settings-row.phone-only) { display: none; }
+body.area-too-large .start-button:not(#mini-card *, #infinite-card *) { opacity: 0.45; pointer-events: none; filter: grayscale(1); }
+#mini-world-name { background-image: none !important; }
+/* a phone runs no Leaf server and has no Java installation to read */
+.phone #settings-section-mini .settings-row:has(#mini-blinear, #mini-structures) { display: none; }
+
+/* A phone: rows that need Java are left out while its worlds are Bedrock, and what a phone app
+   never has is always left out. */
+.phone body.phone-bedrock .settings-row:has(.setting-reason[data-reason="reason_java"], .setting-reason[data-reason="reason_mc_version"]) { display: none !important; }
+.phone .settings-row:has(#save-path-input, #bedrock-save-path-input, #luanti-save-path-input, #hytale-save-path-input, #open-folder-toggle, #layout-select, #enable-luanti-toggle, #enable-hytale-toggle, #bake-lighting-toggle, #voxy-lod-toggle, #dh-lod-toggle) { display: none !important; }
+
+/* Live: one switch in the settings, so One World shows only Off and On; not offered on a phone. */
+#one-world-group .segment[data-one-world="live"] { display: none; }
+#one-world-group:has([data-one-world="live"].active) [data-one-world="on"] { background: var(--ui-accent); color: var(--ui-on-accent); font-weight: 600; }
+.phone #live-world-row, .phone #live-server-note { display: none !important; }
+body.mini-on #live-server-note { display: none; }
+#live-card { display: flex; flex-direction: column; gap: 8px; }
+#live-card[hidden] { display: none; }
+.live-card-address { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
+#live-card-counts { margin: 0; text-align: center; font-size: 13px; }
+body.live-running .controls-box > :not(.controls-content, #live-players), body.live-running .controls-content > :not(#live-card) { display: none !important; }
+body.live-running:not(.live-players-open) #live-players { display: none !important; }
+body.live-running.live-players-open #live-players:not([hidden]) { display: block !important; }
+#live-card-counts { background: none; border: 0; color: inherit; font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; min-height: 28px; }
+.live-player { cursor: pointer; }
+.live-player:not(.is-open) .live-player-actions { display: none; }
+#live-card-address { flex: 1; min-width: 0; }
+#live-card-copy { flex: none; width: auto; min-width: 72px; }
+body.live-running #promo-pops { display: none !important; }
+.phone .settings-row:has(#settings-file-save) { display: none !important; }
+#promo-real > img, #pop-promo-real > img { width: 35px; height: 35px; margin: 0 0 0 5px; border-radius: 0; }
+.live-card-address { text-align: left; }
+#live-card-stop { width: 100%; min-height: 40px; margin: 0; padding: 0 12px; display: flex; align-items: center; justify-content: center; background: none; color: #fff; border: 1px solid #fa7878; border-radius: 8px; }
+#live-card-stop:disabled { opacity: 0.5; }
+body.live-on.area-chosen :is(#bbox-selection-info, #bbox-features-cta) { display: none !important; }
+
+/* A finished world (finished.js): "Done!", the big "Open folder", Start small and quiet beside it. */
+.done-hidden { display: none !important; }
+.done-line { display: flex; flex-direction: column; justify-content: center; gap: 2px; margin-bottom: 6px; text-align: center; }
+.done-line p { margin: 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+/* the sheet's own chevron sits in the top right corner of the sheet */
+.phone:not(.phone-side) .done-line { padding: 0 52px; min-height: 48px; }
+.done-hint { color: #b9b9b9; }
+.done-hint:empty { display: none; }
+.button-block-row .done-open { flex: 1 1 0; min-width: 0; align-self: stretch; min-height: 44px; margin: 0; padding: 0 8px; border: 0; border-radius: 8px 0 0 0; box-shadow: none; background: var(--primary-accent); color: #0f0f0f; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.button-block-row .done-open:hover { filter: brightness(1.08); }
+.button-block-row.is-done .start-button-wrap { flex: 0 0 44px !important; min-width: 44px; background: #3a3a3a !important; border-radius: 0; }
+.button-block-row.is-done .world-name-row { display: none !important; }
+.button-block-row.is-done .start-button { width: 44px !important; min-width: 44px; height: 100%; padding: 0 !important; font-size: 0 !important; background: #3a3a3a !important; opacity: 1; }
+.button-block-row.is-done .start-button > * { display: none; }
+.button-block-row.is-done .start-button::before { content: ""; display: block; width: 20px; height: 20px; margin: auto; background: #fff; -webkit-mask: var(--repeat) center / contain no-repeat; mask: var(--repeat) center / contain no-repeat; --repeat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/%3E%3Cpath d='M3 3v5h5'/%3E%3C/svg%3E"); }
+.done-play { display: block; width: 100%; min-height: 36px; margin: 6px 0 0; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; box-shadow: none; background: #3a3a3a; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.phone .done-play { min-height: 44px; }
+
+/* World look: three buttons in one row, like the sizes on the card. */
+.settings-row.mini-look-tile { flex-direction: column; align-items: stretch; gap: 10px; }
+.mini-looks { width: 100%; }
+.mini-looks .format-toggle-btn { min-height: 40px; padding: 4px; font-size: 14px; }
+.mini-looks .format-toggle-btn:first-child { border-radius: 8px 0 0 8px; }
+.mini-looks .format-toggle-btn:last-child { border-radius: 0 8px 8px 0; }

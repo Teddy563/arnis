@@ -14,7 +14,6 @@ use crate::block_definitions::{
     Block, BlockWithProperties, AIR, SEAGRASS, TALL_SEAGRASS_BOTTOM, TALL_SEAGRASS_TOP, WATER,
 };
 use fastnbt::Value;
-use fnv::FnvHashMap;
 use std::sync::Arc;
 
 /// Deepest below the ground the water follows open air down. Past it, or with nothing below,
@@ -23,7 +22,7 @@ const MAX_BELOW: i32 = 48;
 
 /// How the water takes a block, by its name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     /// Washed away: water takes the cell.
     Washed,
     /// Short grass, which seagrass stands in for under water.
@@ -131,7 +130,7 @@ fn kind_of(name: &str) -> Kind {
 }
 
 /// A string property of a block: its stored one, or the one its id carries.
-fn prop(block: Block, stored: Option<&Arc<Value>>, key: &str) -> Option<String> {
+pub(super) fn prop(block: Block, stored: Option<&Arc<Value>>, key: &str) -> Option<String> {
     let read = |v: &Value| match v {
         Value::Compound(m) => match m.get(key) {
             Some(Value::String(s)) => Some(s.clone()),
@@ -145,7 +144,7 @@ fn prop(block: Block, stored: Option<&Arc<Value>>, key: &str) -> Option<String> 
 }
 
 /// The block's properties with `waterlogged` set.
-fn waterlogged(block: Block, stored: Option<&Arc<Value>>) -> Value {
+pub(super) fn waterlogged(block: Block, stored: Option<&Arc<Value>>) -> Value {
     let mut map = match stored
         .map(|v| v.as_ref().clone())
         .or_else(|| block.properties())
@@ -157,7 +156,7 @@ fn waterlogged(block: Block, stored: Option<&Arc<Value>>) -> Value {
     Value::Compound(map)
 }
 
-fn stored_props(chunk: &ChunkToModify, lx: u8, y: i32, lz: u8) -> Option<Arc<Value>> {
+pub(super) fn stored_props(chunk: &ChunkToModify, lx: u8, y: i32, lz: u8) -> Option<Arc<Value>> {
     let section = chunk.sections.get((y >> 4) as i8)?;
     if section.properties.is_empty() {
         return None;
@@ -166,28 +165,24 @@ fn stored_props(chunk: &ChunkToModify, lx: u8, y: i32, lz: u8) -> Option<Arc<Val
     section.properties.get(&index).cloned()
 }
 
-/// Kinds by block, so each name is read once a region.
+/// Kinds by block, so each name is read once.
 #[derive(Default)]
-struct Kinds(FnvHashMap<Block, Kind>);
+pub(super) struct Kinds;
 
 impl Kinds {
-    fn of(&mut self, block: Block) -> Kind {
-        *self
-            .0
-            .entry(block)
-            .or_insert_with(|| block.try_name().map_or(Kind::Solid, kind_of))
+    pub(super) fn of(&self, block: Block) -> Kind {
+        let read = |b: Block| b.try_name().map_or(Kind::Solid, kind_of);
+        // The table's own ids: those a drawing adds lie far above.
+        static TABLE: std::sync::OnceLock<Vec<Kind>> = std::sync::OnceLock::new();
+        let table =
+            TABLE.get_or_init(|| (0..1024).map(|id| read(Block::from_raw_id(id))).collect());
+        let known = table.get(usize::from(block.id())).copied();
+        known.unwrap_or_else(|| read(block))
     }
 }
 
 /// Fills one column from `top` down; `floor` is the height of its ground.
-fn flood_column(
-    chunk: &mut ChunkToModify,
-    lx: u8,
-    lz: u8,
-    top: i32,
-    floor: i32,
-    kinds: &mut Kinds,
-) {
+fn flood_column(chunk: &mut ChunkToModify, lx: u8, lz: u8, top: i32, floor: i32, kinds: &Kinds) {
     let bottom = crate::world_editor::min_y();
     let mut y = top;
     while y >= bottom {
@@ -303,10 +298,9 @@ impl WorldEditor<'_> {
         let Some(region) = self.world.regions.get_mut(&(rx, rz)) else {
             return;
         };
-        let mut kinds = Kinds::default();
         for (cx, cz, lx, lz, top, floor) in columns {
             if let Some(chunk) = region.chunks.get_mut(cx, cz) {
-                flood_column(chunk, lx, lz, top, floor, &mut kinds);
+                flood_column(chunk, lx, lz, top, floor, &Kinds);
             }
         }
     }
@@ -366,7 +360,7 @@ mod tests {
         }
         chunk.set_block(0, 64, 0, OAK_PLANKS);
         chunk.set_block(0, 68, 0, OAK_PLANKS);
-        flood_column(&mut chunk, 0, 0, 70, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 70, 64, &Kinds);
         assert_eq!(chunk.get_block(0, 70, 0), Some(WATER));
         assert_eq!(chunk.get_block(0, 69, 0), Some(WATER));
         assert_eq!(chunk.get_block(0, 68, 0), Some(OAK_PLANKS));
@@ -380,13 +374,13 @@ mod tests {
     fn water_follows_a_sunken_street_but_not_into_the_void() {
         let mut chunk = ChunkToModify::default();
         chunk.set_block(0, 62, 0, STONE);
-        flood_column(&mut chunk, 0, 0, 66, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 66, 64, &Kinds);
         assert_eq!(column(&chunk, 63, 66), vec![Some(WATER); 4]);
         assert_eq!(chunk.get_block(0, 62, 0), Some(STONE));
 
         let mut empty = ChunkToModify::default();
         empty.set_block(5, 0, 5, STONE);
-        flood_column(&mut empty, 0, 0, 66, 64, &mut Kinds::default());
+        flood_column(&mut empty, 0, 0, 66, 64, &Kinds);
         assert_eq!(empty.get_block(0, 66, 0), Some(WATER));
         assert_eq!(empty.get_block(0, 65, 0), Some(WATER));
         assert_eq!(column(&empty, 0, 64), vec![None; 65]);
@@ -398,7 +392,7 @@ mod tests {
         chunk.set_block(0, 64, 0, GRASS_BLOCK);
         chunk.set_block(0, 63, 0, DIRT);
         chunk.set_block(0, 65, 0, crate::block_definitions::GRASS);
-        flood_column(&mut chunk, 0, 0, 67, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 67, 64, &Kinds);
         assert_eq!(chunk.get_block(0, 65, 0), Some(SEAGRASS));
         assert_eq!(chunk.get_block(0, 64, 0), Some(GRASS_BLOCK));
 
@@ -407,7 +401,7 @@ mod tests {
         chunk.set_block(0, 65, 0, OAK_LOG);
         chunk.set_block(0, 66, 0, OAK_STAIRS);
         chunk.set_block(0, 67, 0, OAK_LEAVES);
-        flood_column(&mut chunk, 0, 0, 68, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 68, 64, &Kinds);
         let wet = |y: i32| {
             prop(
                 chunk.get_block(0, y, 0).unwrap(),
@@ -437,7 +431,7 @@ mod tests {
         chunk.set_block(0, 64, 0, GRASS_BLOCK);
         chunk.set_block(0, 65, 0, crate::block_definitions::TALL_GRASS_BOTTOM);
         chunk.set_block(0, 66, 0, crate::block_definitions::TALL_GRASS_TOP);
-        flood_column(&mut chunk, 0, 0, 65, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 65, 64, &Kinds);
         assert_eq!(chunk.get_block(0, 65, 0), Some(SEAGRASS));
         assert_eq!(chunk.get_block(0, 66, 0), None);
 
@@ -445,7 +439,7 @@ mod tests {
         chunk.set_block(0, 64, 0, GRASS_BLOCK);
         chunk.set_block(0, 65, 0, crate::block_definitions::TALL_GRASS_BOTTOM);
         chunk.set_block(0, 66, 0, crate::block_definitions::TALL_GRASS_TOP);
-        flood_column(&mut chunk, 0, 0, 70, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 70, 64, &Kinds);
         assert_eq!(chunk.get_block(0, 65, 0), Some(TALL_SEAGRASS_BOTTOM));
         assert_eq!(chunk.get_block(0, 66, 0), Some(TALL_SEAGRASS_TOP));
 
@@ -454,7 +448,7 @@ mod tests {
         chunk.set_block(0, 64, 0, GRASS_BLOCK);
         chunk.set_block(0, 65, 0, crate::block_definitions::TALL_GRASS_BOTTOM);
         chunk.set_block(0, 66, 0, OAK_LEAVES);
-        flood_column(&mut chunk, 0, 0, 65, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 65, 64, &Kinds);
         assert_eq!(chunk.get_block(0, 65, 0), Some(SEAGRASS));
         assert_eq!(chunk.get_block(0, 66, 0), Some(OAK_LEAVES));
     }
@@ -466,7 +460,7 @@ mod tests {
         for y in 61..=63 {
             chunk.set_block(0, y, 0, WATER);
         }
-        flood_column(&mut chunk, 0, 0, 66, 64, &mut Kinds::default());
+        flood_column(&mut chunk, 0, 0, 66, 64, &Kinds);
         assert_eq!(column(&chunk, 61, 66), vec![Some(WATER); 6]);
         assert_eq!(chunk.get_block(0, 60, 0), Some(DIRT));
     }

@@ -46,7 +46,8 @@ pub fn scatter_excavators(editor: &mut WorldEditor, cells: &[(i32, i32)]) {
         let h = coord_hash(t as i32 + 1, n as i32);
         t += 1;
         let (ax, az) = cells[(h % n as u64) as usize];
-        if editor.is_lc_water(ax, az) {
+        let foot = schem.width.max(schem.length) / 2;
+        if editor.is_lc_water(ax, az) || super::over_water(editor, ax, az, foot) {
             continue;
         }
         let too_close = placed
@@ -70,5 +71,40 @@ mod tests {
     fn excavator_asset_parses_to_voxels() {
         let e = excavator().expect("embedded excavator should parse");
         assert!(e.voxels.len() > 100, "too few voxels: {}", e.voxels.len());
+    }
+
+    #[test]
+    fn no_excavator_stands_in_a_pond() {
+        use crate::coordinate_system::{cartesian::XZBBox, geographic::LLBBox};
+        let bbox = XZBBox::rect_from_min_max(0, 0, 127, 127).unwrap();
+        let llbbox = LLBBox::new(47.0, 8.0, 47.001, 8.001).unwrap();
+        let cells: Vec<(i32, i32)> = (20..100)
+            .flat_map(|x| (20..100).map(move |z| (x, z)))
+            .collect();
+        let pond: std::sync::Arc<crate::floodfill_cache::CoordinateBitmap> = {
+            let mut water = crate::floodfill_cache::CoordinateBitmap::new(&bbox);
+            cells.iter().for_each(|&(x, z)| water.set(x, z));
+            std::sync::Arc::new(water)
+        };
+        let ground = crate::ground::Ground::new_elevation_test(vec![vec![0.0; 128]; 128], 128, 128);
+        let mut editor = WorldEditor::new(std::env::temp_dir(), &bbox, llbbox);
+        editor.set_ground(std::sync::Arc::new(ground));
+        editor.set_ground_origin(0, 0);
+        let blocks = |editor: &WorldEditor| {
+            let y = editor.get_absolute_y(0, 1, 0);
+            cells
+                .iter()
+                .flat_map(|&(x, z)| (y..y + 6).map(move |y| (x, y, z)))
+                .filter(|&(x, y, z)| editor.block_exists_absolute(x, y, z))
+                .count()
+        };
+        editor.set_water_areas(pond);
+        scatter_excavators(&mut editor, &cells);
+        assert_eq!(blocks(&editor), 0);
+        editor.set_water_areas(std::sync::Arc::new(
+            crate::floodfill_cache::CoordinateBitmap::new_empty(),
+        ));
+        scatter_excavators(&mut editor, &cells);
+        assert!(blocks(&editor) > 0);
     }
 }

@@ -11,7 +11,7 @@ use crate::block_definitions::{
     BIRCH_LOG, BLACK_CONCRETE, CHERRY_LEAVES, CHERRY_LOG, COBBLED_DEEPSLATE, CYAN_TERRACOTTA,
     DARK_OAK_LEAVES, DARK_OAK_LOG, DIRT_PATH, GRAY_CONCRETE, GRAY_CONCRETE_POWDER, JUNGLE_LEAVES,
     JUNGLE_LOG, LIGHT_GRAY_CONCRETE, MANGROVE_LEAVES, MANGROVE_LOG, OAK_LEAVES, OAK_LOG,
-    SPRUCE_LEAVES, SPRUCE_LOG, WATER,
+    SPRUCE_LEAVES, SPRUCE_LOG, STRIPPED_BIRCH_LOG, STRIPPED_PALE_OAK_LOG, WATER,
 };
 use crate::ground_decoration::{LOOSE_PLANTS, PLANT_LOWER_HALVES};
 use crate::structures::schematic::ByIndex;
@@ -34,6 +34,23 @@ pub struct Schematic {
     pub wood_columns: Vec<(i16, i16, i16)>,
 }
 
+impl Schematic {
+    /// The same tree with `leaves` in place of those the biome colours.
+    pub fn with_leaves(&self, leaves: Block) -> Schematic {
+        let tinted = crate::nature_region::trees::TINTED_LEAVES;
+        let new = |b| if tinted.contains(&b) { leaves } else { b };
+        Schematic {
+            voxels: self
+                .voxels
+                .iter()
+                .map(|v| (v.0, v.1, v.2, new(v.3)))
+                .collect(),
+            wood_columns: self.wood_columns.clone(),
+            ..*self
+        }
+    }
+}
+
 /// Map a Minecraft block-state string to one of our blocks, or `None` for anything we
 /// intentionally drop (air, ground cover, vines, cocoa, pale-garden markers) or do not know.
 pub fn map_block(name: &str) -> Option<Block> {
@@ -42,6 +59,7 @@ pub fn map_block(name: &str) -> Option<Block> {
         .next()
         .unwrap_or(name)
         .trim_start_matches("minecraft:");
+    let regional = crate::element_processing::regional_streets::on();
     let block = match base {
         "oak_log" | "oak_wood" => OAK_LOG,
         "birch_log" | "birch_wood" => BIRCH_LOG,
@@ -64,6 +82,7 @@ pub fn map_block(name: &str) -> Option<Block> {
         "vine" | "moss_block" | "moss_carpet" => OAK_LEAVES,
         // Stripped logs: no stripped block ids, so use the matching base log.
         "stripped_oak_log" | "stripped_oak_wood" => OAK_LOG,
+        "stripped_birch_log" | "stripped_birch_wood" if regional => STRIPPED_BIRCH_LOG,
         "stripped_birch_log" | "stripped_birch_wood" => BIRCH_LOG,
         "stripped_spruce_log" | "stripped_spruce_wood" => SPRUCE_LOG,
         "stripped_dark_oak_log" | "stripped_dark_oak_wood" => DARK_OAK_LOG,
@@ -71,6 +90,9 @@ pub fn map_block(name: &str) -> Option<Block> {
         "stripped_acacia_log" | "stripped_acacia_wood" => ACACIA_LOG,
         "stripped_cherry_log" | "stripped_cherry_wood" => CHERRY_LOG,
         "stripped_mangrove_log" | "stripped_mangrove_wood" => MANGROVE_LOG,
+        // Its bark is grey brown and only the stripped wood is pale, as on gums and wax palms.
+        "pale_oak_log" | "pale_oak_wood" if regional => ACACIA_LOG,
+        "stripped_pale_oak_log" | "stripped_pale_oak_wood" if regional => STRIPPED_PALE_OAK_LOG,
         // Pale-oak wood is used as pale trunk/foliage in real trees, not the pale garden.
         "pale_oak_log" | "pale_oak_wood" | "stripped_pale_oak_log" | "stripped_pale_oak_wood" => {
             BIRCH_LOG
@@ -87,8 +109,40 @@ pub fn map_block(name: &str) -> Option<Block> {
     Some(block)
 }
 
+/// What a genus has where its model has this block. Cypress and yew are the darkest of trees,
+/// while their models come in the light green of birch and jungle leaves. The models use birch wood for any light
+/// bark, but only a few trees have the black marks, and the grey barks of maples, magnolias,
+/// figs, flame trees and firs come closest to acacia wood.
+fn look_of(genus: &str, block: Block) -> Block {
+    if is_leaf(block) && ["Cupressus", "Taxus"].contains(&genus) {
+        return SPRUCE_LEAVES;
+    }
+    let grey = match block {
+        BIRCH_LOG => !["Alnus", "Betula", "Melaleuca", "Populus"].contains(&genus),
+        STRIPPED_BIRCH_LOG => !["Corymbia", "Eucalyptus", "Platanus", "Vachellia"].contains(&genus),
+        STRIPPED_PALE_OAK_LOG => crate::trees::mapped::is_conifer_genus(genus),
+        _ => false,
+    };
+    if grey {
+        ACACIA_LOG
+    } else {
+        block
+    }
+}
+
+/// Gives a model the bark and leaves of its genus, with the regional style on.
+pub fn true_look(path: &str, schem: &mut Schematic) {
+    if crate::element_processing::regional_streets::on() {
+        let name = crate::trees::kinds::two_names(path);
+        let genus = name.split('_').next().unwrap_or(name);
+        for v in &mut schem.voxels {
+            v.3 = look_of(genus, v.3);
+        }
+    }
+}
+
 /// Decode a Sponge `BlockData` byte stream: LEB128 varint palette indices.
-fn decode_varints(data: &[u8]) -> Vec<i32> {
+pub(crate) fn decode_varints(data: &[u8]) -> Vec<i32> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < data.len() {
@@ -416,6 +470,24 @@ fn is_leaf(b: Block) -> bool {
 }
 
 impl Schematic {
+    /// Whether the wood in this column of the model stands on the ground but ends below half
+    /// the trunk, as a buttress does, which would take up the pavement of a street tree.
+    fn is_flare(&self, vx: i32, vz: i32) -> bool {
+        let wood = || self.voxels.iter().filter(|v| is_log(v.3));
+        let column = || {
+            wood()
+                .filter(|v| (i32::from(v.0), i32::from(v.2)) == (vx, vz))
+                .map(|v| i32::from(v.1))
+        };
+        let trunk = wood().map(|v| i32::from(v.1)).max().unwrap_or(0) - self.min_log_vy;
+        column()
+            .min()
+            .is_some_and(|y| y <= self.min_log_vy + ROOT_BASE_VY)
+            && column()
+                .max()
+                .is_some_and(|y| (y - self.min_log_vy) * 2 < trunk)
+    }
+
     /// True if the model has any leaf voxel. Log-only models (cacti, snags) are skipped at load.
     pub fn has_leaves(&self) -> bool {
         self.voxels.iter().any(|&(_, _, _, b)| is_leaf(b))
@@ -475,12 +547,13 @@ pub fn low_wood_clear(
 }
 
 /// Whether any wood of the model, anchored at (ax, az), stands in a column `held` names.
+/// `held` also learns whether the wood of that column goes down to the ground.
 pub fn wood_in(
     schem: &Schematic,
     rot: u8,
     ax: i32,
     az: i32,
-    held: impl Fn(i32, i32) -> bool,
+    held: impl Fn(i32, i32, bool) -> bool,
 ) -> bool {
     let (fw, fl) = if rot & 1 == 0 {
         (schem.width, schem.length)
@@ -488,21 +561,24 @@ pub fn wood_in(
         (schem.length, schem.width)
     };
     let (cx, cz) = ((fw - 1) / 2, (fl - 1) / 2);
-    schem.wood_columns.iter().any(|&(vx, vz, _)| {
+    schem.wood_columns.iter().any(|&(vx, vz, vy)| {
         let (rx, rz) = rotate_xz(vx.into(), vz.into(), schem.width, schem.length, rot);
-        held(ax + rx - cx, az + rz - cz)
+        let rooted = i32::from(vy) <= schem.min_log_vy + ROOT_BASE_VY;
+        held(ax + rx - cx, az + rz - cz, rooted)
     })
 }
 
 /// Whether any block of the model, stamped at (`anchor_x`, `anchor_z`) turned by
 /// `rot` as [`place_schematic_tree`] stamps it, stands over a column `kept`
-/// holds. Its footprint is checked first, so a model nowhere near costs little.
+/// holds and `may_cover` does not let it. Its footprint is checked first, so a model
+/// nowhere near costs little.
 pub fn covers_any(
     schem: &Schematic,
     rot: u8,
     anchor_x: i32,
     anchor_z: i32,
     kept: &crate::floodfill_cache::CoordinateBitmap,
+    may_cover: &dyn Fn(i32, i32) -> bool,
 ) -> bool {
     let (fw, fl) = if rot & 1 == 0 {
         (schem.width, schem.length)
@@ -513,7 +589,7 @@ pub fn covers_any(
     kept.any_in(x0, z0, x0 + fw - 1, z0 + fl - 1)
         && schem.voxels.iter().any(|&(vx, _, vz, _)| {
             let (rx, rz) = rotate_xz(i32::from(vx), i32::from(vz), schem.width, schem.length, rot);
-            kept.contains(x0 + rx, z0 + rz)
+            kept.contains(x0 + rx, z0 + rz) && !may_cover(x0 + rx, z0 + rz)
         })
 }
 
@@ -525,6 +601,24 @@ const WATER_HEADROOM: i32 = 3;
 const ROOT_MAX: i32 = 64;
 
 /// Stamp a schematic centred on (anchor_x, anchor_z), base row at base_y, rotated by rot. Seam-safe.
+#[allow(clippy::too_many_arguments)]
+/// A Mini Earth's wood by eco region: acacia bark and leaves only where acacias grow (the
+/// packs also use it for grey bark), no birch or spruce in the south of Spain.
+fn mini_wood(eco: crate::ecoregion::Ecoregion, block: Block) -> Block {
+    use crate::ecoregion::{EcoBiome::*, Realm::*};
+    let acacias = matches!(eco.realm, Afrotropic | Australasia)
+        || matches!(eco.biome, DryTropical | TropicalGrassland | Desert);
+    // Iberian conifer forests, sclerophyllous forests, southeast and southwest shrubs.
+    let south_spain = matches!(eco.id, 793 | 803 | 805);
+    match block {
+        ACACIA_LOG if !acacias => OAK_LOG,
+        ACACIA_LEAVES if !acacias => OAK_LEAVES,
+        BIRCH_LOG | SPRUCE_LOG if south_spain => OAK_LOG,
+        BIRCH_LEAVES | SPRUCE_LEAVES if south_spain => OAK_LEAVES,
+        other => other,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn place_schematic_tree(
     editor: &mut WorldEditor,
@@ -545,6 +639,14 @@ pub fn place_schematic_tree(
     let cx = (fw - 1) / 2;
     let cz = (fl - 1) / 2;
     let min_log_vy = schem.min_log_vy;
+    let eco = crate::mini_earth::on()
+        .then(|| editor.ecoregion(anchor_x, anchor_z))
+        .flatten();
+    // Romania grows no cherry trees as a rule.
+    let no_cherry = crate::mini_earth::on()
+        && crate::mini_earth::place_at(anchor_x, anchor_z)
+            .and_then(|(lat, lon)| crate::country::of_place(lat, lon))
+            == Some("RO");
 
     // Building top per column, sampled before stamping so the model cannot occlude itself.
     // Only built when the footprint actually overlaps a building, so distant trees pay nothing.
@@ -590,6 +692,12 @@ pub fn place_schematic_tree(
     let mut wrote_wood: Vec<Replaced> = Vec::new();
     let mut cut = false;
     for &(vx, vy, vz, block) in &schem.voxels {
+        let block = eco.map_or(block, |eco| mini_wood(eco, block));
+        let block = match block {
+            CHERRY_LOG if no_cherry => OAK_LOG,
+            CHERRY_LEAVES if no_cherry => OAK_LEAVES,
+            other => other,
+        };
         let (vx, vy, vz) = (i32::from(vx), i32::from(vy), i32::from(vz));
         let (rx, rz) = rotate_xz(vx, vz, schem.width, schem.length, rot);
         let wx = anchor_x + rx - cx;
@@ -614,6 +722,12 @@ pub fn place_schematic_tree(
             continue;
         }
         if is_log(block) {
+            if crate::element_processing::regional_streets::on()
+                && crate::element_processing::tree::on_walk(editor, wx, wz)
+                && schem.is_flare(vx, vz)
+            {
+                continue;
+            }
             let wet = if vy <= min_log_vy + ROOT_BASE_VY {
                 root_over_water(editor, wx, wz)
             } else {
@@ -655,10 +769,12 @@ pub fn place_schematic_tree(
             cut |= !wrote;
             wrote
         } else {
-            // A leaf never takes the place of an eave, sill or hood.
+            // A leaf never takes the place of an eave, sill or hood, nor of the unlit light that
+            // keeps an outer stair's headroom.
             editor.try_set_block_absolute_if(block, wx, base_y + vy, wz, |b| {
                 !blacklist.iter().any(|k| k.id() == b.id())
                     && !crate::element_processing::tree::is_trim(b)
+                    && b != crate::block_definitions::LIGHT
             })
         };
         // Taking the ground or a plant's foot, the tree leaves nothing standing on it.
@@ -1010,7 +1126,7 @@ mod tests {
             min_log_vy: 0,
             leaf_columns: 1,
         };
-        let only = |cell: (i32, i32)| move |x: i32, z: i32| (x, z) == cell;
+        let only = |cell: (i32, i32)| move |x: i32, z: i32, _: bool| (x, z) == cell;
         for (x, z) in [(10, 10), (11, 10), (10, 11), (11, 11)] {
             assert!(wood_in(&schem, 0, 10, 10, only((x, z))));
         }
@@ -1207,6 +1323,42 @@ mod tests {
         place_schematic_tree(&mut editor, &schem, 11, 10, 1, 0, &[], None, 1);
         assert_eq!(editor.get_block_absolute(12, 1, 10), Some(OAK_LEAVES));
         assert_eq!(editor.get_block_absolute(12, 2, 10), None);
+    }
+
+    #[test]
+    fn a_buttress_is_no_trunk() {
+        let model = |high: i16| Schematic {
+            width: 2,
+            height: high.into(),
+            length: 1,
+            voxels: (0..high)
+                .map(|y| (0, y, 0, OAK_LOG))
+                .chain((0..2).map(|y| (1, y, 0, OAK_LOG)))
+                .collect(),
+            min_log_vy: 0,
+            leaf_columns: 0,
+            wood_columns: Vec::new(),
+        };
+        assert!(!model(9).is_flare(0, 0) && model(9).is_flare(1, 0));
+        let young = model(3);
+        assert!(!young.is_flare(0, 0), "a young tree keeps its trunk");
+    }
+
+    #[test]
+    fn only_trees_with_white_bark_keep_birch_wood() {
+        for grey in ["Acer", "Magnolia", "Delonix", "Abies", "Ficus"] {
+            assert_eq!(look_of(grey, BIRCH_LOG), ACACIA_LOG, "{grey}");
+            assert_eq!(look_of(grey, STRIPPED_BIRCH_LOG), ACACIA_LOG, "{grey}");
+        }
+        assert_eq!(look_of("Taxus", BIRCH_LEAVES), SPRUCE_LEAVES);
+        for (genus, wood) in [
+            ("Betula", BIRCH_LOG),
+            ("Platanus", STRIPPED_BIRCH_LOG),
+            ("Eucalyptus", STRIPPED_PALE_OAK_LOG),
+            ("Acer", OAK_LEAVES),
+        ] {
+            assert_eq!(look_of(genus, wood), wood, "{genus}");
+        }
     }
 
     /// A gzipped Sponge v2 schematic of `w` x `h` x `l` from palette ids.

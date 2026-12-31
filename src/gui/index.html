@@ -7,7 +7,12 @@
   <link rel="stylesheet" href="./css/settings.css" />
   <link rel="stylesheet" href="./css/dialogs.css" />
   <link rel="stylesheet" href="./css/tour.css" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="./css/mini.css" />
+  <link rel="stylesheet" href="./css/stretch.css" />
+  <link rel="stylesheet" href="./css/pickers.css" />
+  <link rel="stylesheet" href="./css/mobile.css" />
+  <link rel="stylesheet" href="./css/infinite.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Arnis</title>
   <!-- Not deferred: the map iframe starts posting log messages as soon as it
        parses, so the bridge has to be listening before that element exists. -->
@@ -24,6 +29,7 @@
     } catch (e) { /* grey as before */ }
   </script>
   <script src="./js/logging.js"></script>
+  <script src="./js/mobile.js"></script>
   <script src="./js/piece-style.js"></script>
   <script type="module" src="./js/main.js" defer></script>
   <script type="module" src="./js/license.js" defer></script>
@@ -146,6 +152,12 @@
       <!-- Right Box: Directory Selection, Start Button, and Progress Bar -->
       <section class="section controls-box">
         <div class="controls-content">
+          <!-- While a Live world runs, the card is only this (main.js renderLiveCard) -->
+          <div id="live-card" hidden>
+            <div class="live-card-address"><span id="live-card-address" role="status"></span><button type="button" id="live-card-copy" class="run-button" data-localize="live_copy">Copy</button></div>
+            <button type="button" id="live-card-counts" aria-expanded="false" aria-controls="live-players"></button>
+            <button type="button" id="live-card-stop" class="run-button">Stop</button>
+          </div>
           <div class="controls-top">
             <!-- Combined Button Block -->
             <div class="button-block">
@@ -171,7 +183,7 @@
                 </div>
                 <!-- The gear, and under it the card's menu: Live, the world's name (main.js initCardMenu) -->
                 <div class="card-side">
-                  <button type="button" class="settings-button" onclick="openSettings()" aria-label="Settings" data-localize-aria-label="customization_settings">
+                  <button type="button" class="settings-button" onclick="window.openSettings?.()" aria-label="Settings" data-localize-aria-label="customization_settings">
                       <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                   </button>
                   <button type="button" id="card-menu-button" class="card-menu-button" aria-haspopup="menu" aria-expanded="false" aria-controls="card-menu" aria-label="More" title="More" data-localize-aria-label="card_menu" data-localize-title="card_menu">
@@ -197,6 +209,9 @@
               <div id="one-world-status" class="one-world-status" style="display: none;" aria-live="polite"></div>
             </div>
             <span id="bbox-selection-info" class="bbox-selection-text" data-localize="select_area_prompt">Select an area on the map using the tools.</span>
+            <!-- Moon and Mars: what is built, and at which scale (main.js) -->
+            <span id="body-scale-note" class="bbox-selection-text" hidden></span>
+            <span id="live-server-note" class="bbox-selection-text" hidden></span>
             <!-- Under a size warning: the way to build it in pieces (Meld features) -->
             <button type="button" id="bbox-features-cta" hidden data-localize="meld_use_pieces">Use Advanced features to build it in cells</button>
           </div>
@@ -233,6 +248,7 @@
               </div>
               <span id="progress-detail">0%</span>
             </div>
+            <ul id="run-warnings" class="run-warnings" aria-live="polite" hidden></ul>
             <button type="button" id="plan-expand-button" class="run-button plan-expand meld-only" hidden data-localize="plan_expand">Expand around the built land</button>
             <!-- A job built in pieces: Pause, Stop and Retry. Hidden unless Meld features is on. -->
             <div id="run-controls" class="run-controls meld-only" hidden>
@@ -272,7 +288,7 @@
 
         <div class="settings-search">
           <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-          <input type="search" id="settings-search" placeholder="Search settings" data-localize="placeholder_settings_search" autocomplete="off" spellcheck="false">
+          <input type="search" id="settings-search" aria-label="Search settings" placeholder="Search settings" data-localize="placeholder_settings_search" autocomplete="off" spellcheck="false">
         </div>
 
         <nav class="settings-nav" aria-label="Settings sections" data-localize-aria-label="settings_sections_label">
@@ -295,8 +311,24 @@
           <button type="button" class="settings-nav-item" data-target="settings-section-nature">
             <svg class="icon" aria-hidden="true"><use href="#i-trees"></use></svg>
             <span class="settings-nav-text">
-              <span class="settings-nav-title" data-localize="settings_section_nature">Terrain &amp; Nature</span>
-              <span class="settings-nav-sub" data-localize="settings_nav_nature">Underground, caves, trees</span>
+              <span class="settings-nav-title" data-localize="settings_section_terrain">Terrain</span>
+              <span class="settings-nav-sub" data-localize="settings_nav_terrain">Height, underground, caves</span>
+            </span>
+            <span class="settings-nav-dot" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="settings-nav-item" data-target="settings-section-trees">
+            <svg class="icon" aria-hidden="true"><use href="#i-tree-pine"></use></svg>
+            <span class="settings-nav-text">
+              <span class="settings-nav-title" data-localize="settings_section_trees">Trees &amp; Rocks</span>
+              <span class="settings-nav-sub" data-localize="settings_nav_trees">Kinds, amount, height</span>
+            </span>
+            <span class="settings-nav-dot" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="settings-nav-item" data-target="settings-section-places">
+            <svg class="icon" aria-hidden="true"><use href="#i-landmark"></use></svg>
+            <span class="settings-nav-text">
+              <span class="settings-nav-title" data-localize="settings_section_places">Structures &amp; Villages</span>
+              <span class="settings-nav-sub" data-localize="settings_nav_places">Ruins, strongholds, villages</span>
             </span>
             <span class="settings-nav-dot" aria-hidden="true"></span>
           </button>
@@ -463,12 +495,13 @@
                       <span class="setting-heading">
                         <span data-localize="mc_version">Minecraft Version</span><span class="tooltip-icon" data-tooltip-key="mc_version_tip" data-tooltip="1.21.1 is for modpacks and mod loaders that stay on it. Such a world also opens in every later version. A few newer blocks become their closest 1.21.1 match, lamps on vehicles do not glow, and the facade panels are left out. The Zombie Outbreak and Disasters need 1.21.6 or newer to play. Java only, not for One World. 1.20.1 is for Forge modpacks: there the traffic lights, discoveries and the pause menu's credits run, but not the moving vehicles or the other gameplay extras.">?</span><img class="new-badge" src="images/new-badge.png" alt="New" data-localize-alt="new_badge" data-new="mc-version" data-new-when="#mc-version-select option:checked:not([value=&quot;1.21.4&quot;])">
                       </span>
-                      <span class="setting-desc" data-localize="mc_version_desc">The oldest Minecraft Java version the world opens in.</span>
+                      <span class="setting-desc" data-localize="mc_version_desc">The oldest Minecraft Java version the world opens in. 26.3 shows more true colours, and such a world does not open in older versions.</span>
                     </span>
                   </label>
                   <div class="settings-control">
                     <select id="mc-version-select" name="mc-version-select" class="settings-select">
                       <option value="1.21.4" selected data-localize="mc_version_latest">1.21.4 and newer</option>
+                      <option value="26.3">26.3</option>
                       <option value="1.21.1">1.21.1</option>
                       <option value="1.20.1">1.20.1</option>
                     </select>
@@ -513,6 +546,52 @@
                         <button type="button" class="segment" data-one-world="on" data-localize="one_world_on">On</button>
                         <button type="button" class="segment" data-one-world="live"><span class="live-dot" aria-hidden="true"></span><span data-localize="one_world_live">Live</span></button>
                       </div>
+                    </div>
+                  </div>
+
+                  <div class="settings-row setting-tile is-wide" id="live-world-row">
+                    <label for="live-world-toggle" class="setting-label">
+                      <svg class="icon setting-icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+                      <span class="setting-text">
+                        <span class="setting-heading"><span data-localize="live_world">Live world</span></span>
+                        <span class="setting-desc" data-localize="live_world_desc">Play while Arnis builds the land, on a server on this computer.</span>
+                      </span>
+                    </label>
+                    <div class="settings-control">
+                      <input type="checkbox" class="switch" id="live-world-toggle" name="live-world-toggle">
+                    </div>
+                  </div>
+
+                  <div class="settings-row setting-tile is-wide setting-sub" id="live-server-row" style="display: none;">
+                    <label for="live-server-select" class="setting-label">
+                      <svg class="icon setting-icon" aria-hidden="true"><use href="#i-box"></use></svg>
+                      <span class="setting-text">
+                        <span class="setting-heading"><span data-localize="live_server">Server</span></span>
+                        <span class="setting-desc" data-localize="live_server_desc">Paper and Leaf take the newest stable build and a small Arnis plugin.</span>
+                      </span>
+                    </label>
+                    <div class="settings-control">
+                      <select id="live-server-select" name="live-server-select" class="settings-select">
+                        <option value="vanilla">Vanilla</option>
+                        <option value="paper">Paper</option>
+                        <option value="leaf">Leaf</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="settings-row setting-tile is-wide setting-sub" id="live-format-row" style="display: none;">
+                    <label for="live-format-select" class="setting-label">
+                      <svg class="icon setting-icon" aria-hidden="true"><use href="#i-box"></use></svg>
+                      <span class="setting-text">
+                        <span class="setting-heading"><span data-localize="live_format">Region files</span></span>
+                        <span class="setting-desc" data-localize="live_format_desc">B_Linear runs on Leaf, so choosing it selects Leaf.</span>
+                      </span>
+                    </label>
+                    <div class="settings-control">
+                      <select id="live-format-select" name="live-format-select" class="settings-select">
+                        <option value="mca" data-localize="live_format_normal">Normal</option>
+                        <option value="blinear">B_Linear</option>
+                      </select>
                     </div>
                   </div>
 
@@ -660,6 +739,20 @@
                     <input type="checkbox" class="switch" id="interior-toggle" name="interior-toggle">
                   </div>
                 </div>
+                <div class="settings-row setting-tile is-wide">
+                  <label class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-building"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_regional_style">Regional Style</span><span class="tooltip-icon" data-tooltip-key="meld_regional_style_tip" data-tooltip="Where the map says nothing, buildings take their walls, roofs, windows, storeys, balconies and shops from style kits by country, kind of quarter and age. Map data always wins.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_regional_style_desc">Build houses the way their region does.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="meld-regional-style-group"><button type="button" class="segment" data-v="off" data-localize="meld_regional_style_off">Off</button><button type="button" class="segment active" data-default data-v="on" data-localize="meld_regional_style_on">On</button></div>
+                  </div>
+                </div>
                 <div class="settings-row setting-tile">
                   <label for="lowered-streets-toggle" class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-kerb"></use></svg>
@@ -751,8 +844,8 @@
               <header class="settings-section-head">
                 <span class="settings-section-icon" aria-hidden="true"><svg class="icon"><use href="#i-trees"></use></svg></span>
                 <div>
-                  <h3 data-localize="settings_section_nature">Terrain &amp; Nature</h3>
-                  <p data-localize="settings_section_nature_desc">What lies below the surface and how trees are grown.</p>
+                  <h3 data-localize="settings_section_terrain">Terrain</h3>
+                  <p data-localize="settings_section_terrain_desc">The shape of the land and what lies below it.</p>
                 </div>
               </header>
 
@@ -803,7 +896,42 @@
                   </div>
                 </div>
 
+                <div class="settings-row setting-tile">
+                  <label for="shell-world-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-pickaxe"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="shell_world">Shell world</span><span class="tooltip-icon" data-tooltip-key="shell_world_tip" data-tooltip="The ground ends in bedrock under the land, with nothing below. Java worlds put a player who gets under it back on top. Bedrock Edition gets the floor without that guard.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="shell_world_desc">Bedrock under the land, empty space below.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <select id="shell-thickness-select" aria-label="Shell thickness">
+                      <option value="32">32</option>
+                      <option value="64" selected>64</option>
+                      <option value="128">128</option>
+                    </select>
+                    <input type="checkbox" class="switch" id="shell-world-toggle" name="shell-world-toggle">
+                  </div>
+                </div>
+
                 <!-- Real Tree Cover (Meta/WRI global canopy height map) -->
+              </div>
+            </section>
+
+            <!-- Trees & Rocks -->
+            <section class="settings-section" id="settings-section-trees">
+              <header class="settings-section-head">
+                <span class="settings-section-icon" aria-hidden="true"><svg class="icon"><use href="#i-trees"></use></svg></span>
+                <div>
+                  <h3 data-localize="settings_section_trees">Trees &amp; Rocks</h3>
+                  <p data-localize="settings_section_trees_desc">What grows on the land and the rocks lying on it.</p>
+                </div>
+                <button type="button" class="section-reset" id="trees-reset" data-localize="section_reset" hidden>Reset this section</button>
+              </header>
+
+              <div class="setting-grid">
                 <div class="settings-row setting-tile">
                   <label for="canopy-height-toggle" class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-trees"></use></svg>
@@ -816,6 +944,165 @@
                   </label>
                   <div class="settings-control">
                     <input type="checkbox" class="switch" id="canopy-height-toggle" name="canopy-height-toggle" checked>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-wheat"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="field_preset">Farmland Style</span><span class="tooltip-icon" data-preview-seg="farmland" data-preview-key="fieldPreset" data-preview-group="field-preset-group" data-tooltip-key="field_preset_tip" data-tooltip="Classic mixes crops block by block. The others give each field one crop and split large fields into strips: narrow for Smallholding, medium for Patchwork, wide and mostly wheat for Prairie.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="field_preset_desc">Each field grows its own crop instead of a mixed sheet.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="field-preset-group">
+                      <button type="button" class="segment" data-field-preset="classic" data-localize="field_preset_classic">Classic</button>
+                      <button type="button" class="segment" data-field-preset="smallholding" data-localize="field_preset_smallholding">Smallholding</button>
+                      <!-- data-default marks the shipped default; the active class is moved by JS -->
+                      <button type="button" class="segment active" data-default data-field-preset="patchwork" data-localize="field_preset_patchwork">Patchwork</button>
+                      <button type="button" class="segment" data-field-preset="prairie" data-localize="field_preset_prairie">Prairie</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="tree-density-slider" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-trees"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="tree_amount">Amount of trees</span><span class="tooltip-icon" data-tooltip-key="tree_amount_tip" data-tooltip="Above 100%, young trees also fill free grass and park ground. A full forest cannot get fuller.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="tree_amount_desc">100% is the real amount.</span>
+                      <span class="setting-desc" id="tree-cover-note" data-localize="tree_cover_changed" hidden>Real tree cover is changed.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="range" id="tree-density-slider" min="0" max="200" step="5" value="100" data-unit="%">
+                    <span class="setting-value">100%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="tree-mix-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree-pine"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="tree_kinds">Kinds of trees</span><span class="tooltip-icon" data-tooltip-key="tree_kinds_tip" data-tooltip="The kinds are placed where trees grow anyway, so the amount stays the same. Woods tagged as conifer keep conifers while your mix has local trees. Open a kind for its own height and share of big trees.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="tree_kinds_desc">Which trees grow.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="tree-mix-group" role="group">
+                      <button type="button" class="segment active" data-v="reality" data-localize="tree_mix_reality">As in reality</button>
+                      <button type="button" class="segment" data-v="conifer" data-localize="tree_mix_conifer">Conifer</button>
+                      <button type="button" class="segment" data-v="broadleaf" data-localize="tree_mix_broadleaf">Broadleaf</button>
+                      <button type="button" class="segment" data-v="jungle" data-localize="tree_kind_jungle">Jungle</button>
+                      <button type="button" class="segment" data-v="cherry" data-localize="tree_kind_cherry">Cherry</button>
+                      <button type="button" class="segment" data-v="own" data-localize="tree_mix_own">Own</button>
+                    </div>
+                    <input type="text" style="display:none" id="tree-mix-input" value="">
+                    <div class="tree-mix-own" id="tree-mix-own">
+                      <div id="tree-mix-rows"></div>
+                      <select id="tree-mix-add" class="settings-select" aria-label="Add a kind" data-localize-aria-label="tree_mix_add"></select>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="tree-height-slider" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-ruler"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="tree_height">Tree height</span><span class="tooltip-icon" data-tooltip-key="tree_height_tip" data-tooltip="Taller or lower trees. The nearest tree model is taken and none is stretched. Very small worlds keep their tiny trees. A kind's own height multiplies with it.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="tree_height_desc">Percent of the real height.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="range" id="tree-height-slider" min="50" max="200" step="5" value="100" data-unit="%">
+                    <span class="setting-value">100%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="meld-rocks-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_rocks">Rocks</span><span class="tooltip-icon" data-preview-on="rock-density-0.2" data-preview-on-caption="preview_rocks_on" data-preview-off="rocks-off" data-tooltip-key="meld_rocks_tip" data-tooltip="Scatters rocks and boulders on open ground.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_rocks_desc">Scatter rocks and boulders over open land.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="visually-hidden" id="meld-rocks-toggle" name="meld-rocks-toggle" checked tabindex="-1" aria-hidden="true">
+                    <div class="segmented-control" id="rocks-amount-group" role="group">
+                      <button type="button" class="segment" data-v="none" data-localize="amount_none">None</button>
+                      <button type="button" class="segment" data-v="few" data-localize="amount_few">Few</button>
+                      <button type="button" class="segment active" data-v="normal" data-localize="amount_normal">Normal</button>
+                      <button type="button" class="segment" data-v="many" data-localize="amount_many">Many</button>
+                    </div>
+                    <span class="setting-value" id="rocks-amount-group-own" data-localize="amount_own" hidden>Own value</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="meld-bushes-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_bushes">Bushes</span><span class="tooltip-icon" data-preview-on="bush-density-0.2" data-preview-on-caption="preview_bushes_on" data-preview-off="rocks-off" data-preview-off-caption="preview_bushes_off" data-tooltip-key="meld_bushes_tip" data-tooltip="Scatters small bushes of ten species over open grassland and cropland.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_bushes_desc">Scatter small bushes over open land.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="visually-hidden" id="meld-bushes-toggle" name="meld-bushes-toggle" checked tabindex="-1" aria-hidden="true">
+                    <div class="segmented-control" id="bushes-amount-group" role="group">
+                      <button type="button" class="segment" data-v="none" data-localize="amount_none">None</button>
+                      <button type="button" class="segment" data-v="few" data-localize="amount_few">Few</button>
+                      <button type="button" class="segment active" data-v="normal" data-localize="amount_normal">Normal</button>
+                      <button type="button" class="segment" data-v="many" data-localize="amount_many">Many</button>
+                    </div>
+                    <span class="setting-value" id="bushes-amount-group-own" data-localize="amount_own" hidden>Own value</span>
+                  </div>
+                </div>
+
+              </div>
+
+              <button type="button" class="section-more" id="trees-more-button" aria-expanded="false" aria-controls="trees-more" data-localize="more_options">More options</button>
+              <div class="setting-grid settings-more" id="trees-more" hidden>
+                <div class="settings-row setting-tile">
+                  <label for="trees-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-trees"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="plant_trees">Plant trees</span>
+                      </span>
+                      <span class="setting-desc" data-localize="plant_trees_desc">Off leaves the land bare, mapped trees too.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="trees-toggle" checked>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile">
+                  <label for="keep-mapped-trees-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-map"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="keep_mapped_trees">Keep mapped trees</span>
+                      </span>
+                      <span class="setting-desc" data-localize="keep_mapped_trees_desc">Single trees and rows on the map stay as they are.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="keep-mapped-trees-toggle" checked>
                   </div>
                 </div>
 
@@ -841,54 +1128,439 @@
                   </div>
                 </div>
 
-                <div class="settings-row setting-tile">
-                  <label for="meld-rocks-toggle" class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
+                <div class="settings-row setting-tile is-wide">
+                  <label for="tree-height-min-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-ruler"></use></svg>
                     <span class="setting-text">
                       <span class="setting-heading">
-                        <span data-localize="meld_rocks">Rocks</span><span class="tooltip-icon" data-preview-on="rock-density-0.2" data-preview-on-caption="preview_rocks_on" data-preview-off="rocks-off" data-tooltip-key="meld_rocks_tip" data-tooltip="Scatters rocks and boulders on open ground.">?</span>
+                        <span data-localize="tree_height_range">Lowest and highest tree</span><span class="tooltip-icon" data-tooltip-key="tree_height_range_tip" data-tooltip="Set after Tree height. Wins over Max Tree Size.">?</span>
                       </span>
-                      <span class="setting-desc" data-localize="meld_rocks_desc">Scatter rocks and boulders over open land.</span>
+                      <span class="setting-desc" data-localize="tree_height_range_desc">In blocks, 2 to 82. Empty for no limit.</span>
                     </span>
                   </label>
                   <div class="settings-control">
-                    <input type="checkbox" class="switch" id="meld-rocks-toggle" name="meld-rocks-toggle" checked>
+                    <input type="number" id="tree-height-min-input" class="meld-short" min="2" max="82" step="1" aria-label="Lowest" data-localize-aria-label="tree_height_lowest">
+                    <input type="number" id="tree-height-max-input" class="meld-short" min="2" max="82" step="1" aria-label="Highest" data-localize-aria-label="tree_height_highest">
+                    <input type="text" style="display:none" id="tree-height-range-input" value="">
                   </div>
                 </div>
-                <div class="settings-row setting-tile">
-                  <label for="meld-bushes-toggle" class="setting-label">
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="big-trees-slider" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree-pine"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="big_trees">Extra big trees</span>
+                      </span>
+                      <span class="setting-desc" data-localize="big_trees_desc">Share of trees 20 to 32 m tall. A kind's own share replaces this.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="range" id="big-trees-slider" min="0" max="50" step="1" value="0" data-unit="%">
+                    <span class="setting-value">0%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="meld-tree-realm-select" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-trees"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_tree_realm">Tree Realm</span><span class="tooltip-icon" data-preview-sel="tree-realm" data-tooltip-key="meld_tree_realm_tip" data-tooltip="Auto picks the tree pack from the area&#x27;s location. A forced realm skips the local ecoregion mixes and keeps its palms.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_tree_realm_desc">Force one region&#x27;s trees instead of picking by location.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <select id="meld-tree-realm-select" name="meld-tree-realm-select" class="settings-select"><option value="auto" selected data-localize="meld_tree_realm_auto">Auto</option><option value="afr" data-localize="meld_tree_realm_afr">Africa</option><option value="asn" data-localize="meld_tree_realm_asn">Northern Asia</option><option value="aus" data-localize="meld_tree_realm_aus">Australasia</option><option value="ena" data-localize="meld_tree_realm_ena">Eastern North America</option><option value="eur" data-localize="meld_tree_realm_eur">Europe</option><option value="fl" data-localize="meld_tree_realm_fl">Florida &amp; Caribbean</option><option value="ind" data-localize="meld_tree_realm_ind">India &amp; Southeast Asia</option><option value="sam" data-localize="meld_tree_realm_sam">South America</option><option value="wna" data-localize="meld_tree_realm_wna">Western North America</option><option value="vanilla-plus" data-localize="meld_tree_realm_vanilla_plus">Vanilla+</option></select>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="meld-tree-pack-dir-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_tree_pack_dir">Custom Tree Folder</span><span class="tooltip-icon" data-tooltip-key="meld_tree_pack_dir_tip" data-tooltip="Laid out like the bundled packs: realm / community / tree type / size / any name.schem. A file that does not load is skipped with a warning. Experimental.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_tree_pack_dir_desc">A folder of your own tree schematics.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="text" id="meld-tree-pack-dir-input" name="meld-tree-pack-dir-input" placeholder="No folder" data-localize="placeholder_meld_tree_pack_dir" autocomplete="off" spellcheck="false">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
                     <span class="setting-text">
                       <span class="setting-heading">
-                        <span data-localize="meld_bushes">Bushes</span><span class="tooltip-icon" data-preview-on="bush-density-0.2" data-preview-on-caption="preview_bushes_on" data-preview-off="rocks-off" data-preview-off-caption="preview_bushes_off" data-tooltip-key="meld_bushes_tip" data-tooltip="Scatters small bushes of ten species over open grassland and cropland.">?</span>
+                        <span data-localize="meld_tree_pack_mode">Custom Trees</span><span class="tooltip-icon" data-tooltip-key="meld_tree_pack_mode_tip" data-tooltip="Add mixes the folder&#x27;s trees in. Replace swaps a realm&#x27;s built-in trees wherever the folder has any. Needs a folder.">?</span>
                       </span>
-                      <span class="setting-desc" data-localize="meld_bushes_desc">Scatter small bushes over open land.</span>
+                      <span class="setting-desc" data-localize="meld_tree_pack_mode_desc">Add your trees to the built-in ones, or replace them.</span>
                     </span>
                   </label>
                   <div class="settings-control">
-                    <input type="checkbox" class="switch" id="meld-bushes-toggle" name="meld-bushes-toggle" checked>
+                    <div class="segmented-control" id="meld-tree-pack-mode-group"><button type="button" class="segment active" data-default data-v="add" data-localize="meld_tree_pack_mode_add">Add</button><button type="button" class="segment" data-v="replace" data-localize="meld_tree_pack_mode_replace">Replace</button></div>
                   </div>
                 </div>
-                <div class="settings-row setting-tile is-wide">
-                  <label class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-wheat"></use></svg>
+
+                <div class="settings-row setting-tile">
+                  <label for="legacy-trees-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
                     <span class="setting-text">
                       <span class="setting-heading">
-                        <span data-localize="field_preset">Farmland Style</span><span class="tooltip-icon" data-preview-seg="farmland" data-preview-key="fieldPreset" data-preview-group="field-preset-group" data-tooltip-key="field_preset_tip" data-tooltip="Classic mixes crops block by block. The others give each field one crop and split large fields into strips: narrow for Smallholding, medium for Patchwork, wide and mostly wheat for Prairie.">?</span>
+                        <span data-localize="legacy_trees">Legacy trees</span><span class="tooltip-icon" data-preview-on="legacy-trees-on" data-preview-off="legacy-trees-off" data-tooltip-key="legacy_trees_tip" data-tooltip="Simple procedural trees instead of the bundled tree models. Quicker, blockier.">?</span>
                       </span>
-                      <span class="setting-desc" data-localize="field_preset_desc">Each field grows its own crop instead of a mixed sheet.</span>
+                      <span class="setting-desc" data-localize="legacy_trees_desc">Simple procedural trees instead of detailed models.</span>
                     </span>
                   </label>
                   <div class="settings-control">
-                    <div class="segmented-control" id="field-preset-group">
-                      <button type="button" class="segment" data-field-preset="classic" data-localize="field_preset_classic">Classic</button>
-                      <button type="button" class="segment" data-field-preset="smallholding" data-localize="field_preset_smallholding">Smallholding</button>
-                      <!-- data-default marks the shipped default; the active class is moved by JS -->
-                      <button type="button" class="segment active" data-default data-field-preset="patchwork" data-localize="field_preset_patchwork">Patchwork</button>
-                      <button type="button" class="segment" data-field-preset="prairie" data-localize="field_preset_prairie">Prairie</button>
+                    <input type="checkbox" class="switch" id="legacy-trees-toggle" name="legacy-trees-toggle">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="ground-plants-slider" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="ground_plants">Flowers and grass</span>
+                      </span>
+                      <span class="setting-desc" data-localize="ground_plants_desc">Flowers, ferns, tall grass, mushrooms, berries and cactus.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="range" id="ground-plants-slider" min="0" max="200" step="5" value="100" data-unit="%">
+                    <span class="setting-value">100%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="big-rocks-slider" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="big_rocks">Large rocks</span>
+                      </span>
+                      <span class="setting-desc" data-localize="big_rocks_desc">Share of the rocks that are 8 blocks or more across.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="range" id="big-rocks-slider" min="0" max="100" step="1" value="9" data-unit="%">
+                    <span class="setting-value">9%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="rock-size-slider" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-ruler"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="rock_size">Rock size</span>
+                      </span>
+                      <span class="setting-desc" data-localize="rock_size_desc">No rock gets wider than 15 blocks.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="range" id="rock-size-slider" min="50" max="150" step="5" value="100" data-unit="%">
+                    <span class="setting-value">100%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="rock-stone-select" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="rock_stone">Kind of stone</span>
+                      </span>
+                      <span class="setting-desc" data-localize="rock_stone_desc">By climate picks a stone that fits the region. It is not a geology map.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <select id="rock-stone-select" class="settings-select">
+                      <option value="classic" data-localize="rock_stone_classic">Andesite and tuff</option>
+                      <option value="local" data-localize="rock_stone_local">By climate</option>
+                      <option value="andesite" data-localize="rock_stone_andesite">Andesite</option>
+                      <option value="tuff" data-localize="rock_stone_tuff">Tuff</option>
+                      <option value="granite" data-localize="rock_stone_granite">Granite</option>
+                      <option value="diorite" data-localize="rock_stone_diorite">Diorite</option>
+                      <option value="sandstone" data-localize="rock_stone_sandstone">Sandstone</option>
+                      <option value="redsandstone" data-localize="rock_stone_redsandstone">Red sandstone</option>
+                      <option value="basalt" data-localize="rock_stone_basalt">Basalt</option>
+                      <option value="mossy" data-localize="rock_stone_mossy">Mossy cobblestone</option>
+                    </select>
+                    <input type="text" style="display:none" id="rock-stone-input" value="classic">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="rock-places-group" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="rock_places">Where rocks lie</span>
+                      </span>
+                      <span class="setting-desc" data-localize="rock_places_desc">Never near towns, on paths or on lawns.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="rock-places" id="rock-places-group" role="group">
+                      <label><input type="checkbox" value="grassland" checked><span data-localize="rock_place_grassland">Grassland</span></label>
+                      <label><input type="checkbox" value="cropland" checked><span data-localize="rock_place_cropland">Fields</span></label>
+                      <label><input type="checkbox" value="woods" checked><span data-localize="rock_place_woods">Woods</span></label>
+                      <label><input type="checkbox" value="bare"><span data-localize="rock_place_bare">Bare rock</span></label>
+                      <label><input type="checkbox" value="shore"><span data-localize="rock_place_shore">Shores</span></label>
+                    </div>
+                    <input type="text" style="display:none" id="rock-places-input" value="grassland,cropland,woods">
+                  </div>
+                </div>
+
+                <div data-preview-num="rock-density" data-preview-steps="0.02,0.2,1" class="settings-row setting-tile">
+                  <label for="meld-rock-density-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_rock_density">Rock Density</span><span class="tooltip-icon" data-tooltip-key="meld_rock_density_tip" data-tooltip="From 0 to 1; the default is 0.02. Only with Rocks.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_rock_density_desc">Share of chunks that get a rock.</span>
+                      <span class="setting-desc" data-localize="rock_density_note">Steep land gets up to 3 times this. Boulders on the map stay even with Rocks off.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="number" id="meld-rock-density-input" class="meld-short" min="0" max="1" step="0.01" value="0.02">
+                  </div>
+                </div>
+
+                <div data-preview-num="bush-density" data-preview-steps="0.05,0.2,1" class="settings-row setting-tile">
+                  <label for="meld-bush-density-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_bush_density">Bush Density</span><span class="tooltip-icon" data-tooltip-key="meld_bush_density_tip" data-tooltip="From 0 to 1; the default is 0.05. Where a chunk rolls both, the rock wins. Only with Bushes.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_bush_density_desc">Share of chunks that get a bush.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="number" id="meld-bush-density-input" class="meld-short" min="0" max="1" step="0.01" value="0.05">
+                  </div>
+                </div>
+
+              </div>
+            </section>
+
+            <section class="settings-section" id="settings-section-places">
+              <header class="settings-section-head">
+                <span class="settings-section-icon" aria-hidden="true"><svg class="icon"><use href="#i-landmark"></use></svg></span>
+                <div>
+                  <h3 data-localize="settings_section_places">Structures &amp; Villages</h3>
+                  <p data-localize="settings_section_places_desc">Old things to find and villages that live. All off unless you turn them on.</p>
+                </div>
+                <button type="button" class="section-reset" id="places-reset" data-localize="section_reset" hidden>Reset this section</button>
+              </header>
+
+              <div class="setting-grid">
+                <div class="settings-row setting-tile is-wide">
+                  <label for="structures-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-landmark"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="structures">Structures</span><span class="tooltip-icon" data-tooltip-key="structures_tip" data-tooltip="Some are copied from your own Minecraft installation; without it they are skipped.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="structures_desc">Minecraft's own structures, where they fit.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="structures-toggle">
+                    <input type="text" style="display:none" id="structures-input" value="">
+                    <div class="place-kinds" id="place-kinds" hidden>
+                      <p class="setting-desc" id="structures-caves-note" data-localize="structures_need_caves" hidden>The underground ones need Caves.</p>
+                      <p class="setting-desc" id="structures-files-note" hidden></p>
                     </div>
                   </div>
                 </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="stronghold-mode-select" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-landmark"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="strongholds">Strongholds</span><span class="tooltip-icon" data-tooltip-key="strongholds_tip" data-tooltip="The list has 100 big cities, 56 of them capitals. Only cities inside the built area get one.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="strongholds_desc">Under cities, with an End portal.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <select id="stronghold-mode-select" class="settings-select">
+                      <option value="off" data-localize="amount_none">None</option>
+                      <option value="one" data-localize="strongholds_one">One</option>
+                      <option value="capitals" data-localize="strongholds_capitals">Under capitals</option>
+                      <option value="largest" data-localize="strongholds_largest">Under the largest cities</option>
+                      <option value="random" data-localize="strongholds_random">Under random big cities</option>
+                      <option value="list" data-localize="strongholds_list">Own places</option>
+                    </select>
+                    <input type="number" id="stronghold-count-input" class="meld-short" min="1" max="100" step="1" value="10" aria-label="Number of cities" data-localize-aria-label="stronghold_count" hidden>
+                    <input type="text" id="stronghold-places-input" class="place-list" placeholder="44.43,26.10; 48.85,2.35" aria-label="Places as latitude,longitude; separated by ;" data-localize-aria-label="stronghold_places" hidden>
+                    <input type="text" style="display:none" id="strongholds-input" value="off">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="villages-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-building"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="villages">Villages</span><span class="tooltip-icon" data-tooltip-key="villages_tip" data-tooltip="Only in places mapped as villages or hamlets, never in towns or cities. Java only.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="villages_desc">Villagers with beds, work and a bell.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="villages-toggle">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="field-water-group" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-waves"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="field_water">Field water</span><span class="tooltip-icon" data-tooltip-key="field_water_tip" data-tooltip="Off by default. Open puts a water block in the field. Hidden puts the water in leaves under the crop, so no hole shows (Java 26.1 and later, otherwise open).">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="field_water_desc">Keeps farmland wet. Hidden needs the default Java version, otherwise it is open.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="field-water-group" role="group">
+                      <button type="button" class="segment active" data-default data-v="off" data-localize="field_water_off">Off</button>
+                      <button type="button" class="segment" data-v="open" data-localize="field_water_open">Open</button>
+                      <button type="button" class="segment" data-v="hidden" data-localize="field_water_hidden">Hidden</button>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+              <button type="button" class="section-more" id="places-more-button" aria-expanded="false" aria-controls="places-more" data-localize="more_options">More options</button>
+              <div class="setting-grid settings-more" id="places-more" hidden>
+                <div class="settings-row setting-tile is-wide">
+                  <label for="field-where-group" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-waves"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="field_where">Which fields</span>
+                      </span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="field-where-group" role="group">
+                      <button type="button" class="segment active" data-default data-v="all" data-localize="field_where_all">All fields</button>
+                      <button type="button" class="segment" data-v="villages" data-localize="field_where_villages">Village fields</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="village-places-group" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-building"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="village_places">Which places are villages</span>
+                      </span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="rock-places" id="village-places-group" role="group">
+                      <label><input type="checkbox" value="village" checked><span data-localize="place_village">Villages</span></label>
+                      <label><input type="checkbox" value="hamlet" checked><span data-localize="place_hamlet">Hamlets</span></label>
+                      <label><input type="checkbox" value="dwelling"><span data-localize="place_dwelling">Single farms</span></label>
+                    </div>
+                    <input type="text" style="display:none" id="village-places-input" value="village,hamlet">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile">
+                  <label for="village-people-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-building"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="village_people">Largest village</span>
+                      </span>
+                      <span class="setting-desc" data-localize="village_people_desc">A place with more people counts as a town.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="number" id="village-people-input" class="meld-short" min="100" max="10000" step="100" value="2000">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile">
+                  <label for="village-farms-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-building"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="village_farms">Village farms</span>
+                      </span>
+                      <span class="setting-desc" data-localize="village_farms_desc">Farmers, composters and animals in fenced yards.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="village-farms-toggle" checked>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="villagers-slider" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-building"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="villagers">Villagers</span>
+                      </span>
+                      <span class="setting-desc" data-localize="villagers_desc">100% is 4 for every 64 by 64 blocks.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="range" id="villagers-slider" min="0" max="200" step="10" value="100" data-unit="%">
+                    <span class="setting-value">100%</span>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile is-wide">
+                  <label for="field-crops-group" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-waves"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="field_crops">Field crops</span>
+                      </span>
+                      <span class="setting-desc" data-localize="field_crops_desc">What grows, by the place's climate.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="field-crops-group" role="group">
+                      <button type="button" class="segment active" data-default data-v="classic" data-localize="field_crops_classic">Mixed</button>
+                      <button type="button" class="segment" data-v="climate" data-localize="field_crops_climate">By climate</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile">
+                  <label for="structure-distance-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-ruler"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="structure_distance">Distance from buildings</span>
+                      </span>
+                      <span class="setting-desc" data-localize="structure_distance_desc">Blocks kept free, up to 90. Empty for each kind's own.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="number" id="structure-distance-input" class="meld-short" min="0" max="90" step="1">
+                  </div>
+                </div>
+
               </div>
             </section>
 
@@ -963,7 +1635,7 @@
                   <label for="rides-toggle" class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
                     <span class="setting-text">
-                      <span class="setting-heading" data-localize="rides">Lifts &amp; rides</span>
+                      <span class="setting-heading"><span data-localize="rides">Lifts &amp; rides</span></span>
                       <span class="setting-desc" data-localize="rides_desc">Right-click a lift or fairground seat to ride. Sneak to get off. Java 1.21.4+</span>
                     </span>
                   </label>
@@ -1038,6 +1710,32 @@
                   </label>
                   <div class="settings-control">
                     <input type="checkbox" class="switch" id="map-item-toggle" name="map-item-toggle" checked>
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile">
+                  <label for="live-map-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-map-plus"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading"><span data-localize="live_map">Live Map</span><span class="tooltip-icon" data-tooltip-key="live_map_tip" data-tooltip="Java 1.21.4 or newer. Replaces the World Map Item. Worlds that grow get none: One World, Live and Infinite. Mini Earth: chosen areas of up to 100 km² of blocks only.">?</span></span>
+                      <span class="setting-desc" data-localize="live_map_desc">A map wall at the start and a map in hand that show every player, moving as they walk.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="live-map-toggle" name="live-map-toggle">
+                  </div>
+                </div>
+
+                <div class="settings-row setting-tile">
+                  <label for="start-book-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-file-text"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading"><span data-localize="start_book">Start Book</span></span>
+                      <span class="setting-desc" data-localize="start_book_desc">Each player gets a book about the world on their first join.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="start-book-toggle" name="start-book-toggle" checked>
                   </div>
                 </div>
 
@@ -1188,8 +1886,7 @@
                       <span class="setting-heading">
                         <span data-localize="advanced_meld_features">Advanced features</span><span class="tooltip-icon" data-tooltip-key="advanced_meld_features_tip" data-tooltip="Shows the Projects, Large Worlds, Data Sources, Building Facades and Fine Tuning sections. Turning it off hides them and uses none of their settings. Experimental.">?</span>
                       </span>
-                      <span class="setting-desc" data-localize="advanced_meld_features_desc">Extra settings for large worlds and finer control.</span>
-                      <span class="setting-desc"><span data-localize="advanced_meld_credit_pre">Ported from the </span><strong>Meld</strong><span data-localize="advanced_meld_credit_post"> project.</span></span>
+                      <span class="setting-desc"><span data-localize="advanced_meld_features_desc">Extra settings for large worlds and finer control.</span></span>
                     </span>
                   </label>
                   <div class="settings-control">
@@ -1264,21 +1961,6 @@
                 </div>
 
                 <div class="settings-row setting-tile">
-                  <label for="legacy-trees-toggle" class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
-                    <span class="setting-text">
-                      <span class="setting-heading">
-                        <span data-localize="legacy_trees">Legacy trees</span><span class="tooltip-icon" data-preview-on="legacy-trees-on" data-preview-off="legacy-trees-off" data-tooltip-key="legacy_trees_tip" data-tooltip="Simple procedural trees instead of the bundled tree models. Quicker, blockier.">?</span>
-                      </span>
-                      <span class="setting-desc" data-localize="legacy_trees_desc">Simple procedural trees instead of detailed models.</span>
-                    </span>
-                  </label>
-                  <div class="settings-control">
-                    <input type="checkbox" class="switch" id="legacy-trees-toggle" name="legacy-trees-toggle">
-                  </div>
-                </div>
-
-                <div class="settings-row setting-tile">
                   <label for="enable-luanti-toggle" class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-flask"></use></svg>
                     <span class="setting-text">
@@ -1343,7 +2025,7 @@
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-eye"></use></svg>
                     <span class="setting-text">
                       <span class="setting-heading">
-                        <span data-localize="dh_lod">Pre-generate Distant Horizons LOD</span><span class="tooltip-icon" data-tooltip-key="dh_lod_tip" data-tooltip="Writes the Distant Horizons LOD database with the world, so distant terrain shows on first join instead of loading chunk by chunk. Turns on Bake lighting and takes longer. A One World rebuilds it over every area after each run. Java only; not in Live.">?</span>
+                        <span data-localize="dh_lod">Pre-generate Distant Horizons LOD</span><span class="tooltip-icon" data-tooltip-key="dh_lod_tip" data-tooltip="Turn this on if you play on Minecraft 26.3: Distant Horizons can't read a new Arnis world there by itself. Writes the Distant Horizons LOD database with the world, so distant terrain shows on first join instead of loading chunk by chunk. Turns on Bake lighting and takes longer. A One World rebuilds it over every area after each run. Java only; not in Live.">?</span>
                       </span>
                       <span class="setting-desc" data-localize="dh_lod_desc">Distant terrain renders on first join.</span>
                     </span>
@@ -1622,6 +2304,23 @@
                   </label>
                   <div class="settings-control">
                     <input type="text" id="meld-origin-input" name="meld-origin-input" class="meld-short meld-coords" placeholder="LAT,LON" data-localize="placeholder_meld_origin" autocomplete="off" spellcheck="false">
+                  </div>
+                </div>
+                <div class="settings-row setting-tile is-wide meld-only">
+                  <label for="meld-cells-input" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-compass"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_cells">Cells world</span><span class="tooltip-icon" data-tooltip="Mineplus cells: vanilla build height and one cell's own elevation mapping. Path to the cell catalogue (cells.json) and the id of the cell to build. Or Server Earth: path to the preset (earth.json) and the storey to build, a number or auto for every storey the selection reaches. Leave empty for a normal One World. One World only.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_cells_desc">Cell catalogue file and cell id, or Server Earth preset and storey.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="text" id="meld-cells-input" name="meld-cells-input" class="meld-short" placeholder="cells.json" autocomplete="off" spellcheck="false">
+                    <input type="text" id="meld-cell-input" name="meld-cell-input" class="meld-short" placeholder="cell id" autocomplete="off" spellcheck="false">
+                    <input type="text" id="meld-earth-input" name="meld-earth-input" class="meld-short" placeholder="earth.json" autocomplete="off" spellcheck="false">
+                    <input type="text" id="meld-storey-input" name="meld-storey-input" class="meld-short" placeholder="storey: auto or number" autocomplete="off" spellcheck="false">
                   </div>
                 </div>
                 <div class="settings-row setting-tile is-wide">
@@ -1965,7 +2664,7 @@
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-hard-drive"></use></svg>
                     <span class="setting-text">
                       <span class="setting-heading">
-                        <span data-localize="meld_region_format">Region Format</span><span class="tooltip-icon" data-tooltip-key="meld_region_format_tip" data-tooltip="Experimental. B_Linear writes Leaf 1.21.11+ and 26.x regions. Java only; not with One World, Voxy LOD or Distant Horizons LOD.">?</span>
+                        <span data-localize="meld_region_format">Region Format</span><span class="tooltip-icon" data-tooltip-key="meld_region_format_tip" data-tooltip="Experimental. Smaller worlds for Leaf servers (1.21.11 or newer). A world can break, so keep a copy. Normal Minecraft can't open it in singleplayer. Java only; not with One World, Voxy LOD or Distant Horizons LOD.">?</span>
                       </span>
                       <span class="setting-desc" data-localize="meld_region_format_desc">File format for Java region files.</span>
                     </span>
@@ -2005,6 +2704,34 @@
                     <div class="segmented-control" id="meld-road-detail-group"><button type="button" class="segment active" data-default data-v="max" data-localize="meld_road_detail_max">Max</button><button type="button" class="segment" data-v="clean" data-localize="meld_road_detail_clean">Clean</button><button type="button" class="segment" data-v="compact" data-localize="meld_road_detail_compact">Compact</button></div>
                   </div>
                 </div>
+                <div class="settings-row setting-tile is-wide meld-only">
+                  <label class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-layers"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_road_surface">Road Surface</span><span class="tooltip-icon" data-tooltip-key="meld_road_surface_tip" data-tooltip="What asphalt roads and car parks are made of. Arnis mixes gray concrete powder with cyan terracotta; the other three use one block only. Cobbles, setts, brick, gravel and earth roads keep their own blocks.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_road_surface_desc">Choose the block asphalt roads are made of.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="meld-road-surface-group"><button type="button" class="segment active" data-default data-v="arnis"><span class="road-sample" style="background:linear-gradient(90deg,#4d5154 50%,#575b5b 50%)" aria-hidden="true"></span><span data-localize="meld_road_surface_arnis">Arnis mix</span></button><button type="button" class="segment" data-v="concrete"><span class="road-sample" style="background:#373a3e" aria-hidden="true"></span><span data-localize="meld_road_surface_concrete">Concrete</span></button><button type="button" class="segment" data-v="powder"><span class="road-sample" style="background:#4d5154" aria-hidden="true"></span><span data-localize="meld_road_surface_powder">Powder</span></button><button type="button" class="segment" data-v="terracotta"><span class="road-sample" style="background:#575b5b" aria-hidden="true"></span><span data-localize="meld_road_surface_terracotta">Terracotta</span></button></div>
+                  </div>
+                </div>
+                <div class="settings-row setting-tile meld-only">
+                  <label for="meld-fit-road-slabs-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-layers"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_fit_road_slabs">Matching road slabs</span><span class="tooltip-icon" data-tooltip-key="meld_fit_road_slabs_tip" data-tooltip="Half steps in the road's own colour. Concrete slabs need Minecraft 26.3.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_fit_road_slabs_desc">Half steps wherever a road climbs a block.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="meld-fit-road-slabs-toggle" name="meld-fit-road-slabs-toggle">
+                  </div>
+                </div>
                 <div class="settings-row setting-tile meld-only">
                   <label for="meld-surface-patches-toggle" class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-layers"></use></svg>
@@ -2033,91 +2760,34 @@
                     <input type="checkbox" class="switch" id="meld-buildings-toggle" name="meld-buildings-toggle" checked>
                   </div>
                 </div>
+                <div class="settings-row setting-tile meld-only">
+                  <label for="meld-parked-cars-toggle" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-car"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="meld_parked_cars">Parked Cars</span><span class="tooltip-icon" data-tooltip-key="meld_parked_cars_tip" data-tooltip="Some spaces hold a car, others stay empty. Roads and pavements are kept free. With Moving Vehicles and Regional Style on, cars also stand along streets where the map gives parking. Turned off, no parked cars are placed at all.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="meld_parked_cars_desc">Parks cars in the marked spaces of car parks.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <input type="checkbox" class="switch" id="meld-parked-cars-toggle" name="meld-parked-cars-toggle" checked>
+                  </div>
+                </div>
                 <div class="settings-row setting-tile is-wide meld-only">
                   <label class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-car"></use></svg>
                     <span class="setting-text">
                       <span class="setting-heading">
-                        <span data-localize="meld_props">Props Override</span><span class="tooltip-icon" data-preview-seg="props" data-preview-key="previewV" data-tooltip-key="meld_props_tip" data-tooltip="Auto follows the 3D Models &amp; Props setting. All places every prop and None places none, whatever that setting says.">?</span>
+                        <span data-localize="meld_props">Props Override</span><span class="tooltip-icon" data-preview-seg="props" data-preview-key="previewV" data-tooltip-key="meld_props_tip" data-tooltip="Auto follows the 3D Models &amp; Props setting. All places every prop and None places none, whatever that setting says. Custom places the ticked ones. In a post-apocalyptic world Auto leaves out cranes, excavators, helicopters, jet bridges, Starship and wind turbines.">?</span>
                       </span>
                       <span class="setting-desc" data-localize="meld_props_desc">Overrides which 3D props are placed.</span>
                     </span>
                   </label>
                   <div class="settings-control">
-                    <div class="segmented-control" id="meld-props-group"><button type="button" class="segment active" data-default data-v="auto" data-preview-v="all" data-localize="meld_props_auto">Auto</button><button type="button" class="segment" data-v="all" data-preview-v="all" data-localize="meld_props_all">All</button><button type="button" class="segment" data-v="none" data-preview-v="none" data-localize="meld_props_none">None</button></div>
-                  </div>
-                </div>
-              </div>
-              <h4 class="settings-group-title" data-localize="tuning_group_vegetation">Vegetation</h4>
-              <div class="setting-grid">
-                <div data-preview-num="rock-density" data-preview-steps="0.02,0.2,1" class="settings-row setting-tile meld-only">
-                  <label for="meld-rock-density-input" class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-mountain"></use></svg>
-                    <span class="setting-text">
-                      <span class="setting-heading">
-                        <span data-localize="meld_rock_density">Rock Density</span><span class="tooltip-icon" data-tooltip-key="meld_rock_density_tip" data-tooltip="From 0 to 1; the default is 0.02. Only with Rocks.">?</span>
-                      </span>
-                      <span class="setting-desc" data-localize="meld_rock_density_desc">Share of chunks that get a rock.</span>
-                    </span>
-                  </label>
-                  <div class="settings-control">
-                    <input type="number" id="meld-rock-density-input" class="meld-short" min="0" max="1" step="0.01" value="0.02">
-                  </div>
-                </div>
-                <div data-preview-num="bush-density" data-preview-steps="0.05,0.2,1" class="settings-row setting-tile meld-only">
-                  <label for="meld-bush-density-input" class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
-                    <span class="setting-text">
-                      <span class="setting-heading">
-                        <span data-localize="meld_bush_density">Bush Density</span><span class="tooltip-icon" data-tooltip-key="meld_bush_density_tip" data-tooltip="From 0 to 1; the default is 0.05. Where a chunk rolls both, the rock wins. Only with Bushes.">?</span>
-                      </span>
-                      <span class="setting-desc" data-localize="meld_bush_density_desc">Share of chunks that get a bush.</span>
-                    </span>
-                  </label>
-                  <div class="settings-control">
-                    <input type="number" id="meld-bush-density-input" class="meld-short" min="0" max="1" step="0.01" value="0.05">
-                  </div>
-                </div>
-                <div class="settings-row setting-tile is-wide meld-only">
-                  <label for="meld-tree-realm-select" class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-trees"></use></svg>
-                    <span class="setting-text">
-                      <span class="setting-heading">
-                        <span data-localize="meld_tree_realm">Tree Realm</span><span class="tooltip-icon" data-preview-sel="tree-realm" data-tooltip-key="meld_tree_realm_tip" data-tooltip="Auto picks the tree pack from the area&#x27;s location. A forced realm skips the local ecoregion mixes and keeps its palms.">?</span>
-                      </span>
-                      <span class="setting-desc" data-localize="meld_tree_realm_desc">Force one region&#x27;s trees instead of picking by location.</span>
-                    </span>
-                  </label>
-                  <div class="settings-control">
-                    <select id="meld-tree-realm-select" name="meld-tree-realm-select" class="settings-select"><option value="auto" selected data-localize="meld_tree_realm_auto">Auto</option><option value="afr" data-localize="meld_tree_realm_afr">Africa</option><option value="asn" data-localize="meld_tree_realm_asn">Northern Asia</option><option value="aus" data-localize="meld_tree_realm_aus">Australasia</option><option value="ena" data-localize="meld_tree_realm_ena">Eastern North America</option><option value="eur" data-localize="meld_tree_realm_eur">Europe</option><option value="fl" data-localize="meld_tree_realm_fl">Florida &amp; Caribbean</option><option value="ind" data-localize="meld_tree_realm_ind">India &amp; Southeast Asia</option><option value="sam" data-localize="meld_tree_realm_sam">South America</option><option value="wna" data-localize="meld_tree_realm_wna">Western North America</option><option value="vanilla-plus" data-localize="meld_tree_realm_vanilla_plus">Vanilla+</option></select>
-                  </div>
-                </div>
-                <div class="settings-row setting-tile is-wide meld-only">
-                  <label for="meld-tree-pack-dir-input" class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
-                    <span class="setting-text">
-                      <span class="setting-heading">
-                        <span data-localize="meld_tree_pack_dir">Custom Tree Folder</span><span class="tooltip-icon" data-tooltip-key="meld_tree_pack_dir_tip" data-tooltip="Laid out like the bundled packs: realm / community / tree type / size / any name.schem. A file that does not load is skipped with a warning. Experimental.">?</span>
-                      </span>
-                      <span class="setting-desc" data-localize="meld_tree_pack_dir_desc">A folder of your own tree schematics.</span>
-                    </span>
-                  </label>
-                  <div class="settings-control">
-                    <input type="text" id="meld-tree-pack-dir-input" name="meld-tree-pack-dir-input" placeholder="No folder" data-localize="placeholder_meld_tree_pack_dir" autocomplete="off" spellcheck="false">
-                  </div>
-                </div>
-                <div class="settings-row setting-tile is-wide meld-only">
-                  <label class="setting-label">
-                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-tree"></use></svg>
-                    <span class="setting-text">
-                      <span class="setting-heading">
-                        <span data-localize="meld_tree_pack_mode">Custom Trees</span><span class="tooltip-icon" data-tooltip-key="meld_tree_pack_mode_tip" data-tooltip="Add mixes the folder&#x27;s trees in. Replace swaps a realm&#x27;s built-in trees wherever the folder has any. Needs a folder.">?</span>
-                      </span>
-                      <span class="setting-desc" data-localize="meld_tree_pack_mode_desc">Add your trees to the built-in ones, or replace them.</span>
-                    </span>
-                  </label>
-                  <div class="settings-control">
-                    <div class="segmented-control" id="meld-tree-pack-mode-group"><button type="button" class="segment active" data-default data-v="add" data-localize="meld_tree_pack_mode_add">Add</button><button type="button" class="segment" data-v="replace" data-localize="meld_tree_pack_mode_replace">Replace</button></div>
+                    <div class="segmented-control" id="meld-props-group"><button type="button" class="segment active" data-default data-v="auto" data-preview-v="all" data-localize="meld_props_auto">Auto</button><button type="button" class="segment" data-v="all" data-preview-v="all" data-localize="meld_props_all">All</button><button type="button" class="segment" data-v="none" data-preview-v="none" data-localize="meld_props_none">None</button><button type="button" class="segment" data-v="custom" data-preview-v="all" data-localize="meld_props_custom">Custom</button></div>
+                    <input type="text" style="display:none" id="meld-props-list-input" value="boat,car,fountain,landmark,lighthouse,plane,playground,tombstone,tractor">
+                    <div class="prop-list" id="meld-props-list" hidden></div>
                   </div>
                 </div>
               </div>
@@ -2368,6 +3038,25 @@
                   </div>
                 </div>
 
+                <!-- World settings as a file, to share or to use again -->
+                <div class="settings-row setting-tile is-wide">
+                  <label for="settings-file-save" class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-sliders"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="settings_file">Settings File</span><span class="tooltip-icon" data-tooltip-key="settings_file_tip" data-tooltip="Saves how your worlds look and play: trees, rocks, water, caves and so on. Never the area, folders or servers.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="settings_file_desc">Save your world settings, or load a file someone shared.</span>
+                      <span class="setting-desc settings-file-status" id="settings-file-status" role="status"></span>
+                    </span>
+                  </label>
+                  <div class="settings-control settings-file-control">
+                    <button type="button" id="settings-file-undo" class="clear-cache-button" data-localize="settings_file_undo" hidden>Undo</button>
+                    <button type="button" id="settings-file-save" class="clear-cache-button" data-localize="settings_file_save">Save</button>
+                    <button type="button" id="settings-file-load" class="clear-cache-button" data-localize="settings_file_load">Load</button>
+                  </div>
+                </div>
+
                 <!-- Tile and facade cache, with how much disk it holds -->
                 <div class="settings-row setting-tile is-wide">
                   <label for="clear-cache-button" class="setting-label">
@@ -2400,7 +3089,7 @@
               <div class="settings-about">
                 <div class="settings-about-id">
                   <span id="about-version" class="settings-about-version"></span>
-                  <span class="settings-about-credit" data-localize="about_meld_credit">Advanced features are ported from the Meld project by Teddy563.</span>
+                  <span class="settings-about-credit" data-localize="about_advanced_credit">Advanced features by Teddy563 from the Mineplus project</span>
                 </div>
                 <div class="settings-about-actions">
                   <button type="button" id="license-button" class="settings-action-button" onclick="openLicense()">
@@ -2468,18 +3157,6 @@
       </div>
     </section>
 
-    <!-- Discord invite: once ever, after the second world of a session, like the telemetry card -->
-    <section id="discord-card" class="prompt-card" role="dialog" aria-labelledby="discord-card-title" hidden>
-      <h2 id="discord-card-title" data-localize="discord_modal_title">Join the Arnis Discord</h2>
-      <p data-localize="discord_modal_text">Enjoying Arnis? Join our Discord to show off your worlds, get help and see what's coming next.</p>
-      <div class="tour-actions">
-        <button type="button" class="tour-link" onclick="closeDiscordModal()" data-localize="discord_modal_dismiss">No thanks</button>
-        <button type="button" class="tour-primary" onclick="joinDiscord()">
-          <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-          <span data-localize="discord_modal_join">Join Discord</span>
-        </button>
-      </div>
-    </section>
 
     <!-- GitHub's film about Arnis: found in Munich's Olympiapark on the map, or offered once (main.js offerFilm) -->
     <section id="film-card" class="prompt-card" role="dialog" aria-labelledby="film-card-title" hidden>
@@ -2562,6 +3239,38 @@
       </div>
     </div>
 
+    <!-- The map's "i": the sources in short; the full text is one button further. -->
+    <div id="credits-modal" class="modal" style="display: none;">
+      <div class="dialog credits-short" role="dialog" aria-modal="true" aria-labelledby="credits-title" tabindex="-1">
+        <header class="dialog-header">
+          <div class="dialog-heading">
+            <h2 id="credits-title">Credits</h2>
+          </div>
+          <button type="button" class="dialog-close" onclick="closeCredits()" aria-label="Close" title="Close (Esc)" data-localize-aria-label="close_label" data-localize-title="close_esc">
+            <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+        </header>
+        <div class="dialog-body credits">
+          <p class="credits-map">&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors, <a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noopener noreferrer">Open Database License</a></p>
+          <ul class="credits-map">
+            <li>Mini Earth: made by <a href="https://mineplus.net" target="_blank" rel="noopener noreferrer">Mineplus</a> from OpenStreetMap data (ODbL) and other open sources</li>
+            <li>Building heights: <a href="https://sites.research.google/gr/open-buildings/temporal/" target="_blank" rel="noopener noreferrer">Google Open Buildings 2.5D Temporal</a> (CC BY 4.0), changed, hosted by <a href="https://mineplus.net" target="_blank" rel="noopener noreferrer">Mineplus</a></li>
+            <li><a href="https://esa-worldcover.org/" target="_blank" rel="noopener noreferrer">ESA WorldCover</a> land cover</li>
+            <li><a href="https://mapterhorn.com/" target="_blank" rel="noopener noreferrer">Mapterhorn</a> elevation</li>
+            <li><a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">AWS Terrain Tiles</a> elevation</li>
+            <li><a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps</a> buildings</li>
+            <li><a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> and OpenMapTiles, map style</li>
+            <li><a href="https://opentopomap.org/" target="_blank" rel="noopener noreferrer">OpenTopoMap</a> (CC-BY-SA)</li>
+            <li><a href="https://www.esri.com/" target="_blank" rel="noopener noreferrer">Esri</a> satellite imagery</li>
+            <li><a href="https://www.openplanetary.org/" target="_blank" rel="noopener noreferrer">OpenPlanetary</a> Moon and Mars maps</li>
+            <li><a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener noreferrer">NASA</a> imagery, Moon and Mars terrain</li>
+          </ul>
+          <p><a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a><br>Arnis by <a href="https://github.com/louis-e/arnis" target="_blank" rel="noopener noreferrer">louis-e</a></p>
+          <p><button type="button" class="mini-link" data-localize="credits_full" onclick="closeCredits(); openLicense()">Full licenses</button></p>
+        </div>
+      </div>
+    </div>
+
     <!-- Update / Release Notes Modal. main.js fills the title, the release
          date and versions, and the notes. -->
     <div id="update-modal" class="modal" style="display: none;">
@@ -2606,6 +3315,13 @@
       </button>
     </footer>
   </main>
+  <!-- Before the module scripts run: it adds its settings section and hears the mini map first. -->
+  <script src="./js/mini-mode.js"></script>
+  <script src="./js/infinite-mode.js"></script>
+  <script src="./js/pickers.js"></script>
+  <script src="./js/finished.js"></script>
+  <script src="./js/stretch.js"></script>
+  <script src="./js/mode-toggle.js"></script>
 </body>
 
 </html>

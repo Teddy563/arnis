@@ -131,6 +131,13 @@ fn row(id: u16) -> Option<&'static Row> {
     ROWS.get(id as usize)?.as_ref()
 }
 
+const CARPATHIAN_MINI: &str = "eur:EUR - Alpine forest (mature)*6;eur:EUR - Alpine forest (short)*2;eur:EUR - Beech-yew Alpine foothills*2;eur:EUR - Misc. Deciduous forest*1;^eur:EUR - Alpine forest (mature)*3;^eur:EUR - Alpine forest (short)*1";
+
+/// Every ecoregion with a tree mix.
+pub fn all_mixed() -> impl Iterator<Item = u16> {
+    (0..ROWS.len() as u16).filter(|&id| tree_mix(id).is_some())
+}
+
 pub fn lookup(id: u16) -> Option<Ecoregion> {
     row(id).map(|r| Ecoregion {
         id,
@@ -145,6 +152,10 @@ pub fn name(id: u16) -> Option<&'static str> {
 
 /// Tree pack and community mix for an ecoregion; `None` where no trees are mapped.
 pub fn tree_mix(id: u16) -> Option<(&'static str, &'static str)> {
+    // A Mini Earth's Carpathians are spruce mountains.
+    if id == 692 && crate::mini_earth::on() {
+        return Some(("eur", CARPATHIAN_MINI));
+    }
     row(id)
         .filter(|r| !r.pack.is_empty())
         .map(|r| (r.pack, r.mix))
@@ -195,7 +206,12 @@ impl EcoMap {
         let (lat1, _) = geo(0.0, world_h as f64);
         let source_cells = ((lat0 - lat1).abs() * grid.cells_per_degree()).max(1e-6);
         let per_source = world_h as f64 / source_cells;
-        let quarter = ((per_source / 4.0) as i32).clamp(MIN_CELL, MAX_CELL);
+        let quarter = if crate::mini_earth::on() {
+            // The real latitudes under a compressed map say nothing about its blocks.
+            16
+        } else {
+            ((per_source / 4.0) as i32).clamp(MIN_CELL, MAX_CELL)
+        };
         let cell = (1 << (31 - quarter.leading_zeros()))
             .max(world_w.max(world_h).div_ceil(MAX_CELLS_PER_SIDE) as i32);
         let origin = (-align.0.rem_euclid(cell), -align.1.rem_euclid(cell));

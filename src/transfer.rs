@@ -63,7 +63,7 @@ pub fn job_percent(index: usize, items: usize, stage: Stage, frac: f64) -> f64 {
 
 /// Logical cores of this machine.
 pub fn cores() -> usize {
-    std::thread::available_parallelism().map_or(4, |n| n.get())
+    crate::phone::cap(std::thread::available_parallelism().map_or(4, |n| n.get()))
 }
 
 /// `threads` as a whole-percent share of `cores`, at most 100.

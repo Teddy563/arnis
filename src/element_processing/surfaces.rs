@@ -1,34 +1,132 @@
 use crate::block_definitions::{
-    Block, BRICK, COBBLESTONE, CYAN_TERRACOTTA, DIRT, GRASS_BLOCK, GRAVEL, GRAY_CONCRETE_POWDER,
-    GREEN_WOOL, IRON_BLOCK, MUD, OAK_PLANKS, PACKED_ICE, PODZOL, RED_CONCRETE, RED_TERRACOTTA,
-    SAND, STONE, STONE_BRICKS, TERRACOTTA,
+    Block, BRICK, COBBLED_DEEPSLATE_SLAB, COBBLED_DEEPSLATE_STAIRS, COBBLESTONE, CYAN_CONCRETE,
+    CYAN_CONCRETE_SLAB, CYAN_CONCRETE_STAIRS, CYAN_TERRACOTTA, DEEPSLATE_TILE_SLAB,
+    DEEPSLATE_TILE_STAIRS, DIRT, GRASS_BLOCK, GRAVEL, GRAY_CONCRETE, GRAY_CONCRETE_POWDER,
+    GRAY_CONCRETE_SLAB, GRAY_CONCRETE_STAIRS, GREEN_WOOL, IRON_BLOCK, MANGROVE_SLAB,
+    MANGROVE_STAIRS, MUD, OAK_PLANKS, PACKED_ICE, PODZOL, POLISHED_TUFF_SLAB, POLISHED_TUFF_STAIRS,
+    RED_CONCRETE, RED_CONCRETE_SLAB, RED_CONCRETE_STAIRS, RED_TERRACOTTA, SAND, SMOOTH_QUARTZ_SLAB,
+    SMOOTH_QUARTZ_STAIRS, STONE, STONE_BLOCK_SLAB, STONE_BRICKS, STONE_STAIRS, TERRACOTTA,
+    WAXED_OXIDIZED_COPPER, WAXED_OXIDIZED_CUT_COPPER_SLAB, WAXED_OXIDIZED_CUT_COPPER_STAIRS,
+    WHITE_CONCRETE, WHITE_CONCRETE_SLAB, WHITE_CONCRETE_STAIRS, YELLOW_CONCRETE,
+    YELLOW_CONCRETE_SLAB, YELLOW_CONCRETE_STAIRS,
 };
 use crate::osm_parser::ProcessedWay;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// Red paving for bicycle paths, the way the Netherlands, Denmark and much of Germany lay
 /// them: brick-red asphalt flecked with a deeper red, the same speckle the road mix uses.
 pub const CYCLEWAY_MIX: &[Block] = &[RED_TERRACOTTA, RED_TERRACOTTA, RED_CONCRETE];
 
-/// Palette of a `highway=cycleway`: red wherever it is paved, and when the surface is not
-/// tagged at all. An unpaved surface keeps its own blocks, and so does a colour tag that says
-/// anything but red, so a mapped grey or green path stays that way.
+/// What `--bike-lanes` asks of cycle paths and lanes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum BikeLanes {
+    /// With `--regional-style on`, the paint the country lays; the map's colour wins.
+    #[default]
+    Realistic,
+    /// Red wherever a path or lane is paved.
+    Red,
+    /// As Arnis has it: paved cycle paths red unless mapped another colour, no lanes on streets.
+    Arnis,
+}
+
+// Process-wide like `ROAD_SURFACE`.
+static BIKE_LANES: AtomicU8 = AtomicU8::new(0);
+
+/// Sets `--bike-lanes` for the next generation.
+pub fn set_bike_lanes(mode: BikeLanes) {
+    BIKE_LANES.store(mode as u8, Ordering::Relaxed);
+}
+
+pub(crate) fn bike_lanes() -> BikeLanes {
+    match BIKE_LANES.load(Ordering::Relaxed) {
+        1 => BikeLanes::Red,
+        2 => BikeLanes::Arnis,
+        _ => BikeLanes::Realistic,
+    }
+}
+
+/// The country's cycle paint on a way, `red`, `green` or `plain` (off the road), left by
+/// `--regional-style on`. A way without it is laid as Arnis lays it.
+pub(crate) const CYCLE_TAG: &str = "arnis:cycle";
+
+pub(crate) const GREEN_LANE: &[Block] = &[WAXED_OXIDIZED_COPPER];
+const BLUE_LANE: &[Block] = &[CYAN_CONCRETE];
+/// Unpainted cycle paving: clearly lighter than the road.
+pub(crate) const GREY_LANE: &[Block] = &[STONE];
+/// One red for a whole lane; the speckled mix is Arnis' own.
+pub(crate) const RED_LANE: &[Block] = &[RED_TERRACOTTA];
+
+/// The paint of a colour tag's value.
+fn paint_of(value: &str) -> &'static [Block] {
+    if is_red_colour(value) {
+        return RED_LANE;
+    }
+    match crate::colors::color_text_to_rgb_tuple(value) {
+        Some((r, g, b)) if b > r && b >= g && b - r > 40 => BLUE_LANE,
+        Some((r, g, b)) if g > r && g > b && g - r.min(b) > 30 => GREEN_LANE,
+        _ => GREY_LANE,
+    }
+}
+
+/// The paint of a cycle path or lane under `mode`; `colour` is what the map says of it.
+pub(crate) fn cycle_paint(
+    mode: BikeLanes,
+    colour: Option<&str>,
+    country: Option<&str>,
+) -> Option<&'static [Block]> {
+    let arnis = || match colour {
+        Some(c) if !is_red_colour(c) => None,
+        _ => Some(CYCLEWAY_MIX),
+    };
+    match mode {
+        BikeLanes::Red => Some(RED_LANE),
+        BikeLanes::Arnis => arnis(),
+        BikeLanes::Realistic => match (country, colour) {
+            (None, _) => arnis(),
+            (Some(_), Some(c)) => Some(paint_of(c)),
+            (Some("red"), None) => Some(RED_LANE),
+            (Some("green"), None) => Some(GREEN_LANE),
+            // A lane painted on a road is painted wherever it is.
+            (Some(_), None) => Some(RED_LANE),
+        },
+    }
+}
+
+/// A cycle path people walk on too, not split: it looks like the pavement.
+pub(crate) fn shared_with_walkers(tags: &HashMap<String, String>) -> bool {
+    let tag = |k: &str| tags.get(k).map(String::as_str);
+    matches!(tag("foot"), Some("designated" | "yes")) && tag("segregated") != Some("yes")
+}
+
+/// Palette of a `highway=cycleway` wherever it is paved, and when the surface is not tagged
+/// at all. An unpaved surface keeps its own blocks.
 pub fn cycleway_palette(tags: &HashMap<String, String>) -> Option<&'static [Block]> {
-    // Where the path crosses a road the road keeps its surface.
-    if tags.get("cycleway").is_some_and(|v| v == "crossing") || tags.contains_key("crossing") {
+    let tag = |k: &str| tags.get(k).map(String::as_str);
+    let colour = tag("cycleway:surface:colour")
+        .or_else(|| tag("surface:colour"))
+        .or_else(|| tag("colour"));
+    let mode = bike_lanes();
+    let country = tag(CYCLE_TAG);
+    let realistic = mode == BikeLanes::Realistic && country.is_some();
+    // Where the path crosses a road the road keeps its surface, unless the crossing is painted.
+    let crossing = tag("cycleway") == Some("crossing") || tags.contains_key("crossing");
+    if crossing && !(realistic && colour.is_some()) {
         return None;
     }
-    let colour = tags.get("surface:colour").or_else(|| tags.get("colour"));
-    if colour.is_some_and(|c| !is_red_colour(c)) {
+    if realistic && colour.is_none() && shared_with_walkers(tags) {
         return None;
     }
-    match tags.get("surface").map(String::as_str) {
+    // Off the road (a park path, a greenway): plain asphalt.
+    if realistic && colour.is_none() && country == Some("plain") {
+        return None;
+    }
+    match tag("surface") {
         None
         | Some(
             "asphalt" | "paved" | "concrete" | "concrete:plates" | "concrete:lanes" | "cement"
             | "chipseal" | "bitmac" | "paving_stones" | "sett" | "bricks" | "brick",
-        ) => Some(CYCLEWAY_MIX),
+        ) => cycle_paint(mode, colour, country),
         _ => None,
     }
 }
@@ -88,14 +186,14 @@ pub fn get_blocks_for_surface(surface_type: &str) -> Option<&'static [Block]> {
         // `concrete:*`, `cement`, `chipseal` and `bitmac` are all hard road
         // surfaces and share the mix for the same reason.
         "paving_stones" | "paved" | "cement" | "chipseal" | "bitmac" | "concrete:plates"
-        | "concrete:lanes" => Some(&[GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA]),
+        | "concrete:lanes" => Some(ASPHALT_MIX),
         "bricks" | "brick" => Some(&[BRICK]),
         "metal" => Some(&[IRON_BLOCK]),
         "wood" => Some(&[OAK_PLANKS]),
-        "asphalt" => Some(&[GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA]),
+        "asphalt" => Some(ASPHALT_MIX),
         "gravel" | "fine_gravel" | "compacted" => Some(&[GRAVEL]),
-        "concrete" => Some(&[GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA]),
-        _ => None,
+        "concrete" => Some(ASPHALT_MIX),
+        _ => super::regional_streets::surface(surface_type),
     }
 }
 
@@ -119,15 +217,132 @@ pub fn get_blocks_for_surface_way<'a>(way: &ProcessedWay, default: &'a [Block]) 
 /// instead (see [`patch_surface`]).
 #[inline]
 pub fn semirandom_surface(x: i32, z: i32, block_types: &[Block]) -> Block {
+    if block_types == ASPHALT_MIX && road_surface() != RoadSurface::Arnis {
+        return ASPHALT_MIX[0];
+    }
     if block_types.len() > 1 && patches() {
         return patch_surface(x, z, block_types);
     }
     // Combine coordinates into a single value and apply bit mixing for a scattered look
-    let mut h = (x as u32).wrapping_mul(0x9E3779B9) ^ (z as u32).wrapping_mul(0x517CC1B7);
+    let mut h = (x as u32).wrapping_mul(0x9E3779B9)
+        ^ (z as u32).wrapping_mul(0x517CC1B7)
+        ^ crate::deterministic_rng::seeded_v2(0) as u32;
     h ^= h >> 16;
     h = h.wrapping_mul(0x45D9F3B);
     h ^= h >> 16;
     block_types[(h as usize) % block_types.len()]
+}
+
+/// The two greys asphalt is laid in.
+pub(crate) const ASPHALT_MIX: &[Block] = &[GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA];
+
+/// What asphalt roads are laid in (`--road-surface`). Every other surface keeps its own blocks.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum RoadSurface {
+    /// Gray concrete powder and cyan terracotta mixed.
+    #[default]
+    Arnis,
+    /// Gray concrete only.
+    Concrete,
+    /// Gray concrete powder only.
+    Powder,
+    /// Cyan terracotta only.
+    Terracotta,
+}
+
+impl RoadSurface {
+    /// The one block of a plain surface.
+    pub(crate) fn block(self) -> Option<Block> {
+        match self {
+            RoadSurface::Arnis => None,
+            RoadSurface::Concrete => Some(GRAY_CONCRETE),
+            RoadSurface::Powder => Some(GRAY_CONCRETE_POWDER),
+            RoadSurface::Terracotta => Some(CYAN_TERRACOTTA),
+        }
+    }
+}
+
+// `--fit-road-slabs`, process-wide like `PATCHES` below.
+static FIT_SLABS: AtomicBool = AtomicBool::new(false);
+
+/// Turns `--fit-road-slabs` on or off for the next generation.
+pub fn set_fit_slabs(on: bool) {
+    FIT_SLABS.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn fit_slabs() -> bool {
+    FIT_SLABS.load(Ordering::Relaxed)
+}
+
+/// The half step in the colour of a road surface or its paint; None for any other block.
+/// `newest` is a 26.3 world, which has concrete slabs. Picked by Lab distance between the
+/// 26.3 textures and by eye.
+pub(crate) fn fitted_slab(block: Block, road: RoadSurface, newest: bool) -> Option<Block> {
+    let pick = |new: Block, old: Block| if newest { new } else { old };
+    let concrete = pick(GRAY_CONCRETE_SLAB, DEEPSLATE_TILE_SLAB);
+    let asphalt = match road {
+        RoadSurface::Concrete => concrete,
+        RoadSurface::Terracotta => POLISHED_TUFF_SLAB,
+        // No concrete or wool slab comes as near the powder's grain as cobbled deepslate.
+        RoadSurface::Arnis | RoadSurface::Powder => COBBLED_DEEPSLATE_SLAB,
+    };
+    Some(match block {
+        GRAY_CONCRETE => concrete,
+        GRAY_CONCRETE_POWDER | CYAN_TERRACOTTA => asphalt,
+        WHITE_CONCRETE => pick(WHITE_CONCRETE_SLAB, SMOOTH_QUARTZ_SLAB),
+        // No older slab is yellow: the line stops at the step.
+        YELLOW_CONCRETE => pick(YELLOW_CONCRETE_SLAB, asphalt),
+        RED_TERRACOTTA | RED_CONCRETE => pick(RED_CONCRETE_SLAB, MANGROVE_SLAB),
+        WAXED_OXIDIZED_COPPER => WAXED_OXIDIZED_CUT_COPPER_SLAB,
+        // Saved as warped slab before 26.3 (`block_before_26_3`).
+        CYAN_CONCRETE => CYAN_CONCRETE_SLAB,
+        STONE => STONE_BLOCK_SLAB,
+        _ => return None,
+    })
+}
+
+/// The stairs of a fitted slab's family.
+pub(crate) fn stairs_of(slab: Block) -> Option<Block> {
+    Some(match slab {
+        GRAY_CONCRETE_SLAB => GRAY_CONCRETE_STAIRS,
+        DEEPSLATE_TILE_SLAB => DEEPSLATE_TILE_STAIRS,
+        COBBLED_DEEPSLATE_SLAB => COBBLED_DEEPSLATE_STAIRS,
+        POLISHED_TUFF_SLAB => POLISHED_TUFF_STAIRS,
+        WHITE_CONCRETE_SLAB => WHITE_CONCRETE_STAIRS,
+        SMOOTH_QUARTZ_SLAB => SMOOTH_QUARTZ_STAIRS,
+        YELLOW_CONCRETE_SLAB => YELLOW_CONCRETE_STAIRS,
+        RED_CONCRETE_SLAB => RED_CONCRETE_STAIRS,
+        MANGROVE_SLAB => MANGROVE_STAIRS,
+        WAXED_OXIDIZED_CUT_COPPER_SLAB => WAXED_OXIDIZED_CUT_COPPER_STAIRS,
+        CYAN_CONCRETE_SLAB => CYAN_CONCRETE_STAIRS,
+        STONE_BLOCK_SLAB => STONE_STAIRS,
+        _ => return None,
+    })
+}
+
+/// `fitted_slab` for the run's road surface and target version.
+pub(crate) fn road_slab(block: Block) -> Option<Block> {
+    let newest = crate::java_version::target() == crate::java_version::JavaVersion::V26_3;
+    fitted_slab(block, road_surface(), newest)
+}
+
+// Process-wide like `PATCHES` below. A plain surface is laid in powder, which everything that
+// asks what a road is made of knows, and turned into its own block when a region is finished
+// (`WorldEditor::lay_road_surface`).
+static ROAD_SURFACE: AtomicU8 = AtomicU8::new(0);
+
+/// Sets `--road-surface` for the next generation.
+pub fn set_road_surface(surface: RoadSurface) {
+    ROAD_SURFACE.store(surface as u8, Ordering::Relaxed);
+}
+
+pub(crate) fn road_surface() -> RoadSurface {
+    match ROAD_SURFACE.load(Ordering::Relaxed) {
+        1 => RoadSurface::Concrete,
+        2 => RoadSurface::Powder,
+        3 => RoadSurface::Terracotta,
+        _ => RoadSurface::Arnis,
+    }
 }
 
 // Process-wide like `net::set_offline`: set from `Args` at the start of each generation.
@@ -149,6 +364,18 @@ static CONCRETE_PAVEMENTS: AtomicBool = AtomicBool::new(false);
 /// Pavements of poured concrete (North America and most of the world) or of stone flags (Europe).
 pub fn set_concrete_pavements(on: bool) {
     CONCRETE_PAVEMENTS.store(on, Ordering::Relaxed);
+}
+
+/// The pavement of the place at (x, z): in a Mini Earth each column's own, else the area's.
+pub fn concrete_pavements_at(x: i32, z: i32) -> bool {
+    use crate::element_processing::buildings::{BuildingRegion, MaterialRegion};
+    match crate::mini_earth::place_at(x, z) {
+        Some((lat, lon)) => {
+            // off for Hytale, as the area's choice is
+            MaterialRegion::at(lat, lon).building_region() != BuildingRegion::Europe
+        }
+        None => concrete_pavements(),
+    }
 }
 
 pub fn concrete_pavements() -> bool {
@@ -213,6 +440,37 @@ mod tests {
         // Both blocks keep a fair share, and almost no block stands alone.
         assert!((12_000..28_000).contains(&first), "{first}");
         assert!(dots < 200, "{dots} single-block dots");
+    }
+
+    #[test]
+    fn a_fitted_slab_follows_surface_paint_and_version() {
+        use RoadSurface::*;
+        let at = |b, r, newest| fitted_slab(b, r, newest).unwrap();
+        for road in [Arnis, Concrete, Powder, Terracotta] {
+            // No 26.3 block in an older world, but the blue lane, which is swapped on saving.
+            for b in [
+                GRAY_CONCRETE,
+                GRAY_CONCRETE_POWDER,
+                CYAN_TERRACOTTA,
+                WHITE_CONCRETE,
+                YELLOW_CONCRETE,
+                RED_TERRACOTTA,
+                WAXED_OXIDIZED_COPPER,
+                STONE,
+            ] {
+                let old = at(b, road, false);
+                assert!(!old.name().contains("concrete"), "{road:?} {}", old.name());
+            }
+        }
+        assert_eq!(at(GRAY_CONCRETE_POWDER, Concrete, true), GRAY_CONCRETE_SLAB);
+        assert_eq!(
+            at(GRAY_CONCRETE_POWDER, Powder, true),
+            COBBLED_DEEPSLATE_SLAB
+        );
+        assert_eq!(at(CYAN_TERRACOTTA, Terracotta, false), POLISHED_TUFF_SLAB);
+        assert_eq!(at(YELLOW_CONCRETE, Concrete, false), DEEPSLATE_TILE_SLAB);
+        assert_eq!(at(YELLOW_CONCRETE, Concrete, true), YELLOW_CONCRETE_SLAB);
+        assert_eq!(fitted_slab(DIRT, Arnis, true), None);
     }
 
     #[test]

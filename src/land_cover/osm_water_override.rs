@@ -1,13 +1,15 @@
 //! Force LC_WATER inside OSM water polygons and waterways so OSM defines
 //! the shoreline, overriding ESA's noisy 10 m classification.
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::clipping::clip_water_ring_to_bbox;
 use crate::coordinate_system::cartesian::XZBBox;
 use crate::element_processing::waterways::ChannelShape;
 use crate::floodfill_cache::{hole_groups, CoordinateBitmap};
-use crate::land_cover::{compute_water_distance, InlandWater, LandCoverData, LC_WATER};
+use crate::land_cover::{
+    compute_water_distance, InlandWater, LandCoverData, LC_BUILT_UP, LC_WATER,
+};
 use crate::osm_parser::{
     ProcessedElement, ProcessedMemberRole, ProcessedNode, ProcessedRelation, ProcessedWay,
 };
@@ -16,6 +18,9 @@ const ELEVATION_TOLERANCE_BLOCKS: f32 = 1.5;
 const PROTECTED_LAND_AREA_M2: f64 = 4000.0;
 const MIN_PROTECTED_LAND_CELLS: usize = 100;
 const LINEAR_ASPECT_RATIO: f64 = 3.0;
+/// Farthest from its water, in cells, mapped water under something built is sunk to it. Less
+/// than One World's margin, with the bed's reach added.
+const BUILT_REACH: u8 = 48;
 
 struct WaterContext {
     nearest_y: Vec<f32>,
@@ -51,14 +56,22 @@ pub fn apply_osm_water_override(
     }
     let scale_to_grid_x = (width as f64 - 1.0) / (world_width as f64 - 1.0);
     let scale_to_grid_z = (height as f64 - 1.0) / (world_height as f64 - 1.0);
-    let context = build_water_context(
-        &land_cover.grid,
-        heights,
-        width,
-        height,
-        scale_to_grid_x,
-        scale_to_grid_z,
-    );
+    // The guard judges a cell by the nearest water and the whole stretch of land it lies in,
+    // however far those reach: two cuts of one Mini Earth answered differently for one river.
+    // Its map and ground are our own and fit, so mapped water is water there.
+    let mini = crate::mini_earth::on();
+    let context = (!mini)
+        .then(|| {
+            build_water_context(
+                &land_cover.grid,
+                heights,
+                width,
+                height,
+                scale_to_grid_x,
+                scale_to_grid_z,
+            )
+        })
+        .flatten();
     let reach = inland_reach(land_cover);
     let (changed, inland) = rasterize_osm_water(
         &mut land_cover.grid,
@@ -113,6 +126,64 @@ pub fn apply_osm_water_override(
             }
         }
     }
+    if context.is_some() || mini {
+        sink_built_over(land_cover, heights);
+    }
+}
+
+/// Sinks mapped water ESA sees as built up, boats, pontoons and bridges the terrain has a
+/// block or two high, onto the water it lies in. Walks out from that water over mapped cells
+/// alone, so a fountain beside the river keeps its own level.
+fn sink_built_over(land_cover: &LandCoverData, heights: &mut [Vec<f32>]) {
+    let (width, height) = (land_cover.width, land_cover.height);
+    let mut seen = vec![0u64; (width * height).div_ceil(64)];
+    let mut queue: VecDeque<(u32, u8, f32)> = VecDeque::new();
+    for z in 0..height {
+        for x in 0..width {
+            if land_cover.grid[z][x] == LC_WATER {
+                set_bit(&mut seen, z * width + x);
+                if heights[z][x].is_finite() {
+                    queue.push_back(((z * width + x) as u32, 0, heights[z][x]));
+                }
+            }
+        }
+    }
+    while let Some((i, steps, water_y)) = queue.pop_front() {
+        let i = i as usize;
+        let (x, z) = (i % width, i / width);
+        if steps > 0 && land_cover.grid[z][x] == LC_BUILT_UP {
+            let lift = heights[z][x] - water_y;
+            let left = sunk_lift(lift, steps);
+            // Not where the terrain has no height.
+            if lift > left {
+                heights[z][x] = water_y + left;
+            }
+        }
+        if steps == BUILT_REACH {
+            continue;
+        }
+        let neighbours = [
+            (x > 0).then(|| i - 1),
+            (x + 1 < width).then(|| i + 1),
+            i.checked_sub(width),
+            (i + width < width * height).then(|| i + width),
+        ];
+        for n in neighbours.into_iter().flatten() {
+            if !get_bit(&seen, n) && land_cover.inland_water.mapped(n % width, n / width) {
+                set_bit(&mut seen, n);
+                queue.push_back((n as u32, steps + 1, water_y));
+            }
+        }
+    }
+}
+
+/// Height over the water left of `lift` on built-over water `steps` cells from open water:
+/// none up to the tolerance. Higher and farther off the sinking fades out, as a cut-off would
+/// leave a wall across a river.
+fn sunk_lift(lift: f32, steps: u8) -> f32 {
+    let by_height = ((6.0 - lift) / 3.0).clamp(0.0, 1.0);
+    let by_reach = (f32::from(BUILT_REACH.saturating_sub(steps)) / 16.0).min(1.0);
+    (lift - ELEVATION_TOLERANCE_BLOCKS * by_height * by_reach).max(0.0)
 }
 
 /// Flat worlds keep ESA's water; this only records which of it OSM maps as inland.
@@ -356,7 +427,17 @@ fn rasterize_osm_water(
             _ => {}
         }
     }
+    let mut mapped = inland.clone();
+    mapped.join(&sea);
+    // Jobs see different map data in the 96 blocks around their area (a relation can be
+    // whole in one and not in the next), so the near mark hardly spreads at all.
+    const NEAR_BLOCKS: f64 = 16.0;
+    let mut near = inland.clone();
+    let near_reach = ((NEAR_BLOCKS * scale_to_grid_x).round() as usize).clamp(1, reach);
+    spread_inland(grid, &mut near, &sea, near_reach);
     spread_inland(grid, &mut inland, &sea, reach);
+    inland.set_near(near);
+    inland.set_mapped(mapped);
     (changed, inland)
 }
 
@@ -541,6 +622,11 @@ fn fill_row_spans(
         let wx_start = outer_x[i];
         let wx_end = outer_x[i + 1];
         i += 2;
+        // Zero width: the doubled edge a clipped ring runs along the bbox side where it leaves
+        // and comes back. Filled, it was a one-block strip of water along the area's edge.
+        if wx_end <= wx_start {
+            continue;
+        }
 
         let wx_start_clipped = wx_start.max(min_x_world as f64);
         let wx_end_clipped = wx_end.min(max_x_world as f64);
@@ -635,6 +721,7 @@ fn rasterize_line(
     let mut count = 0;
     // The cells the channel draws, so the water it marks is the water it gets.
     let area = (min_x_world, max_x_world, min_z_world, max_z_world);
+    let mini = crate::mini_earth::on();
     let channel_cells = crate::element_processing::waterways::channel_cells;
     channel_cells(nodes, channel_width, roads_at_grade, area, |wx, wz| {
         let rel_x = wx - min_x_world;
@@ -655,12 +742,28 @@ fn rasterize_line(
         if !write || !passes_water_guard(heights, context, gx_u, gz_u) {
             return;
         }
+        // A Mini Earth has no guard, and a mapped line on a slope would cut a level trench.
+        if mini && !on_valley_floor(heights, gx_u, gz_u) {
+            return;
+        }
         if grid[gz_u][gx_u] != LC_WATER {
             grid[gz_u][gx_u] = LC_WATER;
             count += 1;
         }
     });
     count
+}
+
+/// Whether a cell is as low as the ground three cells around it, so level water fits there.
+/// Only the cells nearby decide, so every cut of a world answers alike.
+// Negated on purpose: a height that is not a number counts as not higher.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn on_valley_floor(heights: &[Vec<f32>], gx: usize, gz: usize) -> bool {
+    let here = heights[gz][gx];
+    let rows = &heights[gz.saturating_sub(3)..heights.len().min(gz + 4)];
+    rows.iter()
+        .flat_map(|r| &r[gx.saturating_sub(3)..r.len().min(gx + 4)])
+        .all(|&h| !(here > h + ELEVATION_TOLERANCE_BLOCKS))
 }
 
 // Returns None when there are no ESA water cells, disabling the guard.
@@ -880,6 +983,47 @@ fn set_bit(mask: &mut [u64], idx: usize) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sinking_leaves_no_wall() {
+        assert_eq!(sunk_lift(1.4, 5), 0.0);
+        assert_eq!((sunk_lift(7.0, 5), sunk_lift(1.4, 48)), (7.0, 1.4));
+        let mut last = 0.0;
+        for i in 0..80 {
+            let left = sunk_lift(i as f32 * 0.1, 5);
+            assert!((0.0..=0.16).contains(&(left - last)), "{i}: {left}");
+            last = left;
+        }
+    }
+
+    /// A pontoon in the river goes down to the water; a fountain past the quay does not.
+    #[test]
+    fn only_what_lies_in_the_river_sinks() {
+        let (w, h) = (40usize, 10usize);
+        let mut mapped = InlandWater::new(w, h);
+        for z in 0..h {
+            (0..20).for_each(|x| mapped.set(x, z));
+            (24..30).for_each(|x| mapped.set(x, z));
+        }
+        let mut inland = InlandWater::new(w, h);
+        inland.set_mapped(mapped);
+        let class = |x: usize| if x < 12 { LC_WATER } else { LC_BUILT_UP };
+        let lc = LandCoverData {
+            grid: vec![(0..w).map(class).collect(); h],
+            water_distance: Vec::new(),
+            water_blend_cache: Default::default(),
+            beach_tiles: Default::default(),
+            inland_water: inland,
+            width: w,
+            height: h,
+            cells_per_meter: 1.0,
+        };
+        let mut heights = vec![vec![1.0f32; w]; h];
+        heights.iter_mut().for_each(|row| row[..12].fill(0.0));
+        sink_built_over(&lc, &mut heights);
+        assert!(heights.iter().all(|r| r[..20].iter().all(|&y| y == 0.0)));
+        assert!(heights.iter().all(|r| r[20..].iter().all(|&y| y == 1.0)));
+    }
+
     fn node(id: u64, x: i32, z: i32) -> ProcessedNode {
         ProcessedNode {
             id,
@@ -970,6 +1114,26 @@ mod tests {
         assert!(!lc.inland_water.get(24, 28));
         // Flat worlds keep their water as it was.
         assert!(lc.grid == before);
+    }
+
+    #[test]
+    fn the_near_mark_stops_inside_every_jobs_margin() {
+        let (w, h) = (200, 8);
+        let mut lc = LandCoverData {
+            grid: vec![vec![LC_WATER; w]; h],
+            water_distance: vec![vec![0; w]; h],
+            water_blend_cache: Default::default(),
+            beach_tiles: Default::default(),
+            inland_water: Default::default(),
+            width: w,
+            height: h,
+            cells_per_meter: 1.0,
+        };
+        let bbox = XZBBox::rect_from_min_max(0, 0, w as i32 - 1, h as i32 - 1).unwrap();
+        let pond = [water_way(1, &[("natural", "water")], square(0, 0, 4, 7))];
+        mark_inland_water(&mut lc, w, h, &pond, &bbox, ChannelShape::default());
+        assert!(lc.inland_water.get(150, 3));
+        assert!(lc.inland_water.near(15, 3) && !lc.inland_water.near(30, 3));
     }
 
     #[test]
@@ -1071,6 +1235,31 @@ mod tests {
         assert!(n > 0);
         assert_eq!(row[3], LC_WATER);
         assert_ne!(row[8], LC_WATER);
+    }
+
+    #[test]
+    fn a_doubled_edge_on_the_bbox_side_is_no_water() {
+        // A clipped ring that leaves by the west side and comes back crosses each row there twice.
+        let heights = vec![vec![0.0f32; 16]];
+        let mut row = vec![0u8; 16];
+        let n = fill_row_spans(
+            &mut row,
+            &[0.0, 0.0, 6.0, 9.0],
+            &[],
+            &heights,
+            None,
+            0,
+            0,
+            15,
+            16,
+            1.0,
+            1.0,
+            true,
+            None,
+        );
+        assert_eq!(n, 4);
+        assert_ne!(row[0], LC_WATER);
+        assert_eq!(row[7], LC_WATER);
     }
 
     /// Water blobs and ribbons on land, so land splits into islands, strips and one big body.

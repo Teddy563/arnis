@@ -1,0 +1,125 @@
+{
+  "format": 1,
+  "part": "example",
+  "example": true,
+  "written": "2026-12-24",
+  "notes": "EXAMPLE ONLY, to show the format. Values are plausible for Bucharest but were not studied from pictures; the generator leaves files that start with _ out unless asked. The real kit is romania-south.json.",
+  "sources": {
+    "s1": {
+      "title": "Placeholder for a picture source",
+      "url": "https://example.org/pictures",
+      "licence": "CC BY-SA 4.0",
+      "saw": "Say in one line what you saw: 12 street fronts, two storeys, ochre render, tin roofs."
+    },
+    "s2": {
+      "title": "Placeholder for a census or housing-typology source",
+      "url": "https://example.org/housing",
+      "saw": "Say what it gave: share of homes by year and wall material."
+    }
+  },
+  "styles": [
+    {
+      "id": "example-bucharest",
+      "name": "Bucharest and the plain round it (example)",
+      "area": { "countries": ["RO"], "boxes": [[43.6, 24.5, 45.2, 28.0]], "blend_km": 15 },
+      "base": {
+        "set": {
+          "size": {
+            "storeys": { "1": 55, "2": 45 },
+            "storey_height": { "3": 100 },
+            "age_mix": { "pre1900": 5, "1900-1945": 30, "1945-1990": 45, "since1990": 20 }
+          },
+          "walls": {
+            "wall": { "white_terracotta": 35, "yellow_terracotta": 20, "smooth_sandstone": 20, "light_gray_concrete": 15, "white_concrete": 10 },
+            "accent": { "smooth_sandstone": 60, "white_concrete": 40 },
+            "trim": { "smooth_quartz": 60, "smooth_sandstone": 40 },
+            "plinth": { "stone_bricks": 60, "polished_andesite": 40 }
+          },
+          "windows": {
+            "width": { "2": 100 },
+            "gap": { "2": 70, "3": 30 },
+            "shape": { "plain": 100 },
+            "frame": { "spruce_trapdoor": 40, "birch_trapdoor": 40, "none": 20 },
+            "shutters": 0.05,
+            "grille": 0.2
+          },
+          "entrance": {
+            "type": { "side_yard": 50, "steps": 30, "flush": 20 },
+            "door": { "dark_oak_door": 60, "spruce_door": 40 }
+          },
+          "roof": {
+            "shape": { "hipped": 60, "gabled": 40 },
+            "pitch": { "low": 60, "mid": 40 },
+            "block": { "polished_andesite": 35, "red_nether_bricks": 30, "red_terracotta": 25, "cobbled_deepslate": 10 },
+            "chimney": 0.5
+          },
+          "yard": {
+            "fence": { "iron_bars": 60, "stone_brick_wall": 25, "spruce_fence": 15 },
+            "fence_height": [2, 2],
+            "front": { "vegetables": 30, "flowers": 40, "paved": 30 },
+            "items": { "pergola": 60, "bench": 40 }
+          },
+          "rooms": {
+            "heating": { "tiled_stove": 50, "radiator": 50 },
+            "habits": { "rugs": 60, "display_cabinet": 40 }
+          }
+        },
+        "confidence": "low",
+        "sources": ["s1", "s2"]
+      },
+      "rules": [
+        {
+          "place": ["old_town", "inner_city"],
+          "age": ["pre1900", "1900-1945"],
+          "set": {
+            "size": { "storeys": { "2": 50, "3": 35, "4": 15 }, "storey_height": { "4": 100 } },
+            "walls": { "cornice": { "stepped": 70, "slab": 30 }, "corners": { "quoins": 40, "plain": 60 } },
+            "windows": { "surround": 0.8, "shape": { "tall": 60, "arched": 40 } },
+            "balconies": { "balcony": { "none": 50, "scattered": 50 }, "rail": { "wrought": 100 } },
+            "ground": { "shop": 0.4 }
+          },
+          "confidence": "low",
+          "sources": ["s1"],
+          "notes": "Later rules win over earlier ones, field by field."
+        },
+        {
+          "place": ["estate"],
+          "set": {
+            "size": { "storeys": { "4": 30, "8": 30, "10": 40 }, "age_mix": { "1945-1990": 95, "since1990": 5 } },
+            "walls": { "wall": { "light_gray_concrete": 60, "white_terracotta": 40 }, "pattern": { "panel_joints": 100 } },
+            "windows": { "width": { "2": 60, "3": 40 }, "gap": { "1": 40, "2": 60 }, "surround": 0, "ac_units": 0.5 },
+            "balconies": { "balcony": { "stacked": 70, "every_bay": 30 }, "rail": { "solid": 100 }, "glazed": 0.8 },
+            "roof": { "shape": { "flat": 100 }, "flat_block": { "gray_concrete": 70, "light_gray_concrete": 30 } }
+          },
+          "confidence": "low",
+          "sources": ["s2"]
+        },
+        {
+          "place": ["suburb", "village"],
+          "age": ["since1990"],
+          "use": ["house"],
+          "set": { "walls": { "wall": { "white_concrete": 60, "white_terracotta": 40 } }, "roof": { "block": { "nether_bricks": 50, "red_terracotta": 50 } } },
+          "confidence": "low",
+          "sources": ["s1"]
+        }
+      ],
+      "signature": [
+        { "name": "Wagon house", "blocks": "A long low house, its short side to the street, two windows there and the door on the yard side behind an iron fence of 2 blocks.", "group": "entrance", "place": ["suburb", "old_town"], "age": ["pre1900", "1900-1945"], "share": 0.4, "code": "small" },
+        { "name": "Glazed balconies", "blocks": "Every stacked balcony closed by its owner: solid parapet of 1 block, gray_stained_glass_pane above, frames in changing trapdoors.", "group": "balconies", "place": ["estate"], "share": 0.8, "code": "fits" },
+        { "name": "Glass canopy over the door", "blocks": "A fan of 3 by 2 glass panes on iron bars, one block above the door leaf, on street doors of town houses.", "group": "entrance", "place": ["old_town", "inner_city"], "share": 0.2, "code": "small" }
+      ]
+    },
+    {
+      "id": "example-danube",
+      "as": "example-bucharest",
+      "name": "Villages on the Danube (example of as X, but ...)",
+      "area": { "countries": ["RO"], "polygons": [[[43.6, 24.5], [44.0, 24.5], [44.0, 27.0], [43.9, 27.0]]], "blend_km": 10 },
+      "base": {
+        "set": { "walls": { "wall": { "white_concrete": 40, "mud_bricks": 20, "light_blue_terracotta": 40 } }, "windows": { "grille": null } },
+        "confidence": "low",
+        "sources": ["s1"],
+        "notes": "null takes the parent's value away again: the generator decides as it does today."
+      }
+    }
+  ]
+}

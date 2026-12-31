@@ -3,12 +3,13 @@
 //! open). Computed from precomputed global inputs only, never world reads,
 //! so tile-parallel output stays deterministic.
 
+use crate::block_definitions::Block;
 use std::collections::HashMap;
 
 use fnv::{FnvHashMap, FnvHashSet};
 
 use crate::bresenham::bresenham_line;
-use crate::element_processing::buildings::{compute_outward_normal, outward_side};
+use crate::element_processing::buildings::{compute_outward_normal, outward_side, NeighbourTop};
 use crate::element_processing::highways::highway_block_range;
 use crate::element_processing::subprocessor::interior::InteriorUseIndex;
 use crate::floodfill_cache::{CoordinateBitmap, FloodFillCache};
@@ -312,6 +313,18 @@ impl BaySlot {
     }
 }
 
+/// The front a house turns to its yard or garden, where the kit gives one (`windows.yard_*`):
+/// posts, a sill and broad windows, whatever the street wall is like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct YardFront {
+    pub window: i32,
+    pub pier: i32,
+    /// Rows of glass over the sill.
+    pub rows: i32,
+    pub wall: Block,
+    pub post: Block,
+}
+
 /// Per-column wall context.
 #[derive(Copy, Clone)]
 pub struct ColumnFacade {
@@ -338,6 +351,8 @@ pub struct ColumnFacade {
     pub loggia: bool,
     /// In the window bay an entrance door takes: plain wall on the ground floor.
     pub door_bay: bool,
+    /// Looks into the yard and takes this front.
+    pub yard: Option<YardFront>,
 }
 
 impl ColumnFacade {
@@ -361,6 +376,7 @@ impl Default for ColumnFacade {
             stair: false,
             loggia: false,
             door_bay: false,
+            yard: None,
         }
     }
 }
@@ -457,6 +473,8 @@ pub struct FacadePlan {
     pub segments: Vec<Option<SegmentFacade>>,
     /// Party columns and how high the neighbour covers each.
     party_columns: FnvHashMap<(i32, i32), i32>,
+    /// Party columns whose neighbours' tops are measured, until `stand_on` counts them from the ground.
+    party_stands: FnvHashMap<(i32, i32), NeighbourTop>,
     /// Walls some way reaches: they keep the street dress, balconies and window life.
     street_columns: FnvHashSet<(i32, i32)>,
     /// Walls on the building's best street: its shop glass and lobby.
@@ -479,6 +497,8 @@ pub struct FacadePlan {
     pub door_bay_columns: FnvHashSet<((i32, i32), (i32, i32))>,
     /// Walls of the long side a slab of flats turns to the sun, where its balconies hang.
     pub sun_columns: FnvHashSet<(i32, i32)>,
+    /// The front of the walls that face a yard, from the kit.
+    pub yard: Option<YardFront>,
 }
 
 impl FacadePlan {
@@ -486,6 +506,7 @@ impl FacadePlan {
         Self {
             segments: Vec::new(),
             party_columns: FnvHashMap::default(),
+            party_stands: FnvHashMap::default(),
             street_columns: FnvHashSet::default(),
             front_columns: FnvHashSet::default(),
             door_columns: FnvHashSet::default(),
@@ -498,6 +519,7 @@ impl FacadePlan {
             stair_columns: FnvHashSet::default(),
             door_bay_columns: FnvHashSet::default(),
             sun_columns: FnvHashSet::default(),
+            yard: None,
         }
     }
 
@@ -585,6 +607,16 @@ impl FacadePlan {
     #[inline]
     pub fn party_top(&self, x: i32, z: i32) -> i32 {
         self.party_columns.get(&(x, z)).copied().unwrap_or(i32::MAX)
+    }
+
+    /// Counts the measured tops of the neighbours from the row this building stands on.
+    pub fn stand_on(&mut self, ground: i32) {
+        for (cell, stand) in std::mem::take(&mut self.party_stands) {
+            let top = stand.guessed.max(stand.built.map(|b| b.top - ground));
+            if let Some(top) = top {
+                self.party_columns.insert(cell, top);
+            }
+        }
     }
 
     #[inline]
@@ -723,6 +755,11 @@ pub fn compute_facade_plan(
     compute_stepped_facade_plan(element, ctx, scale, own_cells, 0)
 }
 
+/// `PartyTops::window_share` up to which a region keeps its blank fire walls.
+const FIRE_WALL_SHARE: f64 = 0.5;
+/// Metres a wall rises over its neighbour from which it is no fire wall of a row any more.
+const FIRE_WALL_M: f64 = 8.0;
+
 /// `compute_facade_plan` for walls stepped `inset` blocks in from the
 /// outline under an eave: they reach the streets and turn the corners the
 /// outline's walls would, so a shopfront or a corner entrance stays.
@@ -742,10 +779,13 @@ pub fn compute_stepped_facade_plan(
 
     let mut segments: Vec<Option<SegmentFacade>> = Vec::new();
     let mut party_columns: FnvHashMap<(i32, i32), i32> = FnvHashMap::default();
+    let mut party_stands: FnvHashMap<(i32, i32), NeighbourTop> = FnvHashMap::default();
     // Whether this building opens the wall it shows above a lower neighbour.
     let opens_above = {
-        let roll =
-            (element.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f64 / (1u64 << 24) as f64;
+        let roll = (crate::deterministic_rng::seeded_v2(element.id)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            >> 40) as f64
+            / (1u64 << 24) as f64;
         roll < ctx.party_tops.window_share
     };
     let own_walls = element
@@ -786,7 +826,36 @@ pub fn compute_stepped_facade_plan(
                                 .outbuildings_at(c.0, c.1, element.id, own_walls, scale)
                     })
                     .collect();
-                if !neighbours.is_empty() {
+                if !neighbours.is_empty() && ctx.party_tops.settled {
+                    // Known to the row: a block of flats has windows over the roof beside it. Only
+                    // an old row of Europe shows a blank fire wall, a storey or two high.
+                    let stand = neighbours
+                        .iter()
+                        .map(|c| ctx.party_tops.stands_at(c.0, c.1, element.id))
+                        .reduce(|a, b| Some(a?.or(b?)))
+                        .flatten();
+                    let opens = opens_above
+                        || ctx.party_tops.window_share > FIRE_WALL_SHARE
+                        || stand.and_then(|s| s.height()).zip(own_walls).is_some_and(
+                            |(height, own)| f64::from(own - height) >= FIRE_WALL_M * scale,
+                        );
+                    // Blank until `stand_on`, and for good beside a neighbour nobody knows.
+                    match stand.filter(|_| opens) {
+                        Some(stand)
+                            if party_columns
+                                .get(&(bx, bz))
+                                .is_none_or(|_| party_stands.contains_key(&(bx, bz))) =>
+                        {
+                            let seen = party_stands.entry((bx, bz)).or_default();
+                            *seen = seen.or(stand);
+                        }
+                        _ => {
+                            party_stands.remove(&(bx, bz));
+                        }
+                    }
+                    party_columns.insert((bx, bz), i32::MAX);
+                    party_cols += 1;
+                } else if !neighbours.is_empty() {
                     let top = if opens_above {
                         neighbours
                             .iter()
@@ -1034,6 +1103,7 @@ pub fn compute_stepped_facade_plan(
     FacadePlan {
         segments,
         party_columns,
+        party_stands,
         street_columns,
         front_columns,
         door_columns: FnvHashSet::default(),
@@ -1046,6 +1116,7 @@ pub fn compute_stepped_facade_plan(
         stair_columns: FnvHashSet::default(),
         door_bay_columns: FnvHashSet::default(),
         sun_columns: FnvHashSet::default(),
+        yard: None,
     }
 }
 
@@ -1521,6 +1592,86 @@ mod tests {
         let plan = compute_facade_plan(&way, &fx.ctx(&road, &footprints), 1.0, &own_with_mate);
         assert_ne!(seg_class(&plan, 1), FacadeClass::Party);
         assert!(!plan.is_party(40, 26));
+    }
+
+    /// A wall over a lower neighbour counts from the top that neighbour is built with; a fire
+    /// wall of a storey or two in an old row stays blank, as does one beside a stranger.
+    #[test]
+    fn a_tower_opens_over_the_roof_its_neighbour_really_gets() {
+        use crate::element_processing::buildings::PartyTops;
+        use crate::osm_parser::ProcessedElement;
+        use crate::world_editor::BuiltTop;
+        let xz = XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+        let no_road = CoordinateBitmap::new(&xz);
+        let mut footprints = bitmap_with_rect(&xz, 20, 20, 40, 32);
+        for (x, z) in own_cells_rect(41, 20, 52, 32) {
+            footprints.set(x, z);
+        }
+        let top_beside = |storeys: &str, share: f64, known: bool| {
+            let fx = Fixtures::new();
+            let tower = rect_way(
+                8,
+                20,
+                20,
+                40,
+                32,
+                &[("building", "apartments"), ("building:levels", storeys)],
+            );
+            let shops = rect_way(9, 41, 20, 52, 32, &[("building", "commercial")]);
+            let elements = [
+                ProcessedElement::Way(tower.clone()),
+                ProcessedElement::Way(shops),
+            ];
+            let mut tops =
+                PartyTops::build(&elements, &footprints, &Default::default(), 1.0, share);
+            assert!(tops.overtopped().contains(&9) || storeys != "16");
+            assert!(!tops.overtopped().contains(&8));
+            let built = BuiltTop {
+                top: 74,
+                height: 10,
+            };
+            tops.settle(&known.then_some((9, built)).into_iter().collect());
+            let ctx = BuildingContext {
+                party_tops: &tops,
+                ..fx.ctx(&no_road, &footprints)
+            };
+            let mut plan = compute_facade_plan(&tower, &ctx, 1.0, &own_cells_rect(20, 20, 40, 32));
+            assert_eq!(
+                plan.party_top(40, 26),
+                i32::MAX,
+                "not counted from its ground yet"
+            );
+            plan.stand_on(66);
+            plan.party_top(40, 26)
+        };
+        // The tower stands two blocks higher up the hill than the shops.
+        assert_eq!(top_beside("16", 0.0, true), 8);
+        assert!((10..40).contains(&top_beside("16", 0.0, false)), "guessed");
+        assert_eq!(top_beside("4", 0.0, true), i32::MAX, "a fire wall");
+        assert_eq!(top_beside("4", 0.6, true), 8, "not in this region");
+    }
+
+    /// A tower mapped inside the outline of its podium: the podium's own outline touches nothing.
+    #[test]
+    fn a_podium_round_a_tower_is_its_neighbour() {
+        use crate::element_processing::buildings::PartyTops;
+        use crate::osm_parser::ProcessedElement;
+        let xz = XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+        let elements = [
+            ProcessedElement::Way(rect_way(1, 10, 10, 50, 50, &[("building", "retail")])),
+            ProcessedElement::Way(rect_way(
+                2,
+                24,
+                24,
+                36,
+                36,
+                &[("building", "apartments"), ("building:levels", "30")],
+            )),
+        ];
+        let footprints = bitmap_with_rect(&xz, 10, 10, 50, 50);
+        let tops = PartyTops::of(&elements, &footprints, &Default::default(), 1.0, 0.6, true);
+        assert!(tops.stands_at(22, 30, 2).is_some());
+        assert!(tops.overtopped().contains(&1));
     }
 
     #[test]

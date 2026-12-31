@@ -63,6 +63,8 @@ fn leisure_area(
         // A reserve is a boundary around whatever grows there, which the land cover draws.
         if leisure_type == "nature_reserve"
             || (leisure_type == "playground" && !ground_playground(&element.tags))
+            || leisure_type == "garden"
+                && crate::mini_earth::lone_on_snow(editor, &element.nodes, building_footprints)
         {
             return;
         }
@@ -128,6 +130,14 @@ fn leisure_area(
         }
         if leisure_type == "ice_rink" {
             super::ice_rinks::generate_ice_rink(editor, element, &filled_area, holes);
+            return;
+        }
+
+        if leisure_type == "track"
+            && args.regional_style == crate::regional_style::RegionalStyle::On
+            && is_track_line(element)
+        {
+            draw_track_line(editor, element, block_type, holes);
             return;
         }
 
@@ -203,6 +213,7 @@ fn leisure_area(
         if corner_count > 0 {
             // Use deterministic RNG seeded by element ID for consistent results across region boundaries
             let mut rng = element_rng(element.id);
+            let by_cell = crate::element_processing::natural::woods_by_cell(args);
 
             for &(x, z) in filled_area.iter() {
                 if in_hole(holes, x, z) || spare_apron && editor.pit_apron.contains(&(x, z)) {
@@ -221,6 +232,17 @@ fn leisure_area(
                     editor.register_turf(x, z);
                 }
                 editor.set_block(paving(editor, x, z), x, 0, z, Some(&[GRASS_BLOCK]), None);
+                if matches!(
+                    leisure_type.as_str(),
+                    "pitch" | "playground" | "track" | "dog_park" | "golf_course"
+                ) && editor.in_bounds(x, z)
+                {
+                    editor.mark_ground(crate::world_editor::GroundMark::Clean, x, z);
+                }
+                if leisure_type == "park" && super::regional_streets::on() && editor.in_bounds(x, z)
+                {
+                    editor.mark_ground(crate::world_editor::GroundMark::Park, x, z);
+                }
                 let park = matches!(leisure_type.as_str(), "park" | "garden");
                 let (in_bounds, owned) =
                     (park && editor.in_bounds(x, z), park && editor.owns(x, z));
@@ -247,7 +269,21 @@ fn leisure_area(
                 // decides what grows there.
                 let plants = owned && open_grass && !editor.is_lc_water(x, z);
                 if plants {
+                    if by_cell {
+                        rng = crate::element_processing::natural::cell_rng(x, z, element.id);
+                    }
                     let random_choice: i32 = rng.random_range(0..1000);
+                    if editor.land_cover_backs_trees(x, z)
+                        && !crate::ground_generation::park_opening(editor, x, z)
+                    {
+                        Tree::create_extra(
+                            editor,
+                            (x, 1, z),
+                            15.0 / 1000.0,
+                            Some(building_footprints),
+                            Some(bridge_surface),
+                        );
+                    }
 
                     // A mown lawn takes the odd flower and tuft, the park's woods and
                     // scrub their flowers, ferns and grass; bushes and trees in both.
@@ -289,7 +325,9 @@ fn leisure_area(
                         105..120 => {
                             // Only where land cover says woody, else a park
                             // canopies its own meadows.
-                            if editor.land_cover_backs_trees(x, z) {
+                            if editor.land_cover_backs_trees(x, z)
+                                && !crate::ground_generation::park_opening(editor, x, z)
+                            {
                                 Tree::create(
                                     editor,
                                     (x, 1, z),
@@ -352,6 +390,52 @@ fn leisure_area(
     }
 }
 
+/// Enclosed box, in blocks squared, above which a closed `leisure=track` way with no `area` tag
+/// is a running route round a park and no athletics oval (which takes under 20 000).
+const TRACK_OVAL_BOX: i64 = 40_000;
+
+/// A track mapped as its line: the way itself is the track, and what it goes round is not.
+pub(crate) fn is_track_line(way: &ProcessedWay) -> bool {
+    let tag = |k: &str| way.tags.get(k).map(String::as_str);
+    if tag("leisure") != Some("track") || tag("type") == Some("multipolygon") {
+        return false;
+    }
+    match tag("area") {
+        Some("yes") => false,
+        Some("no") => true,
+        _ => {
+            let span = |of: fn(&crate::osm_parser::ProcessedNode) -> i32| {
+                let (lo, hi) = way
+                    .nodes
+                    .iter()
+                    .map(of)
+                    .fold((i32::MAX, i32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                i64::from(hi).saturating_sub(i64::from(lo)).max(0)
+            };
+            span(|n| n.x) * span(|n| n.z) > TRACK_OVAL_BOX
+        }
+    }
+}
+
+/// Three blocks of the track's surface along its line, over grass and plain paving.
+fn draw_track_line(
+    editor: &mut WorldEditor,
+    way: &ProcessedWay,
+    block: Block,
+    holes: Option<&Holes>,
+) {
+    for pair in way.nodes.windows(2) {
+        for (bx, _, bz) in bresenham_line(pair[0].x, 0, pair[0].z, pair[1].x, 0, pair[1].z) {
+            for (x, z) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (bx + dx, bz + dz))) {
+                if edge_in_hole(holes, x, z) || editor.is_turf(x, z) {
+                    continue;
+                }
+                editor.set_block(block, x, 0, z, Some(&[GRASS_BLOCK]), None);
+            }
+        }
+    }
+}
+
 /// Leisure relations drawn as areas: parks, and track areas raced by motor sport.
 pub fn relation_is_area(tags: &HashMap<String, String>) -> bool {
     match tags.get("leisure").map(String::as_str) {
@@ -407,6 +491,51 @@ mod tests {
     use crate::element_processing::building_test_support::{rect_way, test_editor};
     use crate::osm_parser::ProcessedElement;
     use clap::Parser;
+
+    #[test]
+    fn a_running_route_round_a_park_is_a_line_not_a_field() {
+        let tags = &[("leisure", "track"), ("sport", "running")];
+        let line = |size, extra: Option<(&str, &str)>| {
+            let mut t = tags.to_vec();
+            t.extend(extra);
+            is_track_line(&rect_way(1, 0, 0, size, size, &t))
+        };
+        assert!(!line(100, None), "an athletics oval stays a field");
+        assert!(line(300, None), "a loop round a park is its line");
+        assert!(line(100, Some(("area", "no"))));
+        assert!(!line(300, Some(("area", "yes"))));
+
+        let xzbbox = XZBBox::rect_from_min_max(0, 0, 100, 100).unwrap();
+        let args =
+            Args::parse_from(["arnis", "--bbox", "1,2,3,4", "--regional-style", "on"].iter());
+        let way = rect_way(
+            2,
+            10,
+            10,
+            90,
+            90,
+            &[("leisure", "track"), ("area", "no"), ("surface", "tartan")],
+        );
+        let elements = [ProcessedElement::Way(way.clone())];
+        let cache = FloodFillCache::precompute(&elements, None);
+        let mut editor = test_editor(&xzbbox);
+        for x in 0..=100 {
+            for z in 0..=100 {
+                editor.set_block(GRASS_BLOCK, x, 0, z, None, None);
+            }
+        }
+        generate_leisure(
+            &mut editor,
+            &way,
+            &args,
+            &cache,
+            &BuildingFootprintBitmap::new(&xzbbox),
+            &BridgeSurfaceMap::empty(),
+            &CoordinateBitmap::new(&xzbbox),
+        );
+        assert!(editor.check_for_block(50, 0, 10, Some(&[RED_TERRACOTTA])));
+        assert!(editor.check_for_block(50, 0, 50, Some(&[GRASS_BLOCK])));
+    }
 
     #[test]
     fn only_a_paved_playground_makes_room_for_tree_beds_and_spares_the_path() {

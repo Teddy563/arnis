@@ -7,11 +7,20 @@ mod finish;
 mod halls;
 mod homes;
 pub mod index;
+mod plans;
+mod regional_civic;
+mod regional_links;
+mod regional_looks;
+mod regional_public;
+mod regional_rooms;
+mod regional_stairs;
 mod residential;
+mod section_flats;
 pub mod uses;
 
 pub use canvas::Entry;
 pub use index::{Claim, InteriorUseIndex};
+pub use regional_links::{clear_stairs, Storeys};
 pub use uses::{plan_interior, InteriorPlan, PlanInputs};
 
 use crate::block_definitions::*;
@@ -19,7 +28,13 @@ use crate::element_processing::buildings::cached_prop_block;
 use crate::element_processing::subprocessor::buildings_loot::{themed_chest_loot, LootTheme};
 use crate::floodfill_cache::CoordinateBitmap;
 use crate::world_editor::WorldEditor;
+/// The hash furniture is picked by, for the seed test.
+#[cfg(test)]
+pub(crate) fn furniture_pick(x: i32, z: i32, salt: u64) -> u64 {
+    mix(x, z, salt)
+}
 use canvas::{facing, mix, pick, seat, top_slab, wood_for, Canvas, Frame, Wood, DIRS};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use uses::Use;
 
@@ -63,7 +78,22 @@ pub struct InteriorRequest<'a> {
     pub walls_on_outline: bool,
     /// The building type says it is one house, never a row of them.
     pub single_house: bool,
+    /// In a village: the element's id and tags. The ground floor then gets its own
+    /// bedroom, and the building is kept for the village pass.
+    pub village: Option<(u64, &'a std::collections::HashMap<String, String>)>,
+    /// What the regional kits say of the building, with `--regional-style on`.
+    pub regional: Option<crate::regional_style::Regional>,
+    /// The outer wall's own cells.
+    pub walls: &'a [(i32, i32)],
+    /// The outer wall reaches in behind its line, as a glass front with its backing.
+    pub lined: bool,
+    pub tags: &'a std::collections::HashMap<String, String>,
+    /// Per floor level the wall cells with glass, and the direction into the building.
+    pub windows: &'a [Vec<WindowCell>],
 }
+
+/// A cell of the outer wall with glass on some storey, and the direction into the building.
+pub type WindowCell = ((i32, i32), (i32, i32));
 
 /// Whether a home building holds flats rather than one house; `None` when its type
 /// says neither, and its size decides.
@@ -93,7 +123,7 @@ pub fn single_house(building_type: &str) -> bool {
 }
 
 /// Per-storey settings shared by the furnishers.
-struct FloorCtx {
+struct FloorCtx<'a> {
     floor: usize,
     floors: usize,
     seed: u64,
@@ -115,6 +145,17 @@ struct FloorCtx {
     single_house: bool,
     /// The building type says it holds homes.
     home_type: bool,
+    /// What the regional kits say of the building.
+    look: Option<crate::regional_style::Regional>,
+    /// A street door's inner cell, which tells the street side of the building.
+    street: Option<(i32, i32)>,
+    /// The halls round the stairs, onto which the rooms of a house or the flats of a block open.
+    halls: &'a [regional_stairs::Hall],
+    tags: &'a std::collections::HashMap<String, String>,
+    /// The storey's windows, known from the outline.
+    windows: &'a [WindowCell],
+    /// The plans drawn for the storeys below, and where their bathrooms and kitchens lie.
+    drawn: &'a RefCell<regional_rooms::Drawn>,
 }
 
 pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorRequest) {
@@ -173,7 +214,7 @@ pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorReques
             !laid.contains(&(x, z)) && DIRS.iter().all(|d| !laid.contains(&(x + d.0, z + d.1)))
         })
         .collect();
-    let shaft = if floors >= 2 {
+    let shaft = if floors >= 2 && req.regional.is_none() {
         pick_shaft(&clear_of_laid, &footprint, req.entrances, req.passages)
     } else {
         None
@@ -191,10 +232,24 @@ pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorReques
     let flats = req
         .flats
         .unwrap_or(floors >= 3 || own.len() >= homes::FLATS_MIN_CELLS);
+    // Nobody sees the rooms of a house outside what the run writes. A house in the halo of a tile
+    // has them: where the tiles meet, one house is laid over the other.
+    const BESIDE: i32 = 16;
+    if crate::storeys::near_written((min_x, max_x, min_z, max_z), BESIDE).is_none() {
+        note_house(editor, req, own, flats);
+        return;
+    }
     let split_house = !flats && floors >= 2 && ground_home && upper_home;
+    let stairs = req.regional.as_ref().map(|look| {
+        let homes = |i: usize| units_on(i).is_some_and(|u| u.iter().all(|u| u.use_ == Use::Home));
+        regional_stairs::plan(req, look, flats, &homes, &own_at)
+    });
     // Rooms hang lamps of their own and hide the rest of the light, where the format
     // has an invisible light block.
     let hidden_lights = !req.abandoned && !editor.format().is_sandbox();
+
+    let mut storeys = stairs.is_some().then(|| Storeys::of(req));
+    let drawn = RefCell::new(regional_rooms::Drawn::default());
 
     for (i, &floor_rel) in req.floor_levels.iter().enumerate() {
         let floor_y = floor_rel + abs;
@@ -205,21 +260,30 @@ pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorReques
         if top - floor_y < 2 {
             continue;
         }
+        drawn.borrow_mut().next_storey();
         let ctx = FloorCtx {
+            windows: req.windows.get(i).map_or(&[], Vec::as_slice),
+            drawn: &drawn,
             floor: i,
             floors,
             seed: req.seed ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-            wood: wood_for(req.seed),
-            salt: (min_x as u32).wrapping_mul(0x9E37_79B1) ^ (min_z as u32),
-            origin: (min_x + 2, min_z + 2),
+            wood: regional_rooms::wood(req.regional.as_ref(), req.seed),
+            salt: regional_looks::salt(req),
+            origin: regional_looks::origin(req),
             far: (max_x - 2, max_z - 2),
             flats,
             ground: i == 0 && req.ground_level,
             single_house: req.single_house,
             home_type: req.flats.is_some(),
-            ladder: shaft,
+            look: req.regional.filter(|_| !req.abandoned),
+            halls: stairs.as_ref().map_or(&[], |s| s.halls()),
+            tags: req.tags,
+            street: req.entrances.first().map(|e| e.cell),
+            ladder: stairs.as_ref().map_or(shaft, |s| s.landing(i)),
             storey: match (split_house, i) {
                 (false, _) => homes::Storey::Whole,
+                // Villagers cannot climb a ladder, so theirs is on the ground.
+                (true, 0) if req.village.is_some() => homes::Storey::Whole,
                 (true, 0) => homes::Storey::Day,
                 (true, _) => homes::Storey::Night,
             },
@@ -235,7 +299,7 @@ pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorReques
                 &storey,
                 floor_y,
                 top,
-                req.wall_block,
+                regional_rooms::partition(req.regional.as_ref(), req.wall_block),
                 &skip,
                 req.walls_on_outline,
             );
@@ -251,6 +315,9 @@ pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorReques
                 if i > 0 || req.entrances.is_empty() {
                     c.add_start(cell);
                 }
+            }
+            if let Some(stairs) = &stairs {
+                stairs.reserve(&mut c, i);
             }
             let units = req
                 .plan
@@ -283,11 +350,28 @@ pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorReques
                     furnish(&mut c, zone, unit.use_, &ctx);
                 }
                 c.focus(0);
+                if let Some(stairs) = &stairs {
+                    stairs.fence(&mut c);
+                }
                 c.light_up(
                     req.floor_block,
                     req.floor_levels.get(i + 1).is_some(),
                     hidden_lights,
                 );
+                if let (Some(storeys), Some(stairs)) = (&mut storeys, &stairs) {
+                    // Into the lowest floor only a street door leads.
+                    let served = match i {
+                        0 => {
+                            let behind = |e: &Entry| {
+                                let (c, n) = (e.cell, e.inward);
+                                (0..4).map(move |k| (c.0 + n.0 * k, c.1 + n.1 * k))
+                            };
+                            req.entrances.iter().flat_map(behind).collect()
+                        }
+                        _ => stairs.arrivals(i),
+                    };
+                    storeys.add(&c, floor_y, served);
+                }
             }
         }
         // A ladder up through the ceiling to the next storey.
@@ -308,6 +392,42 @@ pub fn generate_building_interior(editor: &mut WorldEditor, req: &InteriorReques
             }
         }
     }
+    if let Some(stairs) = &stairs {
+        stairs.build(editor, abs);
+    }
+    if let (Some(mut storeys), Some(stairs)) = (storeys, stairs) {
+        storeys.climbed_by(stairs, abs);
+        regional_links::join(editor, storeys);
+    }
+    note_house(editor, req, own, flats);
+}
+
+/// Keeps a village building for the villagers, who are placed once everything stands.
+fn note_house(editor: &mut WorldEditor, req: &InteriorRequest, own: Vec<(i32, i32)>, flats: bool) {
+    let Some((id, tags)) = req.village else {
+        return;
+    };
+    if req.abandoned || !req.ground_level {
+        return;
+    }
+    let units = &req.plan.floors[0];
+    let lived_in = |i: usize| {
+        let units = req.plan.floors.get(i).or(req.plan.floors.last());
+        units.is_some_and(|f| !f.is_empty() && f.iter().all(|u| u.use_ == Use::Home))
+    };
+    let job = crate::villagers::Job::of_workplace(tags, units.first().map(|u| u.use_), id);
+    editor.note_house(crate::villagers::House {
+        id,
+        floor_y: req.floor_levels[0] + req.abs_terrain_offset,
+        homes: (0..req.floor_levels.len())
+            .filter(|&i| lived_in(i))
+            .map(|i| req.floor_levels[i] + req.abs_terrain_offset)
+            .collect(),
+        cells: own,
+        doors: req.entrances.iter().map(|e| (e.cell, e.inward)).collect(),
+        flats,
+        job,
+    });
 }
 
 fn furnish(c: &mut Canvas, zone: u16, use_: Use, ctx: &FloorCtx) {
@@ -318,10 +438,22 @@ fn furnish(c: &mut Canvas, zone: u16, use_: Use, ctx: &FloorCtx) {
     let first_room = c.zone_count();
     match use_ {
         Use::Home => homes::home(c, zone, ctx, ctx.storey),
-        Use::Shop(goods) => commerce::shop(c, zone, goods, ctx),
+        Use::Shop(goods) => {
+            if !regional_public::shop(c, zone, goods, ctx) {
+                commerce::shop(c, zone, goods, ctx);
+            }
+        }
         Use::Supermarket => commerce::supermarket(c, zone, ctx),
-        Use::Food(kind) => commerce::eatery(c, zone, kind, ctx),
-        Use::Office => commerce::office(c, zone, ctx),
+        Use::Food(kind) => {
+            if !regional_public::eatery(c, zone, kind, ctx) {
+                commerce::eatery(c, zone, kind, ctx);
+            }
+        }
+        Use::Office => {
+            if !regional_civic::town_hall(c, zone, ctx) {
+                commerce::office(c, zone, ctx);
+            }
+        }
         Use::Bank => commerce::bank(c, zone, ctx),
         Use::Workshop => commerce::workshop(c, zone, ctx),
         Use::School => civic::school(c, zone, ctx),
@@ -332,7 +464,11 @@ fn furnish(c: &mut Canvas, zone: u16, use_: Use, ctx: &FloorCtx) {
         Use::Hotel => civic::hotel(c, zone, ctx),
         Use::Museum => civic::museum(c, zone, ctx),
         Use::Station => civic::station(c, zone, ctx),
-        Use::Worship(faith) => halls::worship(c, zone, faith, ctx),
+        Use::Worship(faith) => {
+            if !regional_public::worship(c, zone, faith, ctx) {
+                halls::worship(c, zone, faith, ctx);
+            }
+        }
         Use::SportsHall => halls::sports_hall(c, zone, ctx),
         Use::Gym => halls::gym(c, zone, ctx),
         Use::Auditorium => halls::auditorium(c, zone, ctx),
@@ -523,13 +659,22 @@ mod tests {
     }
 
     /// Builds every building among `elements` with interiors on.
-    fn build<'a>(xz: &'a XZBBox, elements: &[ProcessedElement]) -> WorldEditor<'a> {
+    pub(super) fn build<'a>(xz: &'a XZBBox, elements: &[ProcessedElement]) -> WorldEditor<'a> {
         let mut editor = test_editor(xz);
         let cache = FloodFillCache::new();
         let passages = CoordinateBitmap::new_empty();
-        let road = CoordinateBitmap::new(xz);
-        // As the real pipeline does: every building outline is in the footprint map.
-        let mut footprints = CoordinateBitmap::new(xz);
+        // As the real pipeline does: every building outline is in the footprint map, and the
+        // maps reach as far past the area as the elements are kept.
+        let pad = crate::one_world::CLIP_PAD_BLOCKS;
+        let seen = XZBBox::rect_from_min_max(
+            xz.min_x() - pad,
+            xz.min_z() - pad,
+            xz.max_x() + pad,
+            xz.max_z() + pad,
+        )
+        .unwrap();
+        let road = CoordinateBitmap::new(&seen);
+        let mut footprints = CoordinateBitmap::new(&seen);
         for element in elements {
             if let ProcessedElement::Way(way) = element {
                 if !way.tags.contains_key("building") {
@@ -563,7 +708,7 @@ mod tests {
             }
         }
         let groups: FnvHashMap<u64, Vec<u64>> = FnvHashMap::default();
-        let index = InteriorUseIndex::build(elements, xz);
+        let index = InteriorUseIndex::build(elements, &seen);
         let ctx = BuildingContext {
             flood_fill_cache: &cache,
             building_passages: &passages,
@@ -592,7 +737,7 @@ mod tests {
         editor
     }
 
-    fn bbox(way: &ProcessedWay) -> (i32, i32, i32, i32) {
+    pub(super) fn bbox(way: &ProcessedWay) -> (i32, i32, i32, i32) {
         let xs = way.nodes.iter().map(|n| n.x);
         let zs = way.nodes.iter().map(|n| n.z);
         (
@@ -686,12 +831,12 @@ mod tests {
         s
     }
 
-    fn sized(id: u64, w: i32, d: i32, tags: &[(&str, &str)]) -> ProcessedWay {
+    pub(super) fn sized(id: u64, w: i32, d: i32, tags: &[(&str, &str)]) -> ProcessedWay {
         rect_way(id, 10, 10, 10 + w, 10 + d, tags)
     }
 
     /// Closed outline through the given corners.
-    fn poly(id: u64, corners: &[(i32, i32)], tags: &[(&str, &str)]) -> ProcessedWay {
+    pub(super) fn poly(id: u64, corners: &[(i32, i32)], tags: &[(&str, &str)]) -> ProcessedWay {
         let mut nodes: Vec<ProcessedNode> = corners
             .iter()
             .enumerate()

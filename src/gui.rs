@@ -10,6 +10,8 @@ use crate::map_transformation;
 use crate::map_transformation::turned_area::TurnedArea;
 use crate::osm_parser;
 use crate::overture;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use crate::phone::FileDialog;
 use crate::progress::{self, emit_gui_progress_update};
 use crate::retrieve_data;
 use crate::telemetry::{self, send_log, LogLevel};
@@ -19,6 +21,7 @@ use colored::Colorize;
 use fastnbt::Value;
 use flate2::read::GzDecoder;
 use log::LevelFilter;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use rfd::FileDialog;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -228,6 +231,15 @@ pub fn run_gui() -> Result<(), String> {
         )
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
+            crate::gui_infinite::commands::gui_infinite_exists,
+            crate::gui_infinite::commands::gui_infinite_run,
+            crate::gui_infinite::commands::gui_infinite_stop,
+            crate::gui_mini::commands::gui_mini_source,
+            crate::gui_mini::commands::gui_mini_fetch,
+            crate::gui_mini::commands::gui_mini_run,
+            crate::gui_mini::commands::gui_mini_open,
+            crate::gui_mini::commands::gui_mini_world_name,
+            crate::gui_mini::commands::gui_mini_stop,
             gui_create_world,
             gui_get_default_save_path,
             gui_get_default_bedrock_save_path,
@@ -235,6 +247,8 @@ pub fn run_gui() -> Result<(), String> {
             gui_get_default_hytale_save_path,
             gui_set_save_path,
             gui_pick_save_directory,
+            gui_save_settings_file,
+            gui_open_settings_file,
             gui_start_generation,
             gui_pause_generation,
             gui_default_archive_folder,
@@ -249,13 +263,18 @@ pub fn run_gui() -> Result<(), String> {
             gui_get_version,
             gui_get_update_info,
             gui_get_platform,
+            gui_structure_kinds,
             gui_clear_tile_caches,
+            gui_total_memory_mb,
+            gui_has_preview3d,
             gui_get_cache_size,
             gui_get_mapillary_attributions,
             gui_get_world_map_data,
             gui_show_in_folder,
+            gui_reveal_world,
             gui_get_3d_model_attributions,
             gui_turn_preview,
+            crate::points::gui_points,
             gui_precompute_facades,
             gui_cancel_precompute,
             gui_one_world_info,
@@ -280,6 +299,8 @@ pub fn run_gui() -> Result<(), String> {
             gui_live_stop,
             gui_live_status,
             gui_live_eula_accepted,
+            gui_live_server_info,
+            gui_live_leftover,
             gui_live_teleport,
             gui_live_player
         ])
@@ -289,6 +310,8 @@ pub fn run_gui() -> Result<(), String> {
                 .ok_or_else(|| std::io::Error::other("Failed to get main window"))?;
             #[cfg(target_os = "linux")]
             crate::linux_gui::watch_web_process(&main_window);
+            #[cfg(target_os = "linux")]
+            crate::linux_gui::no_browser_menu(&main_window);
             progress::set_main_window(main_window);
             Ok(())
         })
@@ -396,6 +419,12 @@ fn gui_live_info(save_path: String, world_name: String) -> LiveInfo {
     info
 }
 
+/// What the command line calls an enum's value.
+fn name_of<T: clap::ValueEnum>(v: &T) -> String {
+    v.to_possible_value()
+        .map_or_else(String::new, |p| p.get_name().to_string())
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LiveStartOptions {
@@ -406,6 +435,36 @@ struct LiveStartOptions {
     #[serde(default)]
     lan: bool,
     accept_eula: bool,
+    /// vanilla, paper or leaf; missing reads as vanilla.
+    #[serde(default)]
+    server: String,
+    #[serde(default)]
+    blinear: bool,
+    /// The user saw the download's name and size and pressed Start.
+    #[serde(default)]
+    allow_download: bool,
+    /// The user agreed to stop a server Arnis left running on this world.
+    #[serde(default)]
+    stop_leftover: bool,
+    /// A Mini Earth of this size (1000, 500 or 100), with the Mini page's choices.
+    #[serde(default)]
+    mini_size: Option<u32>,
+    #[serde(default)]
+    mini_height: String,
+    #[serde(default)]
+    mini_names: String,
+    #[serde(default)]
+    mini_villages: bool,
+    #[serde(default)]
+    mini_structures: bool,
+    #[serde(default)]
+    mini_source: String,
+    /// Missing reads as on.
+    #[serde(default)]
+    start_book: Option<bool>,
+    /// An Infinite world with this seed.
+    #[serde(default)]
+    infinite_seed: Option<String>,
     bbox_text: Option<String>,
     spawn_point: Option<(f64, f64)>,
     world_scale: f64,
@@ -447,6 +506,60 @@ struct LiveStartOptions {
     messages: crate::live::Messages,
 }
 
+#[derive(serde::Serialize)]
+struct LiveServerInfo {
+    version: String,
+    file: String,
+    megabytes: u64,
+    /// "Beta" or "Alpha" for a build that is not stable, else empty.
+    mark: &'static str,
+    /// Paper's newer version that is only a beta so far.
+    beta: Option<String>,
+    downloaded: bool,
+    from: &'static str,
+}
+
+/// The Paper or Leaf build that would run, shown before anything is downloaded.
+#[tauri::command(async)]
+fn gui_live_server_info(server: String, version: Option<String>) -> Result<LiveServerInfo, String> {
+    use crate::live::flavor::{self, ServerKind};
+    let (kind, from) = match server.as_str() {
+        "paper" => (ServerKind::Paper, "fill.papermc.io"),
+        "leaf" => (ServerKind::Leaf, "github.com/Winds-Studio/Leaf"),
+        _ => return Err("Unknown server".to_string()),
+    };
+    let wanted = version.as_deref().filter(|v| !v.is_empty());
+    let (build, downloaded) = flavor::available(kind, &flavor::server_dir(kind), wanted)?;
+    let beta = (kind == ServerKind::Paper)
+        .then(flavor::paper_beta)
+        .flatten()
+        .map(|b| b.version);
+    Ok(LiveServerInfo {
+        mark: flavor::mark(&build.channel),
+        version: build.version,
+        file: build.file,
+        megabytes: build.size.div_ceil(1_000_000),
+        beta,
+        downloaded,
+        from,
+    })
+}
+
+/// The kind of server a lost Arnis left running on the world a start would play.
+#[tauri::command(async)]
+fn gui_live_leftover(
+    save_path: String,
+    world_name: String,
+    infinite_seed: Option<String>,
+) -> Option<String> {
+    let name = match infinite_seed.and_then(|s| s.trim().parse::<u64>().ok()) {
+        Some(seed) => format!("Arnis Infinite {seed}"),
+        None => crate::world_utils::world_folder_name(&world_name)
+            .unwrap_or_else(|| crate::one_world::DEFAULT_WORLD_NAME.to_string()),
+    };
+    crate::live::leftover::find(&Path::new(&save_path).join(name)).map(|l| l.server)
+}
+
 /// The clock is explicit in the window. Selecting Moon or Mars already
 /// moves its slider to midnight, and the user may move it back to noon.
 fn apply_window_defaults(args: &mut Args) {
@@ -461,7 +574,10 @@ fn apply_window_defaults(args: &mut Args) {
 /// where the players left off.
 #[tauri::command(async)]
 fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
-    use crate::live::server;
+    if crate::phone::PHONE {
+        return Err("Live mode needs a computer: a phone cannot run the server.".to_string());
+    }
+    use crate::live::{flavor::ServerKind, server};
     use clap::Parser;
     if crate::net::offline_mode() {
         return Err("Turn off Offline Mode to play Live.".into());
@@ -474,10 +590,32 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
     if options.save_path.trim().is_empty() || !saves.is_dir() {
         return Err("Set the Minecraft saves folder in Settings first.".to_string());
     }
-    let world_name = crate::world_utils::world_folder_name(&options.world_name)
-        .unwrap_or_else(|| crate::one_world::DEFAULT_WORLD_NAME.to_string());
+    let kind = match (options.server.as_str(), options.blinear) {
+        // B_Linear is Leaf's own format, so it picks Leaf.
+        (_, true) => ServerKind::Leaf,
+        ("paper", _) => ServerKind::Paper,
+        ("leaf", _) => ServerKind::Leaf,
+        ("external", _) => ServerKind::External,
+        _ => ServerKind::Vanilla,
+    };
+    let infinite_seed = options
+        .infinite_seed
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse::<u64>()
+                .map_err(|_| "The seed must be a number.".to_string())
+        })
+        .transpose()?;
+    let world_name = match infinite_seed {
+        Some(seed) => format!("Arnis Infinite {seed}"),
+        None => crate::world_utils::world_folder_name(&options.world_name)
+            .unwrap_or_else(|| crate::one_world::DEFAULT_WORLD_NAME.to_string()),
+    };
     let dir = server::server_dir();
-    if !server::eula_accepted(&dir) {
+    // The user's own server comes with the user's own agreement.
+    if kind != ServerKind::External && !server::eula_accepted(&dir) {
         if !options.accept_eula {
             return Err("Agree to the Minecraft EULA to start live mode.".to_string());
         }
@@ -502,6 +640,74 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
         )
     });
 
+    let mini = options.mini_size.map(|size| {
+        let mut argv = vec![
+            "arnis".to_string(),
+            "--one-world".to_string(),
+            "--live".to_string(),
+            // Named so the preparing run asks no EULA; the session has its own server kind.
+            "--live-server=external".to_string(),
+            "--no-update-check".to_string(),
+            format!("--mini-world={size}"),
+            format!("--output-dir={}", saves.display()),
+            format!(
+                "--gamemode={}",
+                name_of(&crate::args::GameMode::from_str_lossy(&options.gamemode))
+            ),
+            format!("--world-time={}", options.world_time.clamp(0, 23999)),
+            format!(
+                "--mob-spawning={}",
+                name_of(&crate::args::MobSpawning::from_str_lossy(
+                    &options.mob_spawning
+                ))
+            ),
+        ];
+        let text = [
+            ("--mini-height", &options.mini_height),
+            ("--mini-names", &options.mini_names),
+            ("--mini-source", &options.mini_source),
+            ("--world-name", &options.world_name),
+        ];
+        argv.extend(
+            text.iter()
+                .filter(|(_, v)| !v.trim().is_empty())
+                .map(|(flag, v)| format!("{flag}={v}")),
+        );
+        if options.mini_villages {
+            argv.extend(["--villages", "--interior"].map(str::to_string));
+        }
+        if options.mini_structures {
+            argv.extend(["--structures=all", "--structure-data=auto"].map(str::to_string));
+        }
+        if options.blinear {
+            argv.push("--region-format=blinear".to_string());
+        }
+        argv
+    });
+    if mini.is_some() {
+        let config = crate::live::Config {
+            saves_dir: saves,
+            world_name,
+            start,
+            version: options.version.filter(|v| !v.trim().is_empty()),
+            view_distance: options.view_distance.clamp(4, 32),
+            port: None,
+            lan: options.lan,
+            server: kind,
+            allow_download: options.allow_download,
+            stop_leftover: options.stop_leftover,
+            messages: options.messages,
+            mini,
+        };
+        let notify = std::sync::Arc::new(|s: &crate::live::Status| progress::emit_live_status(s));
+        // The session replaces these settings with the Mini Earth's own.
+        let mut args =
+            Args::try_parse_from(["arnis", "--one-world", "--live"]).map_err(|e| e.to_string())?;
+        args.start_book = options.start_book != Some(false);
+        *slot = Some(crate::live::Session::start(config, args, notify));
+        return Ok(());
+    }
+
     let mut argv = vec![
         "arnis".to_string(),
         "--one-world".to_string(),
@@ -511,7 +717,14 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
         format!("--scale={}", options.world_scale),
         format!("--height-multiplier={}", options.height_multiplier),
     ];
-    if let Some(b) = bbox {
+    if options.blinear {
+        argv.push("--region-format=blinear".to_string());
+    }
+    if let Some(seed) = infinite_seed {
+        argv.push("--infinite-city".to_string());
+        argv.push(format!("--seed={seed}"));
+    }
+    if let Some(b) = bbox.filter(|_| infinite_seed.is_none()) {
         argv.push(format!(
             "--bbox={},{},{},{}",
             b.min().lat(),
@@ -549,6 +762,7 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
     args.aws_only_elevation = options.aws_only_elevation;
     args.bake_lighting = options.bake_lighting_enabled;
     args.signage = crate::args::SignageLevel::from_str_lossy(&options.signage);
+    args.start_book = options.start_book != Some(false);
     args.mapillary_facades = Some(options.facades_enabled);
     args.mapillary_token =
         Some(options.mapillary_token.trim().to_string()).filter(|t| !t.is_empty());
@@ -559,8 +773,13 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
     args.timeout = Some(std::time::Duration::from_secs(40));
     apply_window_defaults(&mut args);
     crate::args::validate_args(&args)?;
+    if infinite_seed.is_some() {
+        // The city fixes its own settings and takes no place on the map.
+        crate::infinite_city::live_settings(&mut args)?;
+    }
 
     let config = crate::live::Config {
+        mini: None,
         saves_dir: saves,
         world_name,
         start,
@@ -568,6 +787,9 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
         view_distance: options.view_distance.clamp(4, 32),
         port: None,
         lan: options.lan,
+        server: kind,
+        allow_download: options.allow_download,
+        stop_leftover: options.stop_leftover,
         messages: options.messages,
     };
     let notify = std::sync::Arc::new(|s: &crate::live::Status| progress::emit_live_status(s));
@@ -641,6 +863,9 @@ fn gui_live_status() -> Option<crate::live::Status> {
 /// Checks standard install paths including Flatpak on Linux.
 /// Falls back to Desktop, then current directory.
 fn detect_minecraft_saves_directory() -> PathBuf {
+    if let Some(dir) = crate::phone::world_dir() {
+        return dir;
+    }
     // Try standard Minecraft saves directories per OS
     let mc_saves: Option<PathBuf> = if cfg!(target_os = "windows") {
         env::var("APPDATA")
@@ -889,6 +1114,9 @@ fn gui_create_world(save_path: String, world_name: Option<String>) -> Result<Str
     let base = PathBuf::from(trimmed);
     if !base.is_dir() {
         return Err(3); // Error code 3: Failed to create new world
+    }
+    if tempfile::tempfile_in(&base).is_err() {
+        return Err(5); // The folder cannot be written to
     }
     create_new_world(&base, world_name.as_deref()).map_err(|_| 3)
 }
@@ -1384,6 +1612,18 @@ async fn gui_turn_preview(
     .map_err(|e| format!("Turn preview task failed: {e}"))?
 }
 
+/// The computer's memory in MB, 0 where it cannot be read (the 3D preview starts nothing ahead on small machines).
+#[tauri::command]
+fn gui_total_memory_mb() -> u64 {
+    crate::data_processing::total_memory_mb()
+}
+
+/// Whether this build holds the 3D preview's generator files (checked in build.rs).
+#[tauri::command]
+fn gui_has_preview3d() -> bool {
+    cfg!(preview3d)
+}
+
 #[tauri::command]
 fn gui_get_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -1449,6 +1689,7 @@ fn cache_size_string() -> String {
     total = total.saturating_add(dir_size_bytes(&crate::survey::cache_root()));
     // Its own root beside the tile cache, and Clear Cache deletes it.
     total = total.saturating_add(dir_size_bytes(&crate::overture::cache_root()));
+    total = total.saturating_add(dir_size_bytes(&crate::open_heights::cache_root()));
     for d in [crate::osm_tiles::cache_root(), crate::osm_pbf::cache_dir()]
         .into_iter()
         .flatten()
@@ -1529,8 +1770,25 @@ fn clear_tile_caches_now() -> Result<String, String> {
         .combined(crate::canopy::clear_canopy_cache())
         .combined(crate::survey::clear_cache())
         .combined(crate::overture::clear_overture_cache())
+        .combined(crate::elevation::cache::clear_cache_dir(
+            &crate::open_heights::cache_root(),
+        ))
         .combined(crate::osm_tiles::clear_osm_tiles_cache())
         .combined(crate::osm_pbf::clear_osm_pbf_cache())
+        // Mini Earth's loaded pieces; a set downloaded for offline use stays.
+        .combined(
+            [
+                crate::mini_ranges::root(),
+                crate::mini_earth::cache_dir().ok(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|d| crate::elevation::cache::clear_cache_dir(&d))
+            .fold(
+                Default::default(),
+                crate::elevation::cache::CacheClearStats::combined,
+            ),
+        )
         .combined(clear_model_caches());
     let megabytes = combined.bytes_freed as f64 / (1024.0 * 1024.0);
 
@@ -1759,6 +2017,12 @@ fn gui_trash_one_world(save_path: String, world_name: String) -> Result<(), Stri
     })
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn trash_world(_world: &Path) -> Result<(), String> {
+    Err("A phone has no trash. Delete the world in your Files app.".to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn trash_world(world: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let bin = {
@@ -1790,6 +2054,8 @@ struct OneWorldEntry {
     modified_ms: Option<u64>,
     #[serde(flatten)]
     info: OneWorldInfo,
+    /// "Mini Earth 1:1000" or "Arnis Infinite", shown where a real world shows its scale.
+    kind: Option<String>,
     place_name: Option<String>,
     /// The areas' union, `[south, west, north, east]`; null without areas.
     bbox: Option<[f64; 4]>,
@@ -1983,6 +2249,7 @@ fn gui_list_one_worlds(save_path: String) -> Result<Vec<OneWorldEntry>, String> 
                 name,
                 modified_ms,
                 info,
+                kind: m.as_ref().and_then(world_kind),
                 bbox: m.as_ref().and_then(|m| m.bounds()),
                 place_name: m.and_then(|m| m.place_name),
                 jobs,
@@ -1992,6 +2259,14 @@ fn gui_list_one_worlds(save_path: String) -> Result<Vec<OneWorldEntry>, String> 
         .collect();
     worlds.sort_by_key(|w| std::cmp::Reverse(w.modified_ms));
     Ok(worlds)
+}
+
+fn world_kind(m: &crate::one_world::Manifest) -> Option<String> {
+    if m.city_rules.is_some() {
+        return Some("Arnis Infinite".to_string());
+    }
+    let size = m.dataset.as_ref()?["scale"].as_u64()?;
+    Some(format!("Mini Earth 1:{size}"))
 }
 
 fn one_world_info_at(world_path: &Path) -> Result<OneWorldInfo, String> {
@@ -2216,12 +2491,25 @@ fn gui_show_in_folder(path: String) -> Result<(), String> {
     show_in_file_manager(&path, false)
 }
 
+/// The folder that holds the world, with the world marked where the system can: a finished
+/// card's "Open folder". A .mcworld is shown, never started.
+#[tauri::command]
+fn gui_reveal_world(path: String) -> Result<(), String> {
+    if !Path::new(&path).exists() {
+        return Err(format!("It is not there any more: {path}"));
+    }
+    show_in_file_manager(&path, true)
+}
+
 /// Shows `path` in the system file manager. With `select`, Windows opens the folder holding
 /// it with it highlighted, as Finder and Linux file managers always do; without, it opens a
 /// folder in place and a file with its app, a .mcworld with Minecraft.
 #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
-fn show_in_file_manager(path: &str, select: bool) -> Result<(), String> {
+pub(crate) fn show_in_file_manager(path: &str, select: bool) -> Result<(), String> {
     let path = path.to_string();
+    if crate::phone::PHONE {
+        return Err(format!("Open it from your Files app: {path}"));
+    }
     #[cfg(target_os = "windows")]
     {
         // Explorer opens a file with its default app (e.g. .mcworld with Minecraft Bedrock) and a
@@ -2436,9 +2724,25 @@ impl Drop for BusySlot {
     }
 }
 
+/// Server Earth: decides the chunks the run writes; true when there are none.
+fn storey_has_nothing(args: &Args, ground: &ground::Ground) -> Result<bool, String> {
+    let Some(run) = &args.storey_run else {
+        return Ok(false);
+    };
+    let p = crate::storeys::plan(run, ground, None, 0, 0)
+        .inspect_err(|e| crate::progress::emit_gui_error(e))?;
+    println!(
+        "Storey {}: {} of {} chunks written ({} home, {} strip); homes exported for {}.",
+        run.k, p.written, p.area_chunks, p.home, p.strip, p.exported
+    );
+    Ok(p.written == 0)
+}
+
 /// The long flag names the window sends (`js/meld-features.js`). Anything else in `flags` is
 /// refused: the pieces repeat `flags` verbatim, so a flag the parent ignores would reach them.
 const WINDOW_FLAGS: &[&str] = &[
+    "live-map",
+    "start-book",
     "one-world-workers",
     "only-pieces",
     "unit-regions",
@@ -2455,13 +2759,44 @@ const WINDOW_FLAGS: &[&str] = &[
     "min-y",
     "max-y",
     "road-detail",
+    "road-surface",
+    "fit-road-slabs",
+    "bike-lanes",
     "surface-patches",
+    "regional-style",
+    "own-models",
     "no-buildings",
+    "no-parked-cars",
     "props",
     "rocks",
     "rock-density",
     "bushes",
     "bush-density",
+    "trees",
+    "tree-density",
+    "tree-height",
+    "tree-height-range",
+    "tree-mix",
+    "big-trees",
+    "keep-mapped-trees",
+    "big-rocks",
+    "rock-size",
+    "rock-stone",
+    "rock-places",
+    "ground-plants",
+    "structures",
+    "strongholds",
+    "stronghold-places",
+    "structure-min-distance",
+    "structure-data",
+    "villages",
+    "village-places",
+    "village-max-people",
+    "villagers",
+    "village-farms",
+    "field-water",
+    "field-water-where",
+    "field-crops",
     "tree-realm",
     "tree-pack-dir",
     "tree-pack-mode",
@@ -2471,6 +2806,10 @@ const WINDOW_FLAGS: &[&str] = &[
     "water-detail",
     "climate-mode",
     "origin",
+    "cells",
+    "cell",
+    "server-earth",
+    "storey",
     "world-border",
     "region-format",
     "blinear-level",
@@ -2520,6 +2859,10 @@ fn window_flag_args(
     if !sent("--overpass-url") {
         extra.overpass_url.clear();
     }
+    // As the command line does it: `auto` is the player's own Minecraft, never a download.
+    if let Some(given) = extra.structure_data.take() {
+        extra.structure_data = crate::vanilla::files::resolve(&given);
+    }
     // Pieces are a One World feature; anywhere else the fields are inert.
     if !one_world {
         extra.units = Default::default();
@@ -2539,6 +2882,7 @@ fn window_flag_args(
     }
     crate::y_bounds::check(&extra)?;
     crate::output_args::validate(&extra)?;
+    crate::args::check_shell(&extra)?;
     Ok(extra)
 }
 
@@ -2554,11 +2898,91 @@ fn validate_run_settings(args: &Args) -> Result<(), String> {
 
 /// `flags` as a job keeps them for a later Resume or Rebuild: without paths, and servers
 /// without credentials or query.
-fn job_settings(flags: &[String]) -> Vec<String> {
-    flags
+/// The structures the generator places by rate, and whether Minecraft's own files, which some
+/// of them are copied from, were found. The window's switches come from this list.
+#[tauri::command(async)]
+fn gui_structure_kinds() -> serde_json::Value {
+    // The stronghold has its own option.
+    let kinds: Vec<_> = crate::vanilla::KINDS[..crate::vanilla::STRONGHOLD]
         .iter()
-        .filter_map(|f| crate::scale::kept_option(f))
-        .collect()
+        .map(|k| {
+            serde_json::json!({
+                "name": k.name,
+                "underground": k.underground,
+                "needsFiles": !k.needs_files.is_empty(),
+            })
+        })
+        .collect();
+    let files = crate::vanilla::files::resolve(std::path::Path::new("auto")).is_some();
+    serde_json::json!({ "kinds": kinds, "files": files })
+}
+
+/// Settings a file holds, with the flags the window puts into its controls.
+#[derive(serde::Serialize)]
+struct LoadedSettings {
+    name: String,
+    flags: Vec<String>,
+    unknown: Vec<String>,
+    /// The entries behind `unknown`, to be saved again as they were.
+    kept: std::collections::BTreeMap<String, String>,
+    /// Every flag a settings file may hold: one it leaves out goes back to its default.
+    world_flags: Vec<String>,
+}
+
+/// Asks where to save the window's world settings and writes them; `None` when cancelled.
+#[tauri::command]
+fn gui_save_settings_file(
+    flags: Vec<String>,
+    kept: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<Option<String>, String> {
+    let argv: Vec<std::ffi::OsString> = std::iter::once("arnis".to_string())
+        .chain(flags)
+        .map(Into::into)
+        .collect();
+    let mut options = crate::settings_file::options_of(&argv)?;
+    // What a loaded file held and this version does not know goes back into the new one.
+    for (name, value) in kept.unwrap_or_default() {
+        if !crate::settings_file::known(&name) {
+            options.entry(name).or_insert(value);
+        }
+    }
+    let Some(path) = FileDialog::new()
+        .add_filter("Arnis settings", &["json"])
+        .set_file_name("My world.arnis.json")
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = file.split('.').next().unwrap_or_default().to_string();
+    crate::settings_file::write(&path, &name, &options)?;
+    Ok(Some(name))
+}
+
+/// Asks for a settings file and reads it; `None` when cancelled.
+#[tauri::command]
+fn gui_open_settings_file() -> Result<Option<LoadedSettings>, String> {
+    let Some(path) = FileDialog::new()
+        .add_filter("Arnis settings", &["json"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    let loaded = crate::settings_file::read(&path)?;
+    Ok(Some(LoadedSettings {
+        flags: loaded
+            .options
+            .iter()
+            .filter_map(|(name, value)| crate::settings_file::token(name, value))
+            .collect(),
+        name: loaded.name,
+        unknown: loaded.unknown,
+        kept: loaded.kept,
+        world_flags: crate::settings_file::WORLD_OPTIONS
+            .iter()
+            .map(|n| format!("--{n}"))
+            .collect(),
+    }))
 }
 
 /// The command line a job's pieces repeat. A piece is a run of this executable, and the window
@@ -2618,6 +3042,7 @@ fn piece_argv(args: &Args, world_path: &Path, flags: &[String]) -> Vec<std::ffi:
         format!("--overture-source={}", name(&args.overture_source)),
         format!("--rotation={}", args.rotation),
         format!("--map-item={}", args.map_item),
+        format!("--map-items={}", args.map_items),
         format!("--gamemode={}", name(&args.gamemode)),
         format!("--world-time={}", args.world_time),
         format!("--world-type={}", name(&args.world_type)),
@@ -2687,6 +3112,13 @@ fn piece_argv(args: &Args, world_path: &Path, flags: &[String]) -> Vec<std::ffi:
             .map(Into::into),
     );
     out
+}
+
+/// Keeps the window's world settings next to the world's level.dat.
+fn keep_settings(args: &Args, world_path: &Path, flags: &[String]) {
+    let mut argv = vec!["arnis".into()];
+    argv.extend(piece_argv(args, world_path, flags));
+    crate::settings_file::keep_in_world(world_path, &argv);
 }
 
 fn cache_root() -> PathBuf {
@@ -3451,6 +3883,7 @@ fn gui_start_generation(
                 fields: crate::element_processing::field_texture::FieldPreset::from_str_lossy(
                     &field_preset,
                 ),
+                field_parcels: std::env::var_os("ARNIS_FIELD_PARCELS").map(PathBuf::from),
                 canopy_height: canopy_height_enabled,
                 lidar: lidar_enabled,
                 garden_detail: garden_detail_enabled,
@@ -3459,6 +3892,8 @@ fn gui_start_generation(
                 measured_roofs: measured_roofs_enabled,
                 lidar_max_mb,
                 overture: overture_enabled,
+                mineplus_heights: std::env::var("ARNIS_MINEPLUS_HEIGHTS").as_deref() != Ok("false"),
+                height_tiles: std::env::var("ARNIS_HEIGHT_TILES").ok(),
                 // Auto picks whichever transport is cheaper for the area. The
                 // two are not bit-identical - tiles quantise coordinates to a
                 // 0.4 m lattice and keep the largest ring of a multipolygon the
@@ -3467,6 +3902,7 @@ fn gui_start_generation(
                 overture_source: crate::args::OvertureSource::Auto,
                 no_tile_archive: false,
                 use_3d: use_3d_enabled,
+                published_models: false,
                 debug: false,
                 timeout: Some(std::time::Duration::from_secs(40)),
                 spawn_lat: None,
@@ -3590,8 +4026,70 @@ fn gui_start_generation(
                 emit_gui_error(&e);
                 return Err(e);
             }
+            if let Some(level) = crate::args::shell_ground_level(&args)
+                .filter(|&l| args.ground_level < l && !args.disable_height_limit)
+            {
+                let e = format!("This shell world needs Ground Level {level} or higher.");
+                emit_gui_error(&e);
+                return Err(e);
+            }
             crate::scale::budget::single_below_break_even(&mut args, one_world);
 
+            // Cells: the run works in the cell's dimension folder with the cell's mapping.
+            let world_path = if one_world && args.cells.is_some() {
+                match crate::cells::apply(&mut args, &world_path) {
+                    Ok(()) => args.cell_run.as_ref().map_or(world_path, |r| r.dir.clone()),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        emit_gui_error(&e);
+                        return Err(e);
+                    }
+                }
+            } else if one_world && args.server_earth.is_some() {
+                if args.storey.trim() == "auto" {
+                    // Every storey the selection needs, as command line runs one after another.
+                    let mut argv = piece_argv(&args, &world_path, &flags);
+                    argv.push(
+                        format!(
+                            "--bbox={},{},{},{}",
+                            bbox.min().lat(),
+                            bbox.min().lng(),
+                            bbox.max().lat(),
+                            bbox.max().lng()
+                        )
+                        .into(),
+                    );
+                    let raw: Vec<String> = argv
+                        .iter()
+                        .map(|a| a.to_string_lossy().into_owned())
+                        .collect();
+                    emit_gui_progress_update(progress::MESSAGE_ONLY, "Building storeys...");
+                    return match crate::storeys::run_auto(&args, &raw) {
+                        Ok(()) => {
+                            emit_gui_progress_update(100.0, "Done! World generation completed.");
+                            Ok(())
+                        }
+                        Err(e) => {
+                            eprintln!("{e}");
+                            emit_gui_error(&e);
+                            Err(e)
+                        }
+                    };
+                }
+                match crate::storeys::apply(&mut args, &world_path) {
+                    Ok(()) => args
+                        .storey_run
+                        .as_ref()
+                        .map_or(world_path, |r| r.dir.clone()),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        emit_gui_error(&e);
+                        return Err(e);
+                    }
+                }
+            } else {
+                world_path
+            };
             let mut one_world_extending = false;
             if one_world {
                 // Asked for before `prepare` settles the world's values, as the user's own
@@ -3633,6 +4131,9 @@ fn gui_start_generation(
                         return Err(error_msg);
                     }
                 }
+                if session.created && !args.prewarm {
+                    keep_settings(&args, &world_path, &flags);
+                }
                 progress::emit_world_name_update(
                     world_path
                         .file_name()
@@ -3661,9 +4162,8 @@ fn gui_start_generation(
                             .map_or(1, |m| m.areas.len())
                     };
                     let areas_before = areas();
-                    if let Err(e) =
-                        crate::scale::run_with(&args, &world_path, argv, &job_settings(&flags))
-                    {
+                    let settings = crate::settings_file::job_settings(&argv, &flags);
+                    if let Err(e) = crate::scale::run_with(&args, &world_path, argv, &settings) {
                         eprintln!("{e}");
                         // Finished pieces are kept: generating the same area again resumes.
                         // A world this job made and nothing was built in goes with the guard.
@@ -3703,9 +4203,13 @@ fn gui_start_generation(
                     return Ok(());
                 }
             }
+            if is_new_world && !one_world && world_format == WorldFormat::JavaAnvil {
+                keep_settings(&args, &world_path, &flags);
+            }
             // Same as run_cli: after a One World has applied the seed it keeps, before
             // anything rolls a die. Process-wide, so set every run.
             crate::deterministic_rng::set_world_seed(args.seed.unwrap_or(0));
+            crate::deterministic_rng::set_seed_version(args.resolved_seed_version());
             // Same as run_cli: a plain selection is turned on the map with the world.
             let selection = bbox;
             let typed_rotation = args.rotation;
@@ -3716,6 +4220,8 @@ fn gui_start_generation(
                 args.bbox = Some(turned.data_bbox);
             }
             let args = args;
+            // Same as run_cli.
+            crate::landmarks::choose_own_models(&args).inspect_err(|e| emit_gui_error(e))?;
 
             // Same as run_cli: checked with the run's final scale and options, and a One
             // World's own frame. A world this run made goes again with the cleanup guard.
@@ -3903,6 +4409,11 @@ fn gui_start_generation(
                 let mut args = args;
                 settle(&mut args, &ground)?;
                 let args = args;
+                if storey_has_nothing(&args, &ground)? {
+                    drop(_session_lock);
+                    emit_gui_progress_update(100.0, "Done! Nothing to write in this storey.");
+                    return Ok(());
+                }
                 // Matches run_cli.
                 ground.finish_land_cover(args.mode);
 
@@ -3973,7 +4484,7 @@ fn gui_start_generation(
             let fetch_all = || {
                 std::thread::scope(|s| {
                     let overture_handle = s.spawn(|| {
-                        if args.overture && !args.skip_objects() {
+                        let mut data = if args.overture && !args.skip_objects() {
                             overture::fetch_overture_buildings(
                                 &bbox,
                                 &crate::projection::ProjectionSpec::from_args(&args),
@@ -3982,7 +4493,9 @@ fn gui_start_generation(
                             )
                         } else {
                             overture::OvertureData::default()
-                        }
+                        };
+                        data.heights = crate::open_heights::Heights::for_run(&args, &bbox);
+                        data
                     });
                     let ground_handle = s.spawn(|| {
                         in_pool(run_pool.as_deref(), || {
@@ -4056,6 +4569,8 @@ fn gui_start_generation(
             if args.prewarm {
                 if let Ok(raw) = fetch_result {
                     crate::models_3d::Models3dPipeline::prewarm(raw, bbox, &args);
+                    // The offline run reads rivers and land cover past the area.
+                    let _ = ground::rivers_around(&args, &bbox);
                     return prewarmed(&args, bbox);
                 }
             }
@@ -4063,6 +4578,11 @@ fn gui_start_generation(
             let mut args = args;
             if fetch_result.is_ok() {
                 settle(&mut args, &ground)?;
+                if storey_has_nothing(&args, &ground)? {
+                    drop(_session_lock);
+                    emit_gui_progress_update(100.0, "Done! Nothing to write in this storey.");
+                    return Ok(());
+                }
             }
             let args = args;
 
@@ -4099,6 +4619,12 @@ fn gui_start_generation(
                         }
                         None => None,
                     };
+                    if args.regional_style == crate::regional_style::RegionalStyle::On {
+                        crate::land_cover::area_channels::leave_out_lines_in_areas(
+                            &mut parsed_elements,
+                            &xzbbox,
+                        );
+                    }
                     // Same as run_cli: before the merge judges buildings against the water.
                     let mut ground = ground;
                     ground.drop_unmapped_water(
@@ -4106,6 +4632,9 @@ fn gui_start_generation(
                         &xzbbox,
                         args.scale,
                         args.water.water_detail.channel_width_cap(args.scale),
+                        args.one_world_run.as_ref().map(|r| r.halo_blocks(&xzbbox)),
+                        &crate::projection::ProjectionSpec::from_args(&args)
+                            .latitude_of_row(args.bbox),
                     );
                     ground.level_walled_basins(&parsed_elements, &xzbbox, &args);
                     // The same merge as run_cli: measured heights, Overture, garden buildings.
@@ -4121,6 +4650,12 @@ fn gui_start_generation(
 
                     osm_parser::sort_by_priority(&mut parsed_elements);
 
+                    crate::mini_earth::cut_snow_rivers(
+                        &mut parsed_elements,
+                        &ground,
+                        &xzbbox,
+                        &args,
+                    );
                     // Where line waterways are piped under roads; the masks skip it too.
                     ground.pipe_channels_under_roads(&parsed_elements, &xzbbox, &args);
                     // OSM water override first, then bridge repair.
@@ -4130,6 +4665,8 @@ fn gui_start_generation(
                         args.scale,
                         args.water.water_detail.channel_width_cap(args.scale),
                     );
+                    let around = ground::rivers_around(&args, &bbox);
+                    ground.mark_rivers_around(&args, around, &mut parsed_elements, &xzbbox);
                     overture::drop_footprints_in_water(
                         &mut parsed_elements,
                         &ground,
@@ -4141,8 +4678,14 @@ fn gui_start_generation(
                         &xzbbox,
                         args.scale,
                         args.water.water_detail.channel_width_cap(args.scale),
+                        args.regional_style == crate::regional_style::RegionalStyle::On,
                     );
                     ground.apply_bridge_land_cover_repair(&parsed_elements, &xzbbox, args.scale);
+                    if args.regional_style == crate::regional_style::RegionalStyle::On {
+                        ground.level_rivers();
+                        ground.square_water_steps(&parsed_elements, &xzbbox);
+                    }
+                    ground.gather_falls(&parsed_elements, &xzbbox, &args);
                     ground.finish_land_cover(args.mode);
 
                     // Matches run_cli: the overrides read roads as land, then the mode drops them.
@@ -4155,6 +4698,7 @@ fn gui_start_generation(
                         outline_suppression,
                         args.mode,
                     );
+                    crate::parcels::add(&mut parsed_elements, &args, &bbox);
 
                     // Cut to the drawn shapes while the frame is still the projection's own.
                     xzbbox = crate::projection::ProjectionSpec::from_args(&args)
@@ -4221,6 +4765,7 @@ fn gui_start_generation(
                     // Explicitly release session lock before showing Done message
                     // so Minecraft can open the world immediately
                     drop(_session_lock);
+                    crate::points::finished(&written, &selection);
                     emit_gui_progress_update(100.0, "Done! World generation completed.");
                     println!("{}", "Done! World generation completed.".green().bold());
                     if open_folder {
@@ -4397,6 +4942,41 @@ mod locale_tests {
             .keys()
             .cloned()
             .collect()
+    }
+
+    #[test]
+    fn every_settings_text_has_a_key() {
+        let en = locale_keys(LOCALES[0].0, LOCALES[0].1);
+        // Each title and description of a settings row names a key, or the element holding it does.
+        for part in include_str!("gui/index.html")
+            .split("class=\"setting-")
+            .skip(1)
+        {
+            // Empty elements are filled by the script.
+            if part
+                .split_once('>')
+                .is_some_and(|(_, t)| t.starts_with("</"))
+            {
+                continue;
+            }
+            let text = if part.starts_with("desc\"") {
+                part.split("</span>").next()
+            } else if part.starts_with("heading\"") {
+                part.split_once("<span")
+                    .and_then(|(_, t)| t.split("</span>").next())
+            } else {
+                continue;
+            };
+            let text = text.unwrap_or_default();
+            let key = text
+                .split_once("data-localize=\"")
+                .and_then(|(_, k)| k.split('"').next());
+            assert!(
+                key.is_some_and(|k| en.contains(k)),
+                "a settings text without a key: {}",
+                text.chars().take(120).collect::<String>()
+            );
+        }
     }
 
     #[test]
@@ -4661,7 +5241,7 @@ mod tests {
             "--max-y=319",
             "--road-detail=compact",
             "--no-buildings",
-            "--props=none",
+            "--props=car,landmark",
             "--rocks=false",
             "--bushes=false",
             "--tree-realm=vanilla-plus",
@@ -4996,14 +5576,17 @@ mod tests {
         let list = || gui_list_one_worlds(tmp.path().display().to_string()).unwrap();
         let old = &list()[0];
         assert!(old.place_name.is_none() && old.jobs.is_empty() && old.bbox.is_none());
-        let flags = job_settings(&[
-            "--unit-regions=8".into(),
-            "--plan-mask=C:/tmp/m.geojson".into(),
-            "--tree-pack-dir=/packs".into(),
-            "--osm-pbf=x.pbf".into(),
-            "--osm-tiles-url=/Users/me/archive".into(),
-            "--overpass-url=https://me:pw@x.org/api?key=1".into(),
-        ]);
+        let flags = crate::settings_file::job_settings(
+            &[],
+            &[
+                "--unit-regions=8".into(),
+                "--plan-mask=C:/tmp/m.geojson".into(),
+                "--tree-pack-dir=/packs".into(),
+                "--osm-pbf=x.pbf".into(),
+                "--osm-tiles-url=/Users/me/archive".into(),
+                "--overpass-url=https://me:pw@x.org/api?key=1".into(),
+            ],
+        );
         assert_eq!(
             flags,
             ["--unit-regions=8", "--overpass-url=https://x.org/api"]
@@ -5151,6 +5734,7 @@ mod tests {
             &crate::map_renderer::PreviewAccumulator::new(&rect),
             &rect,
             id,
+            true,
         )
         .unwrap();
         assert_eq!(map_setting(), Some(true), "legacy hotbar map");

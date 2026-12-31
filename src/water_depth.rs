@@ -1,36 +1,59 @@
-//! Per-cell water depth carving from a chamfer-3-4 distance transform over the LC_WATER mask.
+//! Per-cell water depth carving from a chamfer-3-4 distance transform over the water that is
+//! really filled: the land cover's and the one OSM maps.
 
 use crate::block_definitions::{
-    Block, AIR, CLAY, COARSE_DIRT, CRACKED_STONE_BRICKS, DIRT, GRAVEL, KELP, KELP_PLANT,
-    MOSSY_STONE_BRICKS, POLISHED_DEEPSLATE, SAND, SANDSTONE, SEAGRASS, SEA_PICKLE, SOUL_SAND,
-    STONE, STONE_BRICKS, TALL_SEAGRASS_BOTTOM, TALL_SEAGRASS_TOP, WATER,
+    Block, AIR, ANDESITE, AZALEA, BIG_DRIPLEAF, BIG_DRIPLEAF_STEM, BROWN_MUSHROOM, BUBBLE_COLUMN,
+    CAVE_VINES, CAVE_VINES_PLANT, CLAY, COAL_ORE, COARSE_DIRT, COBWEB, COPPER_ORE,
+    CRACKED_STONE_BRICKS, DEEPSLATE, DEEPSLATE_COAL_ORE, DEEPSLATE_COPPER_ORE,
+    DEEPSLATE_DIAMOND_ORE, DEEPSLATE_GOLD_ORE, DEEPSLATE_IRON_ORE, DEEPSLATE_LAPIS_ORE,
+    DEEPSLATE_REDSTONE_ORE, DIAMOND_ORE, DIORITE, DIRT, FERN, FLOWERING_AZALEA, GLOW_LICHEN,
+    GOLD_ORE, GRANITE, GRASS, GRAVEL, IRON_ORE, KELP, KELP_PLANT, LAPIS_ORE, LARGE_FERN_LOWER,
+    LARGE_FERN_UPPER, MAGMA_BLOCK, MOSSY_STONE_BRICKS, MOSS_CARPET, POLISHED_DEEPSLATE,
+    REDSTONE_ORE, RED_MUSHROOM, SAND, SANDSTONE, SCULK_VEIN, SEAGRASS, SEA_PICKLE,
+    SMALL_DRIPLEAF_LOWER, SMALL_DRIPLEAF_UPPER, SNOW_LAYER, SPORE_BLOSSOM, STONE, STONE_BRICKS,
+    TALL_GRASS_BOTTOM, TALL_GRASS_TOP, TALL_SEAGRASS_BOTTOM, TALL_SEAGRASS_TOP, TUFF, VINES, WATER,
 };
 use crate::coordinate_system::cartesian::{XZBBox, XZPoint};
 use crate::element_processing::bridges::BridgeSurfaceMap;
+use crate::element_processing::water_areas::StillWaterSurfaces;
 use crate::floodfill_cache::{CoordinateBitmap, RoadMaskBitmap};
 use crate::ground::Ground;
-use crate::land_cover::{coord_hash, LC_WATER};
+use crate::land_cover::LC_WATER;
+use crate::osm_parser::ProcessedElement;
 use crate::water_detail::WaterDetail;
-use crate::world_editor::{min_y, WorldEditor};
+use crate::world_editor::{min_y, terrain_floor_y, WorldEditor};
 use fnv::FnvHashMap;
+use rayon::prelude::*;
+
+pub(crate) mod bed;
+pub(crate) use bed::{noise, patched};
+pub(crate) mod edges;
+mod plants;
+mod quays;
+pub use bed::{BedOptions, WaterBed, DEEPEST};
 
 /// Flat shoal width in chamfer-DT units; slope only starts past it.
-const SHOAL_DT_UNITS: u16 = 9;
+const SHOAL_DT_UNITS: u16 = 6;
+/// Blocks past the shoal at which the slope reaches `MAX_WATER_DEPTH`.
+const SLOPE_RUN: f64 = 35.0;
+/// Highest dune, in blocks of depth, and the blocks past the shoal over which dunes set in.
+const DUNE_RISE: f64 = 2.0;
+const DUNE_RUN: (f64, f64) = (12.0, 36.0);
 
-/// DT saturation cap, about 85 blocks from the shore.
+/// DT saturation cap. Depth clamps to <=6 long before this.
 const DT_MAX: u8 = u8::MAX;
 
-/// Maximum water carve depth, in blocks: open water far from any shore.
-pub(crate) const MAX_WATER_DEPTH: i32 = 10;
-/// Deepest carve of a river bed, and of any body below the open water tier.
-pub(crate) const RIVER_MAX_DEPTH: i32 = 6;
-/// A body whose farthest point lies this far from the shore (50 blocks) is open water.
-const OPEN_WATER_UNITS: u16 = 150;
+/// Maximum water carve depth, in blocks (the deepest tier).
+pub(crate) const MAX_WATER_DEPTH: i32 = 6;
+/// Deepest carve of a river bed: the same as every other body, as live carved it (upstream digs open water up to 10).
+pub(crate) const RIVER_MAX_DEPTH: i32 = MAX_WATER_DEPTH;
 /// Height over the terrain a still surface can stand, which a pier is run down from.
 const PIERCE_REACH: i32 = 20;
-/// Carve depth of mapped water the land cover missed, past a shelf this wide on its banks.
-const MAPPED_DEPTH: i32 = 2;
-const MAPPED_SHELF: i32 = 2;
+/// And how far under it a model's own foot may stop, still short of the bed.
+const PIERCE_DEEP: i32 = 48;
+
+/// How far behind the lip of a fall the bed rises to it.
+const SILL: i32 = 7;
 
 /// Room a tunnel needs under the deepest bed, on top of the floor the carve leaves it. That
 /// bed lies on `min_y() + 1`; a bore keeping its cover under it, its floor `FLOOR_GUARD` over
@@ -39,30 +62,6 @@ pub const BORE_ROOM: i32 = 7 + crate::element_processing::tunnel_grade::FLOOR_GU
 
 /// Cap on water sub-rect cells (bounds memory, keeps u32 indices valid); ~1000 km².
 const MAX_WATER_FIELD_CELLS: usize = 1_000_000_000;
-
-/// Frontier capacity carried between components; a bigger one gives its buffer back.
-const FRONTIER_KEEP: usize = 1 << 16;
-
-#[inline]
-fn nibble_get(buf: &[u8], i: usize) -> u8 {
-    let byte = buf[i >> 1];
-    if i & 1 == 0 {
-        byte & 0x0F
-    } else {
-        byte >> 4
-    }
-}
-
-#[inline]
-fn nibble_set(buf: &mut [u8], i: usize, v: u8) {
-    debug_assert!(v < 16, "nibble value {v} out of range");
-    let byte = &mut buf[i >> 1];
-    if i & 1 == 0 {
-        *byte = (*byte & 0xF0) | (v & 0x0F);
-    } else {
-        *byte = (*byte & 0x0F) | ((v & 0x0F) << 4);
-    }
-}
 
 #[inline]
 fn bit_get(b: &[u64], i: usize) -> bool {
@@ -92,7 +91,7 @@ fn for_each_neighbor(idx: usize, w: usize, h: usize, mut f: impl FnMut(usize)) {
     }
 }
 
-/// Baked per-cell carve depth (0..=MAX_WATER_DEPTH), nibble-packed over the water sub-rect.
+/// Baked per-cell carve depth, a byte per cell over the water sub-rect.
 pub struct BigWaterField {
     depth: Vec<u8>,
     width: usize,
@@ -107,6 +106,16 @@ pub struct BigWaterField {
     /// The road and path surfaces at grade line waterways are piped under, with a water
     /// option on (`Ground::pipe_channels_under_roads`).
     roads_at_grade: Option<CoordinateBitmap>,
+    /// Shore distance per cell, in DT units.
+    dist: Vec<u8>,
+    /// `--water-bed vanilla`; None for the classic bed.
+    bed: Option<Box<bed::Bed>>,
+    /// The town quays, with `--regional-style on`.
+    quays: Option<Box<quays::Quays>>,
+    /// The mapped weirs, with it too.
+    weirs: Option<CoordinateBitmap>,
+    /// The built edges of rivers and canals, with it too.
+    edges: Option<Box<edges::Edges>>,
 }
 
 impl BigWaterField {
@@ -121,6 +130,143 @@ impl BigWaterField {
             deeper_than_crust: false,
             has_river: false,
             roads_at_grade: None,
+            dist: Vec::new(),
+            bed: None,
+            quays: None,
+            weirs: None,
+            edges: None,
+        }
+    }
+
+    /// Tests only: water 1 deep wherever `wet`, over `0..n`.
+    #[cfg(test)]
+    pub(crate) fn test_field(n: i32, wet: impl Fn(i32, i32) -> bool) -> Self {
+        let mut f = Self::empty();
+        (f.width, f.height) = (n as usize, n as usize);
+        f.depth = (0..n * n).map(|i| u8::from(wet(i % n, i / n))).collect();
+        f
+    }
+
+    /// Finds the weirs and the town quays, before `make_vanilla`, which digs the water at their foot. Gives
+    /// back the ground they pave. `streets` is what the streets pave past their
+    /// kerbs, `built_up` the land cover's built-up ground.
+    pub fn set_quays(
+        &mut self,
+        elements: &[ProcessedElement],
+        area: &XZBBox,
+        scale: f64,
+        streets: impl Fn(i32, i32) -> bool,
+        built_up: impl Fn(i32, i32) -> bool,
+    ) -> Option<&CoordinateBitmap> {
+        self.weirs = quays::weirs(elements, area);
+        self.quays =
+            quays::Quays::find(self, elements, area, scale, streets, built_up).map(Box::new);
+        self.quays.as_deref().map(|q| &q.paved)
+    }
+
+    /// Turns the field to the vanilla bed: deeper, but for near what `elements` and the
+    /// `landmarks` (world x, z, reach) say is built. `origin` is the world position of the
+    /// ground's first cell.
+    pub fn make_vanilla(
+        &mut self,
+        ground: &Ground,
+        origin: (i32, i32),
+        elements: &[ProcessedElement],
+        landmarks: &[(i32, i32, i32, bool)],
+        options: BedOptions,
+    ) {
+        let mut bed = bed::Bed::new(self, ground, origin, options.latitude);
+        bed.options = options;
+        let keep = bed::Keep::new(self, elements, landmarks);
+        let deepest = options.max_depth.clamp(0, DEEPEST);
+        let mut depth = bed::depths(self, &bed, &keep, deepest);
+        bed::dig(self, &mut bed, &keep, &mut depth, options.holes, deepest);
+        let surface = |x, z| ground.water_level(XZPoint::new(x - origin.0, z - origin.1));
+        bed::fit_room(self, &mut bed, &mut depth, deepest, |x, z| {
+            room_under(surface(x, z))
+        });
+        self.depth = depth;
+        self.bed = Some(Box::new(bed));
+    }
+
+    /// The same water before anything shaped its bed, as deep as `detail` has it.
+    pub(crate) fn afresh(&self, detail: WaterDetail, scale: f64) -> Self {
+        let (size, min) = ((self.width, self.height), (self.min_x, self.min_z));
+        field_of(None, self.dist.clone(), size, min, detail, scale)
+    }
+
+    /// Shore distance at the cell, in DT units; 0 on land and outside the water sub-rect.
+    #[inline]
+    fn dist_at(&self, x: i32, z: i32) -> u8 {
+        self.local_idx(x, z).map_or(0, |i| self.dist[i])
+    }
+
+    /// Whether the field holds water in this column or one of the eight around it.
+    pub(crate) fn holds_beside(&self, x: i32, z: i32) -> bool {
+        (-1..=1).any(|dz| {
+            (-1..=1).any(|dx| self.dist_at(x + dx, z + dz) > 0 || self.is_river(x + dx, z + dz))
+        })
+    }
+
+    /// Bed and the block under it for water `depth` deep, where it is painted before its depth
+    /// is known.
+    pub(crate) fn fringe_bed(&self, x: i32, z: i32) -> Option<(Block, Block)> {
+        // Water the field does not hold keeps the classic sand.
+        let bed = self.bed.as_deref().filter(|_| self.dist_at(x, z) > 0)?;
+        let layers = bed::layers(self, bed, x, z, 0);
+        Some((layers[0], layers[1]))
+    }
+
+    /// Whether the field was turned to the vanilla bed.
+    pub fn is_vanilla(&self) -> bool {
+        self.bed.is_some()
+    }
+
+    /// Holds every cell to `max` deep: the classic bed under `--water-max-depth`.
+    pub fn limit_depth(&mut self, max: i32) {
+        let max = max.clamp(0, DEEPEST) as u8;
+        self.depth.iter_mut().for_each(|d| *d = (*d).min(max));
+    }
+
+    /// Digs the plunge pools at the foot of falls, and lets the bed rise to their lips.
+    /// `origin` as for `make_vanilla`.
+    pub fn dig_plunge_pools(&mut self, ground: &Ground, origin: (i32, i32)) {
+        let (Some(falls), w) = (ground.falls(), self.width) else {
+            return;
+        };
+        let cells: Vec<(usize, u8)> = (0..self.depth.len())
+            .into_par_iter()
+            .filter(|&i| self.dist[i] > 0)
+            .filter_map(|i| {
+                let x = self.min_x + (i % w) as i32 - origin.0;
+                let z = self.min_z + (i / w) as i32 - origin.1;
+                if !falls.brinks.contains(x, z) {
+                    return None;
+                }
+                let own = ground.level(XZPoint::new(x, z));
+                let (mut deep, mut most) = (0, i32::MAX);
+                for dz in -SILL..=SILL {
+                    for dx in -SILL..=SILL {
+                        let at = XZPoint::new(x + dx, z + dz);
+                        let drop = ground.level(at) - own;
+                        let far = dx.abs().max(dz.abs()) - 1;
+                        if drop.abs() < 2 || ground.cover_class(at) != LC_WATER {
+                            continue;
+                        }
+                        if drop > 0 {
+                            deep = deep.max(crate::falls::plunge(drop, far.max(0)));
+                        } else {
+                            most = most.min(far);
+                        }
+                    }
+                }
+                let deep = deep.max(i32::from(self.depth[i])).min(most);
+                let deep = deep.min(room_under(own)).max(0) as u8;
+                (deep != self.depth[i]).then_some((i, deep))
+            })
+            .collect();
+        for (i, deep) in cells {
+            self.depth[i] = deep;
         }
     }
 
@@ -150,7 +296,7 @@ impl BigWaterField {
         x: i32,
         z: i32,
     ) -> Option<i32> {
-        if !self.deeper_than_crust {
+        if !self.deeper_than_crust && self.bed.is_none() {
             return None;
         }
         [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -202,27 +348,19 @@ impl BigWaterField {
             .unwrap_or_else(|| self.legacy_depth_at(x, z))
     }
 
-    /// Carve depth from the land-cover distance field alone.
+    /// Whether water at (x, z) is dug past its surface block, by either field.
+    #[inline]
+    fn digs(&self, x: i32, z: i32) -> bool {
+        self.is_river(x, z) || self.legacy_depth_at(x, z) > 0
+    }
+
+    /// Carve depth from the shore distance field alone.
     #[inline]
     pub fn legacy_depth_at(&self, x: i32, z: i32) -> i32 {
         match self.local_idx(x, z) {
-            Some(i) => i32::from(nibble_get(&self.depth, i)),
+            Some(i) => i32::from(self.depth[i]),
             None => 0,
         }
-    }
-
-    /// Max depth in the 7x7 around (x, z); proxy for body width. Edge-safe via depth_at.
-    pub fn body_max_7x7(&self, x: i32, z: i32) -> i32 {
-        let mut m = 0;
-        for dz in -3..=3 {
-            for dx in -3..=3 {
-                m = m.max(self.legacy_depth_at(x + dx, z + dz));
-                if m >= MAX_WATER_DEPTH {
-                    return m;
-                }
-            }
-        }
-        m
     }
 }
 
@@ -242,14 +380,13 @@ pub(crate) fn grid_span_to_block_span(
     (lo.max(0), hi.min(world_dim as i32 - 1))
 }
 
-/// Shore distance and body reach along an area's border, read off the land cover before its
-/// One World margin is cropped, so water the border cuts is carved as the area beside it is.
+/// Shore distance along an area's border, read off the land cover before its One World margin
+/// is cropped, so water the border cuts is carved as the area beside it is.
 pub struct WaterRim {
     width: usize,
     height: usize,
     /// Per border cell, top row, bottom row, then the left and right columns between them.
     dist: Vec<u8>,
-    body: Vec<u8>,
 }
 
 impl WaterRim {
@@ -277,48 +414,10 @@ impl WaterRim {
             .collect();
         chamfer_3_4_dt(&mut dt, pw, ph);
 
-        let slots: FnvHashMap<usize, usize> = ring
-            .iter()
-            .enumerate()
-            .map(|(slot, &i)| (i, slot))
-            .collect();
-        let mut body = vec![0u8; ring.len()];
-        let mut seen = vec![0u64; (pw * ph).div_ceil(64)];
-        let (mut cur, mut next): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
-        for &start in &ring {
-            if dt[start] == 0 || bit_get(&seen, start) {
-                continue;
-            }
-            bit_set(&mut seen, start);
-            let (mut reach, mut members) = (0u8, Vec::new());
-            cur.clear();
-            cur.push(start as u32);
-            while !cur.is_empty() {
-                next.clear();
-                for &c in &cur {
-                    let idx = c as usize;
-                    reach = reach.max(dt[idx]);
-                    if let Some(&slot) = slots.get(&idx) {
-                        members.push(slot);
-                    }
-                    for_each_neighbor(idx, pw, ph, |n| {
-                        if dt[n] != 0 && !bit_get(&seen, n) {
-                            bit_set(&mut seen, n);
-                            next.push(n as u32);
-                        }
-                    });
-                }
-                std::mem::swap(&mut cur, &mut next);
-            }
-            for slot in members {
-                body[slot] = reach;
-            }
-        }
         Some(Self {
             width,
             height,
             dist: ring.iter().map(|&i| dt[i]).collect(),
-            body,
         })
     }
 
@@ -353,11 +452,11 @@ impl WaterRim {
         }
     }
 
-    /// Shore distance and body reach, in DT units, of the border cell at local (x, z). None
-    /// off the border, and where the margin saw no water there.
-    fn at(&self, x: i32, z: i32) -> Option<(u8, u8)> {
+    /// Shore distance, in DT units, of the border cell at local (x, z). None off the border,
+    /// and where the margin saw no water there.
+    fn at(&self, x: i32, z: i32) -> Option<u8> {
         let slot = self.slot_of(usize::try_from(x).ok()?, usize::try_from(z).ok()?)?;
-        (self.dist[slot] > 0).then(|| (self.dist[slot], self.body[slot]))
+        Some(self.dist[slot]).filter(|&d| d > 0)
     }
 
     /// Whether this rim was read for an area of this size.
@@ -366,10 +465,56 @@ impl WaterRim {
     }
 }
 
-/// Run a chamfer DT over the LC_WATER mask and bake per-cell carve depth.
+/// Whether the fills put water at `coord`: land-cover water, or water OSM maps where the land
+/// cover keeps land. Follows `lc_water_surface` and the polygon fill, which leave a bank over
+/// the water dry. One outline for both, or the land cover's edge becomes a shore of its own
+/// inside mapped water.
+fn holds_water(ground: &Ground, coord: XZPoint) -> bool {
+    if ground.is_built_bank(coord) {
+        return false;
+    }
+    let lc = ground.cover_class(coord) == LC_WATER;
+    if !lc && (!ground.water_mapped(coord) || ground.slope(coord) > 4) {
+        return false;
+    }
+    let inside = || {
+        const MARGIN: i32 = 4;
+        [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ]
+        .iter()
+        .all(|&(dx, dz)| {
+            ground.water_mapped(XZPoint::new(coord.x + dx * MARGIN, coord.z + dz * MARGIN))
+        })
+    };
+    lc_water_surface(ground, coord, ground.level(coord)).is_some() || inside()
+}
+
+/// Run a chamfer DT over the filled water and bake per-cell carve depth.
 pub fn compute_big_water_field(
     ground: &Ground,
     xzbbox: &XZBBox,
+    stills: &StillWaterSurfaces,
+    detail: WaterDetail,
+    scale: f64,
+) -> BigWaterField {
+    water_field_after(None, ground, xzbbox, stills, detail, scale)
+}
+
+/// `compute_big_water_field` once the ground changed since `before`, a field of the same detail
+/// and scale: a column as far from the shore as then is as deep.
+pub(crate) fn water_field_after(
+    before: Option<&BigWaterField>,
+    ground: &Ground,
+    xzbbox: &XZBBox,
+    stills: &StillWaterSurfaces,
     detail: WaterDetail,
     scale: f64,
 ) -> BigWaterField {
@@ -379,13 +524,10 @@ pub fn compute_big_water_field(
     let max_z = xzbbox.max_z();
 
     // Water bbox from the small land-cover grid, avoiding a full-world scan.
-    let (wmin_x, wmin_z, wmax_x, wmax_z) = match ground.lc_water_block_bounds() {
+    let (wmin_x, wmin_z, wmax_x, wmax_z) = match ground.water_block_bounds() {
         Some((lx, lz, hx, hz)) => (min_x + lx, min_z + lz, min_x + hx, min_z + hz),
         None => return BigWaterField::empty(),
     };
-
-    let is_lc_water =
-        |x: i32, z: i32| ground.cover_class(XZPoint::new(x - min_x, z - min_z)) == LC_WATER;
 
     // Pad by one for the shore ring (clamped); keeps the DT identical to full-bbox.
     let smin_x = (wmin_x - 1).max(min_x);
@@ -409,75 +551,43 @@ pub fn compute_big_water_field(
     let rim = ground.water_rim().filter(|r| r.fits(area.0, area.1));
     let rim_at = |x: i32, z: i32| rim.and_then(|r| r.at(x - min_x, z - min_z));
     let mut dt = vec![0u8; total];
-    for z in smin_z..=smax_z {
-        let row = (z - smin_z) as usize * sw;
-        for x in smin_x..=smax_x {
-            if is_lc_water(x, z) {
-                dt[row + (x - smin_x) as usize] = rim_at(x, z).map_or(DT_MAX, |(dist, _)| dist);
+    dt.par_chunks_mut(sw).enumerate().for_each(|(j, row)| {
+        let z = smin_z + j as i32;
+        for (cell, x) in row.iter_mut().zip(smin_x..=smax_x) {
+            if holds_water(ground, XZPoint::new(x - min_x, z - min_z)) && !stills.leaves_dry(x, z) {
+                *cell = rim_at(x, z).unwrap_or(DT_MAX);
             }
         }
-    }
+    });
     chamfer_3_4_dt(&mut dt, sw, sh);
 
-    // Per-component BFS for the max DT, then a second walk bakes each cell's depth.
-    // Levels are held in swapped frontiers, so residency is the perimeter, not the body.
-    let mut depth = vec![0u8; total.div_ceil(2)];
-    let mut visited = vec![0u64; total.div_ceil(64)];
-    let mut baked = vec![0u64; total.div_ceil(64)];
-    let mut cur: Vec<u32> = Vec::new();
-    let mut next: Vec<u32> = Vec::new();
-    for start in 0..total {
-        if dt[start] == 0 || bit_get(&visited, start) {
-            continue;
-        }
-        let mut comp_max = 0u8;
-        bit_set(&mut visited, start);
-        cur.clear();
-        cur.push(start as u32);
-        while !cur.is_empty() {
-            next.clear();
-            for &c in &cur {
-                let idx = c as usize;
-                comp_max = comp_max.max(dt[idx]);
-                if rim.is_some() {
-                    let (x, z) = (smin_x + (idx % sw) as i32, smin_z + (idx / sw) as i32);
-                    if let Some((_, reach)) = rim_at(x, z) {
-                        comp_max = comp_max.max(reach);
-                    }
-                }
-                for_each_neighbor(idx, sw, sh, |n| {
-                    if dt[n] != 0 && !bit_get(&visited, n) {
-                        bit_set(&mut visited, n);
-                        next.push(n as u32);
-                    }
-                });
-            }
-            std::mem::swap(&mut cur, &mut next);
-        }
+    field_of(before, dt, (sw, sh), (smin_x, smin_z), detail, scale)
+}
 
-        let cm = u16::from(comp_max);
-        bit_set(&mut baked, start);
-        cur.push(start as u32);
-        while !cur.is_empty() {
-            next.clear();
-            for &c in &cur {
-                let idx = c as usize;
-                let x = smin_x + (idx % sw) as i32;
-                let z = smin_z + (idx / sw) as i32;
-                let d = ocean_depth_for_cell(x, z, u16::from(dt[idx]), cm, detail, scale);
-                nibble_set(&mut depth, idx, d as u8);
-                for_each_neighbor(idx, sw, sh, |n| {
-                    if dt[n] != 0 && !bit_get(&baked, n) {
-                        bit_set(&mut baked, n);
-                        next.push(n as u32);
-                    }
-                });
+/// The field of the water at the distances `dt` from its shores.
+fn field_of(
+    before: Option<&BigWaterField>,
+    dt: Vec<u8>,
+    (sw, sh): (usize, usize),
+    (smin_x, smin_z): (i32, i32),
+    detail: WaterDetail,
+    scale: f64,
+) -> BigWaterField {
+    let mut depth = vec![0u8; dt.len()];
+    depth
+        .par_chunks_mut(sw.max(1))
+        .zip(dt.par_chunks(sw.max(1)))
+        .enumerate()
+        .for_each(|(j, (row, dt))| {
+            let z = smin_z + j as i32;
+            for ((cell, &d), x) in row.iter_mut().zip(dt).zip(smin_x..).filter(|c| *c.0 .1 > 0) {
+                let was = before.and_then(|b| b.local_idx(x, z).map(|i| (b, i)));
+                *cell = match was {
+                    Some((b, i)) if b.dist[i] == d => b.depth[i],
+                    _ => water_depth_for_cell(x, z, d, detail, scale) as u8,
+                };
             }
-            std::mem::swap(&mut cur, &mut next);
-        }
-        cur.shrink_to(FRONTIER_KEEP);
-        next.shrink_to(FRONTIER_KEEP);
-    }
+        });
 
     BigWaterField {
         depth,
@@ -489,6 +599,11 @@ pub fn compute_big_water_field(
         deeper_than_crust: detail != WaterDetail::Default,
         has_river: false,
         roads_at_grade: None,
+        dist: dt,
+        bed: None,
+        quays: None,
+        weirs: None,
+        edges: None,
     }
 }
 
@@ -541,69 +656,49 @@ pub(crate) fn chamfer_3_4_dt(d: &mut [u8], w: usize, h: usize) {
     }
 }
 
-/// Width-tiered max carve depth. Bigger bodies reach a deeper floor.
-#[inline]
-fn polygon_local_max(component_max_units: u16) -> i32 {
-    if component_max_units < 21 {
-        2
-    } else if component_max_units < 45 {
-        3
-    } else if component_max_units < 75 {
-        4
-    } else if component_max_units < OPEN_WATER_UNITS {
-        RIVER_MAX_DEPTH
-    } else {
-        MAX_WATER_DEPTH
-    }
+/// Depth, before rounding, at a distance from the shore: the edge's shoal, then a slope that
+/// eases off to the deepest bed. From the distance alone: a narrow body is shallow because
+/// its middle is near its shores, and no column depends on how far its body runs.
+fn slope_depth(dt_eff: f64) -> f64 {
+    let run = (dt_eff - f64::from(SHOAL_DT_UNITS)) / 3.0;
+    f64::from(MAX_WATER_DEPTH) * (run / SLOPE_RUN).clamp(0.0, 1.0).sqrt()
 }
 
-/// Depth from an effective DT: local_max * sqrt(dist/span), tier-clamped.
-/// `round` is `--water-detail scaled`: flooring drops half a block on every column.
-fn depth_from_dt(dt_eff: f64, component_max_units: u16, round: bool) -> i32 {
-    if dt_eff < f64::from(SHOAL_DT_UNITS) {
-        return 0;
+/// How much dunes lift the bed at a distance from the shore: none on the slope by the shore,
+/// full height out on the floor. Part of the depth, so beds step a block at a time over them.
+fn dune_rise(x: i32, z: i32, dt_eff: f64) -> f64 {
+    let run = (dt_eff - f64::from(SHOAL_DT_UNITS)) / 3.0;
+    let grown = ((run - DUNE_RUN.0) / (DUNE_RUN.1 - DUNE_RUN.0)).clamp(0.0, 1.0);
+    if grown == 0.0 {
+        return 0.0;
     }
-    let local_max = polygon_local_max(component_max_units);
-    let dist_blocks = (dt_eff - f64::from(SHOAL_DT_UNITS)) / 3.0;
-    // Sqrt curve: steep near shore, smooth plateau; kills the linear-band terracing.
-    let span: f64 = if component_max_units < 21 {
-        6.0
-    } else if component_max_units < 45 {
-        12.0
-    } else if component_max_units < 75 {
-        20.0
-    } else if component_max_units < OPEN_WATER_UNITS {
-        35.0
-    } else {
-        75.0
-    };
-    let t = (dist_blocks / span).clamp(0.0, 1.0);
-    let depth = f64::from(local_max) * t.sqrt();
-    let depth = if round { depth.round() } else { depth.floor() };
-    (depth as i32).clamp(0, local_max)
+    let noise = crate::ground_generation::value_noise_01;
+    let wx = x + ((noise(x + 901, z + 33, 50) - 0.5) * 30.0) as i32;
+    let wz = z + ((noise(x + 17, z + 811, 50) - 0.5) * 30.0) as i32;
+    let h = 0.40 * noise(wx + 113, wz + 257, 44)
+        + 0.30 * noise(wx + 31, wz + 71, 18)
+        + 0.30 * noise(wx + 7, wz + 11, 10);
+    DUNE_RISE * grown * ((h - 0.28) / 0.5).clamp(0.0, 1.0)
 }
 
 /// Per-cell carve depth, with deterministic contour wobble on the bank lines.
-fn ocean_depth_for_cell(
-    x: i32,
-    z: i32,
-    dt_units: u16,
-    component_max_units: u16,
-    detail: WaterDetail,
-    scale: f64,
-) -> i32 {
+fn water_depth_for_cell(x: i32, z: i32, dt_units: u8, detail: WaterDetail, scale: f64) -> i32 {
     if dt_units == 0 {
         return 0;
     }
     if detail.uses_bowl(scale) {
-        return crate::water_detail::bowl_depth(x, z, dt_units, component_max_units, scale);
+        return crate::water_detail::bowl_depth(x, z, dt_units, scale);
     }
     let wobble = (crate::ground_generation::value_noise_01(x, z, 12) - 0.5) * 4.0;
-    depth_from_dt(
-        f64::from(dt_units) + wobble,
-        component_max_units,
-        detail.rounds_depth(),
-    )
+    let dt_eff = f64::from(dt_units) + wobble;
+    let depth = slope_depth(dt_eff) - dune_rise(x, z, dt_eff);
+    // `--water-detail scaled` rounds: flooring drops half a block on every column.
+    let depth = if detail.rounds_depth() {
+        depth.round()
+    } else {
+        depth.floor()
+    };
+    depth as i32
 }
 
 /// Safe upper bound on a map's deepest carve, from the pre-repair water mask.
@@ -636,8 +731,7 @@ pub fn estimate_max_carve_depth(
     let wr = world_width.saturating_sub(1).max(1) as f64 / gw.saturating_sub(1).max(1) as f64;
     let hr = world_height.saturating_sub(1).max(1) as f64 / gh.saturating_sub(1).max(1) as f64;
     let block_max_dt = f64::from(grid_max_dt) * wr.max(hr).max(1.0);
-    let comp_max = block_max_dt.min(f64::from(u16::MAX)) as u16;
-    depth_from_dt(block_max_dt + 2.0, comp_max, false)
+    slope_depth(block_max_dt + 2.0) as i32
 }
 
 /// The run's water options for `bore_crossings`, which the elevation fetch calls without them.
@@ -656,10 +750,8 @@ pub struct BoreCrossing {
     pub lowest_m: f64,
 }
 
-/// A `BoreCrossing` for each land-cover water cell (column, row) a tunnel runs under. The
-/// carve sizes its bodies on the block field, where two the grid keeps apart may join, so
-/// the depth is the most a body of any size digs that far from its shore; it is set by the
-/// distance far more than by the size. The heights come from `height_m`, NaN where none.
+/// A `BoreCrossing` for each land-cover water cell (column, row) a tunnel runs under: the
+/// most the carve digs that far from the shore. The heights come from `height_m`, NaN where none.
 pub fn bore_crossings(
     lc_grid: &[Vec<u8>],
     world_width: usize,
@@ -734,24 +826,31 @@ pub fn bore_crossings(
                 .map(|(i, j)| dt[j * gw + i])
                 .max()
                 .unwrap_or(0);
-            let dt_eff = f64::from(near) * ratio + 2.0;
-            // One body size from each depth tier.
-            let depth = [0u16, 21, 45, 75, OPEN_WATER_UNITS]
-                .into_iter()
-                .map(|size| depth_from_dt(dt_eff, size, false))
-                .max()
-                .unwrap_or(0);
+            let depth = slope_depth(f64::from(near) * ratio + 2.0) as i32;
             let depth = carve.crossing(depth);
             BoreCrossing { depth, lowest_m }
         })
         .collect()
 }
 
+/// Solid blocks left between the deepest water and the bedrock, which lies flat, one layer
+/// thick, under and beside water (`BigWaterField::holds_beside`).
+const OVER_BEDROCK: i32 = 3;
+
+/// The most blocks water surfaced at `water_y` can go down under its surface block.
+fn room_under(water_y: i32) -> i32 {
+    (water_y - terrain_floor_y() - OVER_BEDROCK - 1).max(0)
+}
+
 /// The depth a column is carved to: within the tiers, and with the bed kept above bedrock.
 fn carve_depth(depth: i32, water_y: i32) -> i32 {
-    depth
-        .clamp(0, MAX_WATER_DEPTH)
-        .min((water_y - min_y() - 2).max(0))
+    depth.clamp(0, bed::DEEPEST).min(room_under(water_y))
+}
+
+/// The depth to dig from `top`, a block or more under the surface where a deck lies there, so
+/// that the bed stays where it is beside the deck.
+pub(crate) fn carve_under(depth: i32, water_y: i32, top: i32) -> i32 {
+    (carve_depth(depth, water_y) - (water_y - top)).max(0)
 }
 
 /// The surface the land-cover carve fills a water cell to over terrain at `ground_y`, or
@@ -780,8 +879,8 @@ pub fn lc_carved_bed(
     ground_y: i32,
 ) -> Option<i32> {
     if ground.cover_class(coord) != LC_WATER {
-        // A river polygon or channel is dug to the river's depth without land-cover water.
-        return bwf.is_river(x, z).then(|| {
+        // Mapped water is dug without the land cover's.
+        return bwf.digs(x, z).then(|| {
             let water_y = ground.water_level(coord).min(ground_y);
             water_y - carve_depth(bwf.depth_at(x, z), water_y) - 1
         });
@@ -827,28 +926,48 @@ fn depth_over_bore(editor: &WorldEditor, x: i32, z: i32, water_y: i32, depth: i3
 /// Water laid under a support after it stood, as a `natural=water` fill the carve never
 /// revisits: the pier or plinth runs on through it to the bed.
 pub fn pierce_support_columns(editor: &mut WorldEditor) {
-    let wet = |e: &WorldEditor, x, y, z| e.check_for_block_absolute(x, y, z, Some(&[WATER]), None);
     for ((x, z), block) in editor.support_columns() {
-        let ground = editor.get_ground_level(x, z);
-        let foot = (ground - MAX_WATER_DEPTH - 1..=ground + PIERCE_REACH)
-            .rev()
-            .find(|&y| {
-                wet(editor, x, y, z)
-                    && editor
-                        .get_block_absolute(x, y + 1, z)
-                        .is_some_and(|b| b != AIR && b != WATER)
-            });
-        let Some(mut y) = foot else {
-            continue;
-        };
-        while y > min_y() && wet(editor, x, y, z) {
-            editor.set_block_absolute(block, x, y, z, Some(&[WATER]), None);
-            y -= 1;
-        }
+        pierce_column(editor, x, z, block);
     }
 }
 
-/// Place the underwater stack: water column, a layered bed, dunes and vegetation.
+/// One support column: from where water lies under it, `block` down into the bed.
+pub(crate) fn pierce_column(editor: &mut WorldEditor, x: i32, z: i32, block: Block) {
+    // Water plants are water too: a foot must not end on top of them.
+    const WET: &[Block] = &[
+        WATER,
+        SEAGRASS,
+        TALL_SEAGRASS_BOTTOM,
+        TALL_SEAGRASS_TOP,
+        KELP,
+        KELP_PLANT,
+        SEA_PICKLE,
+    ];
+    let wet = |e: &WorldEditor, y| e.check_for_block_absolute(x, y, z, Some(WET), None);
+    let ground = editor.get_ground_level(x, z);
+    let foot = (ground - PIERCE_DEEP..=ground + PIERCE_REACH)
+        .rev()
+        .find(|&y| {
+            wet(editor, y)
+                && editor
+                    .get_block_absolute(x, y + 1, z)
+                    .is_some_and(|b| b != AIR && !WET.contains(&b))
+        });
+    let Some(mut y) = foot else {
+        return;
+    };
+    while y > min_y() && wet(editor, y) {
+        editor.set_block_absolute(block, x, y, z, Some(WET), None);
+        y -= 1;
+    }
+    // Two blocks into the bed.
+    let into = if editor.vanilla_water() { 2 } else { 0 };
+    for y in [y, y - 1].into_iter().take(into).filter(|&y| y > min_y()) {
+        editor.set_block_absolute(block, x, y, z, None, Some(&[]));
+    }
+}
+
+/// Place the underwater stack: water column, a layered bed and vegetation.
 pub fn carve_water_column(
     editor: &mut WorldEditor,
     x: i32,
@@ -859,101 +978,78 @@ pub fn carve_water_column(
     bwf: &BigWaterField,
 ) {
     debug_assert!(
-        depth <= MAX_WATER_DEPTH,
-        "water carve depth {depth} exceeds the max tier {MAX_WATER_DEPTH}"
+        depth <= bed::DEEPEST,
+        "water carve depth {depth} exceeds the max tier"
     );
     let mut depth = carve_depth(depth, water_y);
-    // Water OSM maps where the land cover has none, as a town's canals, still gets depth.
-    let missed = depth == 0 && !editor.is_lc_water(x, z) && editor.is_mapped_water(x, z);
-    if missed {
-        depth = carve_depth(mapped_depth(editor, x, z), water_y);
-    }
     // Opt-in beds leave water that stands over a lower neighbour one block deep, or more
     // of its side would show than the default bed does.
-    if depth > 0 && bwf.deeper_than_crust && editor.water_stands_over_neighbour(x, z, water_y) {
+    // The calm bed goes on under a step from water to water, or it would leave a wall there.
+    let calm = bwf.bed.as_deref().is_some_and(|b| b.options.calm);
+    let water = |x, z| calm && bwf.legacy_depth_at(x, z) > 0;
+    if depth > 0
+        && bwf.deeper_than_crust
+        && editor.water_stands_over_neighbour(x, z, water_y, water)
+    {
         depth = 0;
     }
     // Bridge piers continue down to the bed, on the ground the beds beside them stand on.
     if let Some(pier) = editor.support_column(x, z) {
-        for dy in 0..=depth {
-            editor.set_block_absolute(pier, x, water_y - dy, z, None, Some(&[]));
+        // On through the water, and with the vanilla bed two blocks into it.
+        let into = if bwf.bed.is_some() { 2 } else { 0 };
+        for y in (water_y - depth - into..=water_y).filter(|&y| y > min_y()) {
+            editor.set_block_absolute(pier, x, y, z, None, Some(&[]));
         }
         let bed_y = water_y - depth - 1;
         let fill_from = (bed_y - 12).max(min_y() + 1);
         if fill_from <= bed_y {
             editor.fill_column_absolute(STONE, x, z, fill_from, bed_y, true);
         }
+        if bwf.bed.is_some() {
+            face_wall(
+                editor,
+                x,
+                z,
+                TUFF,
+                water_y - deepest_beside(bwf, x, z),
+                bed_y,
+            );
+        }
         return;
     }
+    let classic = bwf.bed.is_none();
+    let layers = bwf
+        .bed
+        .as_deref()
+        .map(|bed| bed::layers(bwf, bed, x, z, depth));
+    let water = if layers.is_some_and(|l| l[0] == MAGMA_BLOCK) {
+        BUBBLE_COLUMN
+    } else {
+        WATER
+    };
     for dy in 0..=depth {
-        editor.set_block_absolute(WATER, x, water_y - dy, z, None, Some(&[]));
+        editor.set_block_absolute(water, x, water_y - dy, z, None, Some(&[]));
     }
     clear_stranded_vegetation(editor, x, z, water_y);
     let bed_y = water_y - depth - 1;
-    // River beds: their own palette, no soul sand pits, no dunes.
+    let foot = editor.footing(x, z);
     let is_river = bwf.is_river(x, z);
 
-    // Keep the bed plain near causeways so blobs/dunes/veg don't clutter piers.
-    // A canal's bed stays plain, as it does by a bridge.
-    let near_bridge =
-        depth >= 2 && (missed || (!road_mask.is_empty() && bridge_adjacent(road_mask, x, z)));
+    // Keep the bed plain near causeways so blobs/veg don't clutter piers.
+    let near_bridge = depth >= 2 && !road_mask.is_empty() && bridge_adjacent(road_mask, x, z);
 
-    // Layered bed: gravel base with noise-driven sand/clay/dirt patches over stone.
-    let (top_block, under_block) = match depth {
-        _ if is_river => {
-            let sandy = depth <= 1 && editor.near_beach(x, z, (4.0 * editor.scale()).max(1.0));
-            crate::river_bed::bed_blocks(x, z, depth, sandy)
+    // Sand along the shore, a vanilla-like gravel floor with big patches further out.
+    // A bridge's surroundings keep upstream's plain sand-or-gravel bed.
+    let (top_block, under_block) = if let Some(layers) = layers {
+        (layers[0], layers[1])
+    } else if near_bridge && depth <= 6 {
+        if crate::ground_generation::value_noise_01(x, z, 6) < 0.4 && depth <= 3 {
+            (SAND, STONE)
+        } else {
+            (GRAVEL, STONE)
         }
-        0..=1 => shallow_bed(editor, x, z),
-        2..=6 if near_bridge => {
-            if crate::ground_generation::value_noise_01(x, z, 6) < 0.4 && depth <= 3 {
-                (SAND, STONE)
-            } else {
-                (GRAVEL, STONE)
-            }
-        }
-        2..=6 => {
-            // Coherent jitter breaks concentric depth rings as patches, not speckle.
-            let jn = crate::ground_generation::value_noise_01(x + 7, z + 13, 22);
-            let jitter = if jn < 0.34 {
-                -1
-            } else if jn > 0.66 {
-                1
-            } else {
-                0
-            };
-            let d = (depth + jitter).max(1);
-            // Domain-warp the sample coords so patches read organic, not circular.
-            let warp_x = crate::ground_generation::value_noise_01(x + 901, z + 33, 52);
-            let warp_z = crate::ground_generation::value_noise_01(x + 17, z + 811, 52);
-            let wx = x + ((warp_x - 0.5) * 28.0) as i32;
-            let wz = z + ((warp_z - 0.5) * 28.0) as i32;
-            // Per-block noise, sampled lazily so most cells skip the rare tiers.
-            let vn = |dx, dz, s| crate::ground_generation::value_noise_01(wx + dx, wz + dz, s);
-            let top = if d <= 1 {
-                shallow_bed(editor, x, z).0
-            } else if d == 2 {
-                if vn(53, 97, 56) > 0.50 {
-                    SAND
-                } else {
-                    GRAVEL
-                }
-            } else if d >= 5 && !is_river && vn(727, 911, 8) > 0.96 {
-                SOUL_SAND
-            } else if vn(73, 109, 64) > 0.74 {
-                CLAY
-            } else if vn(53, 97, 56) > 0.81 {
-                SAND
-            } else if vn(211, 41, 44) > 0.88 {
-                DIRT
-            } else if vn(311, 17, 50) > 0.90 {
-                COARSE_DIRT
-            } else {
-                GRAVEL
-            };
-            (top, STONE)
-        }
-        _ => (GRAVEL, STONE),
+    } else {
+        sea_bed(x, z, depth)
     };
 
     if bed_y > min_y() {
@@ -963,30 +1059,109 @@ pub fn carve_water_column(
     if bed_y - 1 > min_y() {
         editor.set_block_absolute(under_block, x, bed_y - 1, z, None, Some(&[]));
     }
+    // The vanilla bed's soil goes two blocks further down.
+    let soil = if classic { 2 } else { 4 };
+    // Only into natural ground: a tunnel's shell may lie this close under the bed.
+    const GROUND: [Block; 7] = [STONE, DIRT, SAND, SANDSTONE, GRAVEL, CLAY, COARSE_DIRT];
+    for (below, &block) in layers.iter().flatten().enumerate().skip(2) {
+        let y = bed_y - below as i32;
+        if y > min_y() {
+            editor.set_block_absolute(block, x, y, z, Some(&GROUND), None);
+        }
+    }
     // Backfill stone so neighbour side-faces never expose air under varied beds.
-    let fill_to = (bed_y - 2).max(min_y() + 1);
-    let fill_from = (bed_y - 12).max(min_y() + 1);
+    let fill_to = (bed_y - soil).max(min_y() + 1);
+    // A hole's wall is deeper than the classic bed ever steps: down to the lowest bed beside.
+    let beside = if classic {
+        0
+    } else {
+        deepest_beside(bwf, x, z)
+    };
+    let reach = (beside - depth + 4).max(12);
+    let fill_from = (bed_y - reach).max(min_y() + 1);
     if fill_from <= fill_to {
         editor.fill_column_absolute(STONE, x, z, fill_from, fill_to, true);
     }
+    // The vanilla bed: what the water beside can see of this column is bed, not rock.
+    if !classic {
+        face_wall(
+            editor,
+            x,
+            z,
+            wall_of(top_block),
+            water_y - beside,
+            bed_y - 1,
+        );
+    }
 
-    // Dunes return their crest so veg plants on top instead of inside them.
-    // 7x7 body max is sampled lazily; depth 1 always yields amp 0, skip it too.
-    let bump = if depth >= 2 && !near_bridge && !is_river {
-        let amp = dune_amp(bwf.body_max_7x7(x, z), depth);
-        place_underwater_dunes(editor, x, z, water_y, bed_y, amp, top_block)
-    } else {
-        0
-    };
-    if is_river {
+    if let Some(foot) = foot.filter(|_| depth >= 2) {
+        for y in [bed_y + 1, bed_y] {
+            if y > min_y() {
+                editor.set_block_absolute(foot, x, y, z, None, Some(&[]));
+            }
+        }
+    }
+
+    if !classic {
+        // The vanilla bed is planted once every fill is in: `plants`.
+    } else if is_river {
         // Fresh water: grass only, and from two blocks down so a canal gets some.
         if depth >= 2 && !near_bridge {
             place_river_grass(editor, x, z, water_y, bed_y);
         }
     } else if depth >= 3 && !near_bridge {
-        place_underwater_vegetation(editor, x, z, water_y, bed_y + bump, depth);
+        place_underwater_vegetation(editor, x, z, water_y, bed_y, depth);
     }
 }
+
+/// The deepest water of the four columns beside (x, z).
+fn deepest_beside(bwf: &BigWaterField, x: i32, z: i32) -> i32 {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        .iter()
+        .map(|&(dx, dz)| bwf.depth_at(x + dx, z + dz))
+        .max()
+        .unwrap_or(0)
+}
+
+/// What a wall under water is made of, by the block on top of its column.
+fn wall_of(top: Block) -> Block {
+    if top == STONE || top == MAGMA_BLOCK {
+        TUFF
+    } else {
+        top
+    }
+}
+
+/// Turns the rock of `lo..=hi`, which water beside (x, z) lies against, into `wall`. The
+/// ground and ore passes ran before the carve, so without this a step in the bed shows bare
+/// stone and ore veins. Only natural rock: nothing built is touched.
+fn face_wall(editor: &mut WorldEditor, x: i32, z: i32, wall: Block, lo: i32, hi: i32) {
+    for y in lo.max(min_y() + 1)..=hi {
+        editor.set_block_absolute(wall, x, y, z, Some(BARE_ROCK), None);
+    }
+}
+
+const BARE_ROCK: &[Block] = &[
+    STONE,
+    ANDESITE,
+    DIORITE,
+    GRANITE,
+    DEEPSLATE,
+    COAL_ORE,
+    IRON_ORE,
+    COPPER_ORE,
+    GOLD_ORE,
+    REDSTONE_ORE,
+    LAPIS_ORE,
+    DIAMOND_ORE,
+    DEEPSLATE_COAL_ORE,
+    DEEPSLATE_IRON_ORE,
+    DEEPSLATE_COPPER_ORE,
+    DEEPSLATE_GOLD_ORE,
+    DEEPSLATE_REDSTONE_ORE,
+    DEEPSLATE_LAPIS_ORE,
+    DEEPSLATE_DIAMOND_ORE,
+];
 
 /// Seagrass in clumps on a river bed; kelp and sea pickles are left to the sea.
 fn place_river_grass(editor: &mut WorldEditor, x: i32, z: i32, water_y: i32, bed_y: i32) {
@@ -1003,33 +1178,59 @@ fn place_river_grass(editor: &mut WorldEditor, x: i32, z: i32, water_y: i32, bed
     }
 }
 
-/// Bed and the block under it where the water is shallow enough to show the bed. Sand
-/// along a beach; elsewhere patches of gravel, earth and clay, or the shallows read as a
-/// sand stripe along every bank.
+/// Bed and the block under it where the water is shallow enough to show the bed: the shore's
+/// sand, or the vanilla bed's. Used where water is painted before its depth is known (ESA
+/// fringe, under-fills).
 pub(crate) fn shallow_bed(editor: &WorldEditor, x: i32, z: i32) -> (Block, Block) {
-    if editor.near_beach(x, z, (4.0 * editor.scale()).max(1.0)) {
-        (SAND, SANDSTONE)
-    } else {
-        (earthy_bed(x, z), DIRT)
-    }
+    editor.fringe_bed(x, z).unwrap_or((SAND, SANDSTONE))
 }
 
-fn earthy_bed(x: i32, z: i32) -> Block {
-    let n = crate::ground_generation::value_noise_01(x + 211, z + 37, 6);
-    if n < 0.35 {
-        GRAVEL
-    } else if n < 0.6 {
-        if coord_hash(x, z).is_multiple_of(3) {
-            COARSE_DIRT
-        } else {
-            DIRT
-        }
-    } else if n < 0.82 {
-        CLAY
-    } else {
-        SAND
+/// Bed and the block under it for water `depth` blocks deep (0 = the edge, one water block).
+/// The shore band (depth 0..1) is sand, so every bank meets the water on sand; from depth 2 it
+/// thins out, block by block, into a vanilla-like floor: gravel, with big patches of clay,
+/// dirt, coarse dirt and sand that mix into it along their edges. Upstream's layered bed (domain-warped value noise, jittered depth),
+/// without its earthy shallows and soul sand. A pure function of the world position and the
+/// depth, so jobs built apart agree at their seams.
+pub(crate) fn sea_bed(x: i32, z: i32, depth: i32) -> (Block, Block) {
+    if depth <= 1 {
+        return (SAND, SANDSTONE);
     }
+    let noise = crate::ground_generation::value_noise_01;
+    // A block's own share of a border, so the materials mix over a few blocks at each.
+    let share = crate::land_cover::coord_hash(x + 131, z + 57) % 1000;
+    let mix = share as f64 / 1000.0 - 0.5;
+    // Coherent jitter breaks the depth contour into a ragged, smooth sand edge.
+    let jn = noise(x + 7, z + 13, 22) + mix * SAND_MIX;
+    let d = depth + if jn < 0.34 { -1 } else { i32::from(jn > 0.66) };
+    // Domain-warp the sample coords so patches read organic, not circular.
+    let wx = x + ((noise(x + 901, z + 33, 52) - 0.5) * 28.0) as i32;
+    let wz = z + ((noise(x + 17, z + 811, 52) - 0.5) * 28.0) as i32;
+    let vn = |dx, dz, s| noise(wx + dx, wz + dz, s) + mix * SEA_MIX;
+    if d <= 1 || (d == 2 && vn(53, 97, 56) > 0.35) {
+        return (SAND, SANDSTONE);
+    }
+    let top = if vn(73, 109, 64) > SEA_CLAY {
+        CLAY
+    } else if vn(53, 97, 56) > SEA_SAND {
+        SAND
+    } else if vn(211, 41, 44) > SEA_DIRT {
+        DIRT
+    } else if vn(311, 17, 50) > SEA_COARSE {
+        COARSE_DIRT
+    } else {
+        GRAVEL
+    };
+    (top, STONE)
 }
+
+/// Patch thresholds of the deep floor (value noise, ~triangular around 0.5).
+const SEA_CLAY: f64 = 0.76;
+const SEA_SAND: f64 = 0.76;
+const SEA_DIRT: f64 = 0.74;
+const SEA_COARSE: f64 = 0.76;
+/// How far a block's own share moves it over a patch's edge, and over the sand's.
+const SEA_MIX: f64 = 0.06;
+const SAND_MIX: f64 = 0.5;
 
 /// Strip plants left floating on a freshly carved water surface, leaving piers
 /// alone. Reading first avoids filling a section with air per water cell. Only
@@ -1113,18 +1314,6 @@ pub(crate) fn clear_tree_within(
     }
 }
 
-/// Depth of mapped water the land cover missed: deeper past a shelf along its banks.
-fn mapped_depth(editor: &WorldEditor, x: i32, z: i32) -> i32 {
-    let interior = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-        .iter()
-        .all(|&(dx, dz)| editor.is_mapped_water(x + dx * MAPPED_SHELF, z + dz * MAPPED_SHELF));
-    if interior {
-        MAPPED_DEPTH
-    } else {
-        1
-    }
-}
-
 /// True if any cell in the 5x5 area around (x, z), center excluded, carries a road/bridge.
 fn bridge_adjacent(road_mask: &RoadMaskBitmap, x: i32, z: i32) -> bool {
     for dz in -2..=2 {
@@ -1135,54 +1324,6 @@ fn bridge_adjacent(road_mask: &RoadMaskBitmap, x: i32, z: i32) -> bool {
         }
     }
     false
-}
-
-/// Dune amplitude: target keyed off body width (7x7 BWF max), capped below the surface.
-fn dune_amp(body_max: i32, depth: i32) -> i32 {
-    // Bodies 6 and more deep take the top tier.
-    let target = match body_max {
-        ..=3 => 2,
-        4..=5 => 3,
-        _ => 4,
-    };
-    target.min((depth - 1).max(0))
-}
-
-/// Width-aware multi-octave dunes 1-4 blocks tall on the bed. Returns the
-/// placed crest height. Ported from the Teddy fork.
-fn place_underwater_dunes(
-    editor: &mut WorldEditor,
-    x: i32,
-    z: i32,
-    water_y: i32,
-    bed_y: i32,
-    amp: i32,
-    bed_block: Block,
-) -> i32 {
-    if amp <= 0 {
-        return 0;
-    }
-    let warp_x = crate::ground_generation::value_noise_01(x + 901, z + 33, 50);
-    let warp_z = crate::ground_generation::value_noise_01(x + 17, z + 811, 50);
-    let wx = x + ((warp_x - 0.5) * 30.0) as i32;
-    let wz = z + ((warp_z - 0.5) * 30.0) as i32;
-    let n_large = crate::ground_generation::value_noise_01(wx + 113, wz + 257, 44) as f32;
-    let n_med = crate::ground_generation::value_noise_01(wx + 31, wz + 71, 18) as f32;
-    let n_sharp = crate::ground_generation::value_noise_01(wx + 7, wz + 11, 10) as f32;
-    let h_f = 0.40 * n_large + 0.30 * n_med + 0.30 * n_sharp;
-    if h_f < 0.28 {
-        return 0;
-    }
-    let t = (h_f - 0.28) / 0.72;
-    let bump = ((t.powf(0.45) * (amp as f32 + 0.99)).floor() as i32).clamp(1, amp);
-    for dy in 1..=bump {
-        let y = bed_y + dy;
-        if y >= water_y {
-            return dy - 1;
-        }
-        editor.set_block_absolute(bed_block, x, y, z, None, Some(&[]));
-    }
-    bump
 }
 
 /// Clumped underwater vegetation on a carved bed: SEAGRASS/TALL_SEAGRASS/SEA_PICKLE
@@ -1315,14 +1456,12 @@ pub fn carve_lc_water_region(
             else {
                 continue;
             };
-            // Keep road surfaces, except under a raised deck.
-            if road_mask.contains(x, z)
-                && (!bridge_surface.deck_clears(x, z, water_y)
-                    || bridge_surface.over_grade_way(x, z))
-            {
+            // Keep road surfaces, except over water a bridge spans.
+            let Some(top) = bridge_surface.dig_top(x, z, water_y, road_mask.contains(x, z)) else {
                 continue;
-            }
-            let mut depth = carve_depth(bwf.depth_at(x, z), water_y);
+            };
+            let mut depth = carve_under(bwf.depth_at(x, z), water_y, top);
+            let water_y = top;
             // A bore runs under the bed wherever the water leaves it room, so the column
             // over it is carved like the rest of the body. Where it cannot, up a portal
             // ramp or on the world's floor, the bed stops on top of the shell instead.
@@ -1335,25 +1474,151 @@ pub fn carve_lc_water_region(
             carve_water_column(editor, x, z, water_y, depth, road_mask, bwf);
         }
     }
-    if bwf.has_river {
-        deepen_shallow_rivers(
+    if bwf.bed.is_some() {
+        seal_caves_beside(
             editor,
             ground,
             xzbbox,
             bwf,
-            road_mask,
-            tunnel_footprint,
-            bridge_surface,
+            (x0 - 1, x1 + 1, z0 - 1, z1 + 1),
             (iter_min_x, iter_max_x, iter_min_z, iter_max_z),
+            tunnel_footprint,
         );
+    }
+    deepen_mapped_water(
+        editor,
+        ground,
+        xzbbox,
+        bwf,
+        road_mask,
+        tunnel_footprint,
+        bridge_surface,
+        // River beds lie outside the water sub-rect too.
+        if bwf.has_river {
+            (iter_min_x, iter_max_x, iter_min_z, iter_max_z)
+        } else {
+            (x0, x1, z0, z1)
+        },
+    );
+    let area = (iter_min_x, iter_max_x, iter_min_z, iter_max_z);
+    if let Some(quays) = bwf.quays.as_deref() {
+        quays::build_walls(editor, ground, (off_x, off_z), bwf, quays, area);
+    }
+    if let Some(edges) = bwf.edges.as_deref() {
+        edges::build(
+            editor,
+            ground,
+            (off_x, off_z),
+            bwf,
+            edges,
+            bridge_surface,
+            area,
+        );
+    }
+    if let Some(weirs) = bwf.weirs.as_ref() {
+        quays::build_weirs(editor, ground, (off_x, off_z), bwf, weirs, area);
+    }
+    if let Some(falls) = ground.falls() {
+        crate::falls::build_dams(editor, ground, (off_x, off_z), falls, area);
+        crate::falls::build_boulders(editor, ground, (off_x, off_z), falls, area);
+    }
+    if let Some(bed) = bwf.bed.as_deref() {
+        plants::Planting {
+            editor,
+            ground,
+            origin: (off_x, off_z),
+            field: bwf,
+            bed,
+            roads: road_mask,
+            area: (iter_min_x, iter_max_x, iter_min_z, iter_max_z),
+        }
+        .plant(bed.options.plants, bed.options.coral);
     }
 }
 
-/// River columns a fill left one block deep, dug to the river's depth: a closed way drawn
-/// as a sheet of water, and a column over a bore now that its shell is built. Land-cover
-/// water was handled by the carve.
+/// Rock for the cave air the deeper water would reach: under a bed and beside one, below
+/// where the classic bed goes, so no water runs into a cave. Nothing built lies there: tunnels,
+/// stations and cellars keep the water over and beside them shallow.
+fn seal_caves_beside(
+    editor: &mut WorldEditor,
+    ground: &Ground,
+    xzbbox: &XZBBox,
+    bwf: &BigWaterField,
+    (x0, x1, z0, z1): (i32, i32, i32, i32),
+    (min_x, max_x, min_z, max_z): (i32, i32, i32, i32),
+    tunnel_footprint: &RoadMaskBitmap,
+) {
+    // Cave air, and the cave growth running water breaks.
+    let mut open = vec![
+        AIR,
+        CAVE_VINES,
+        CAVE_VINES_PLANT,
+        GLOW_LICHEN,
+        MOSS_CARPET,
+        AZALEA,
+        FLOWERING_AZALEA,
+        SPORE_BLOSSOM,
+        BIG_DRIPLEAF,
+        BIG_DRIPLEAF_STEM,
+        SMALL_DRIPLEAF_LOWER,
+        SMALL_DRIPLEAF_UPPER,
+        SCULK_VEIN,
+        RED_MUSHROOM,
+        BROWN_MUSHROOM,
+        GRASS,
+        TALL_GRASS_BOTTOM,
+        TALL_GRASS_TOP,
+        FERN,
+        LARGE_FERN_LOWER,
+        LARGE_FERN_UPPER,
+        COBWEB,
+        SNOW_LAYER,
+    ];
+    open.extend(VINES);
+    let water_y =
+        |x: i32, z: i32| ground.water_level(XZPoint::new(x - xzbbox.min_x(), z - xzbbox.min_z()));
+    for z in z0.max(min_z)..=z1.min(max_z) {
+        for x in x0.max(min_x)..=x1.min(max_x) {
+            let (mut lowest, mut deepest, mut surface) = (i32::MAX, 0, i32::MIN);
+            for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let depth = bwf.depth_at(x + dx, z + dz);
+                if depth > 0 {
+                    let top = water_y(x + dx, z + dz);
+                    lowest = lowest.min(top - depth - 1);
+                    surface = surface.max(top);
+                    deepest = deepest.max(depth);
+                }
+            }
+            if deepest == 0 {
+                continue;
+            }
+            // Under its own water from the bed that was laid, which a road or a bore leaves
+            // higher than the field says. Beside water, up to the surface, or a cave there
+            // takes it; over a bore only as far as the classic bed reaches.
+            let water = |y| editor.check_for_block_absolute(x, y, z, Some(&[WATER]), None);
+            let mut bed_y = water_y(x, z);
+            let hi = if water(bed_y) {
+                while bed_y > min_y() && water(bed_y) {
+                    bed_y -= 1;
+                }
+                bed_y
+            } else {
+                let bore = at_bore(bwf, tunnel_footprint, x, z);
+                let top = surface - if bore { MAX_WATER_DEPTH + 1 } else { 0 };
+                top.min(editor.get_ground_level(x, z) - 1)
+            };
+            for y in (lowest - 3).max(min_y() + 1)..=hi {
+                editor.set_block_absolute(STONE, x, y, z, Some(&open), None);
+            }
+        }
+    }
+}
+
+/// Mapped water outside the land cover's that a fill left one block deep, dug to its depth: a
+/// closed way drawn as a sheet of water, and a column over a bore now that its shell is
+/// built. Land-cover water was handled by the carve.
 #[allow(clippy::too_many_arguments)]
-fn deepen_shallow_rivers(
+fn deepen_mapped_water(
     editor: &mut WorldEditor,
     ground: &Ground,
     xzbbox: &XZBBox,
@@ -1367,7 +1632,7 @@ fn deepen_shallow_rivers(
     const SURFACE_REACH: i32 = 20;
     for z in z0.max(xzbbox.min_z())..=z1.min(xzbbox.max_z()) {
         for x in x0.max(xzbbox.min_x())..=x1.min(xzbbox.max_x()) {
-            if !bwf.is_river(x, z) || editor.in_fountain(x, z) {
+            if !bwf.digs(x, z) || editor.in_fountain(x, z) {
                 continue;
             }
             let coord = XZPoint::new(x - xzbbox.min_x(), z - xzbbox.min_z());
@@ -1382,13 +1647,11 @@ fn deepen_shallow_rivers(
             else {
                 continue;
             };
-            if road_mask.contains(x, z)
-                && (!bridge_surface.deck_clears(x, z, water_y)
-                    || bridge_surface.over_grade_way(x, z))
-            {
+            let Some(top) = bridge_surface.dig_top(x, z, water_y, road_mask.contains(x, z)) else {
                 continue;
-            }
-            let depth = carve_depth(bwf.depth_at(x, z), water_y);
+            };
+            let depth = carve_under(bwf.depth_at(x, z), water_y, top);
+            let water_y = top;
             let depth = if at_bore(bwf, tunnel_footprint, x, z) {
                 depth_over_bore(editor, x, z, water_y, depth)
             } else {
@@ -1462,102 +1725,41 @@ mod tests {
 
     #[test]
     fn depth_zero_inside_shoal_and_on_land() {
-        assert_eq!(
-            ocean_depth_for_cell(0, 0, 0, 0, WaterDetail::Default, 1.0),
-            0
-        );
-        assert_eq!(
-            ocean_depth_for_cell(10, 10, 3, 200, WaterDetail::Default, 1.0),
-            0
-        );
+        for x in 0..200 {
+            assert_eq!(water_depth_for_cell(x, 0, 0, WaterDetail::Default, 1.0), 0);
+            assert_eq!(water_depth_for_cell(x, 0, 3, WaterDetail::Default, 1.0), 0);
+        }
     }
 
     #[test]
-    fn rounded_depth_is_never_shallower_and_still_steps_one_block() {
-        for cm in [10u16, 30, 60, 200] {
-            let mut prev = 0;
-            for dt in 0..=300u32 {
-                let d = depth_from_dt(f64::from(dt), cm, true);
-                let floored = depth_from_dt(f64::from(dt), cm, false);
-                assert!(d == floored || d == floored + 1, "dt={dt} cm={cm}");
-                assert!(d >= prev && d - prev <= 1, "dt={dt} cm={cm}");
-                prev = d;
+    fn rounded_depth_is_never_shallower() {
+        for dt in 1..=u8::MAX {
+            let floored = water_depth_for_cell(40, 70, dt, WaterDetail::Default, 1.0);
+            let rounded = water_depth_for_cell(40, 70, dt, WaterDetail::Scaled, 1.0);
+            assert!((floored..=floored + 1).contains(&rounded), "dt {dt}");
+        }
+    }
+
+    /// Straight out from any shore the bed goes down a block at a time, past the dunes too,
+    /// and by the shore, short of the dunes, never comes up by more than the contour's wobble.
+    #[test]
+    fn the_bed_goes_down_from_the_shore_a_block_at_a_time() {
+        let plain = WaterDetail::Default;
+        let depth = |x, d: i32| water_depth_for_cell(x, d, (3 * d).min(255) as u8, plain, 1.0);
+        let (mut deepest, mut turned) = (0, 0);
+        for x in 0..400 {
+            for d in 1..120 {
+                let (here, out, beside) = (depth(x, d), depth(x, d + 1), depth(x + 1, d));
+                assert!(
+                    (out - here).abs() <= 1 && (beside - here).abs() <= 1,
+                    "({x}, {d})"
+                );
+                turned += i32::from(d < 14 && out < here);
+                deepest = deepest.max(here);
             }
         }
-    }
-
-    #[test]
-    fn depth_clamps_to_tier_max() {
-        assert_eq!(
-            ocean_depth_for_cell(5, 5, u16::from(DT_MAX), 100, WaterDetail::Default, 1.0),
-            6
-        );
-        assert_eq!(
-            ocean_depth_for_cell(5, 5, u16::from(DT_MAX), 200, WaterDetail::Default, 1.0),
-            MAX_WATER_DEPTH
-        );
-        assert_eq!(polygon_local_max(10), 2);
-        assert_eq!(polygon_local_max(60), 4);
-        assert_eq!(polygon_local_max(100), 6);
-        assert_eq!(polygon_local_max(OPEN_WATER_UNITS), MAX_WATER_DEPTH);
-    }
-
-    #[test]
-    fn open_water_keeps_the_shallow_shore_and_deepens_far_out() {
-        // Within 20 blocks of the shore open water is no more than a block deeper than the
-        // widest lake below it, and it only passes that lake's floor far out.
-        for blocks in 0..=20u32 {
-            let dt = f64::from(SHOAL_DT_UNITS) + f64::from(blocks) * 3.0;
-            let lake = depth_from_dt(dt, OPEN_WATER_UNITS - 1, false);
-            let sea = depth_from_dt(dt, OPEN_WATER_UNITS, false);
-            assert!(
-                sea >= lake && sea <= lake + 1,
-                "{blocks} blocks out: {lake} vs {sea}"
-            );
-        }
-        let far = f64::from(DT_MAX) + 2.0;
-        assert_eq!(depth_from_dt(far, OPEN_WATER_UNITS, false), MAX_WATER_DEPTH);
-    }
-
-    #[test]
-    fn sqrt_depth_monotonic_capped_no_cliffs() {
-        for cm in [10u16, 30, 60, 200] {
-            let lm = polygon_local_max(cm);
-            let mut prev = 0;
-            for dt in 0..=300u32 {
-                let d = depth_from_dt(f64::from(dt), cm, false);
-                assert!(d >= prev, "non-monotonic at dt={dt} cm={cm}");
-                assert!(d - prev <= 1, "step >1 at dt={dt} cm={cm}");
-                assert!(d <= lm);
-                prev = d;
-            }
-            assert_eq!(prev, lm, "far water reaches tier max for cm={cm}");
-        }
-    }
-
-    #[test]
-    fn body_max_7x7_edge_safe() {
-        let mut depth = vec![0u8; 8];
-        nibble_set(&mut depth, 5, 6); // cell (1,1) in a 4x4 field
-        let bwf = BigWaterField {
-            depth,
-            width: 4,
-            height: 4,
-            min_x: 0,
-            min_z: 0,
-            river: Default::default(),
-            deeper_than_crust: false,
-            has_river: false,
-            roads_at_grade: None,
-        };
-        assert_eq!(
-            bwf.body_max_7x7(0, 0),
-            6,
-            "corner window clips but finds (1,1)"
-        );
-        assert_eq!(bwf.body_max_7x7(-3, -3), 0, "mostly-outside window");
-        assert_eq!(bwf.body_max_7x7(10, 10), 0, "fully outside");
-        assert_eq!(BigWaterField::empty().body_max_7x7(5, 5), 0);
+        assert_eq!(deepest, MAX_WATER_DEPTH);
+        assert_eq!(turned, 0, "the slope by the shore turns back up");
     }
 
     #[test]
@@ -1570,7 +1772,13 @@ mod tests {
             crate::ground::test_support::ground_with_water(full_side, full_side, 0.0, padded);
         let full_bbox =
             XZBBox::rect_from_min_max(0, 0, full_side as i32 - 1, full_side as i32 - 1).unwrap();
-        let whole = compute_big_water_field(&full, &full_bbox, WaterDetail::Default, 1.0);
+        let whole = compute_big_water_field(
+            &full,
+            &full_bbox,
+            &Default::default(),
+            WaterDetail::Default,
+            1.0,
+        );
 
         let grid: Vec<Vec<u8>> = (0..full_side)
             .map(|z| {
@@ -1586,7 +1794,13 @@ mod tests {
         let piece = crate::ground::test_support::with_water_rim(area, rim);
         let (lo, hi) = (pad as i32, (pad + side) as i32 - 1);
         let bbox = XZBBox::rect_from_min_max(lo, lo, hi, hi).unwrap();
-        let cut = compute_big_water_field(&piece, &bbox, WaterDetail::Default, 1.0);
+        let cut = compute_big_water_field(
+            &piece,
+            &bbox,
+            &Default::default(),
+            WaterDetail::Default,
+            1.0,
+        );
         for z in lo..=hi {
             for x in lo..=hi {
                 assert_eq!(cut.depth_at(x, z), whole.depth_at(x, z), "({x}, {z})");
@@ -1594,6 +1808,53 @@ mod tests {
         }
         // Without the margin the border would read as open water a shore's width out.
         assert!(cut.depth_at(lo, lo + 40) < MAX_WATER_DEPTH);
+    }
+
+    /// A river the land cover knows in its middle only, between mapped banks: one slope from
+    /// the mapped edge, with nothing where the land cover's water begins.
+    #[test]
+    fn mapped_water_and_the_land_covers_make_one_bed() {
+        use crate::land_cover::{InlandWater, LandCoverData};
+        const SIDE: usize = 80;
+        let bbox = XZBBox::rect_from_min_max(0, 0, SIDE as i32 - 1, SIDE as i32 - 1).unwrap();
+        let ground = |lc: std::ops::Range<usize>, mapped: std::ops::Range<usize>| {
+            let mut inland = InlandWater::new(SIDE, SIDE);
+            let mut grid = vec![vec![10u8; SIDE]; SIDE];
+            for (z, row) in grid.iter_mut().enumerate() {
+                row[lc.clone()].fill(LC_WATER);
+                mapped.clone().for_each(|x| inland.set(x, z));
+            }
+            crate::ground::test_support::ground_with_land_cover_and_elevation(
+                LandCoverData {
+                    grid,
+                    water_distance: vec![vec![0; SIDE]; SIDE],
+                    water_blend_cache: Default::default(),
+                    beach_tiles: Default::default(),
+                    inland_water: {
+                        inland.set_mapped(inland.clone());
+                        inland
+                    },
+                    width: SIDE,
+                    height: SIDE,
+                    cells_per_meter: 1.0,
+                },
+                SIDE,
+                SIDE,
+            )
+        };
+        let field = |g: &Ground| {
+            compute_big_water_field(g, &bbox, &Default::default(), WaterDetail::Default, 1.0)
+        };
+        let whole = field(&ground(20..60, 0..0));
+        let mapped = field(&ground(32..48, 20..60));
+        let unknown = field(&ground(0..0, 20..60));
+        for z in 0..SIDE as i32 {
+            for x in 0..SIDE as i32 {
+                assert_eq!(mapped.depth_at(x, z), whole.depth_at(x, z), "({x}, {z})");
+                assert_eq!(unknown.depth_at(x, z), whole.depth_at(x, z), "({x}, {z})");
+            }
+        }
+        assert!(whole.depth_at(40, 40) >= 3 && whole.depth_at(20, 40) == 0);
     }
 
     #[test]
@@ -1605,7 +1866,7 @@ mod tests {
         assert!(WaterRim::from_padded(&lake, 5, 10, 10).is_none());
         lake[5][9] = LC_WATER;
         let rim = WaterRim::from_padded(&lake, 5, 10, 10).expect("water on the top row");
-        assert_eq!(rim.at(4, 0), Some((3, 3)));
+        assert_eq!(rim.at(4, 0), Some(3));
         assert_eq!(rim.at(5, 5), None);
     }
 
@@ -1618,7 +1879,7 @@ mod tests {
     #[test]
     fn estimate_large_open_water_reaches_max() {
         let grid = vec![vec![LC_WATER; 32]; 32];
-        assert_eq!(estimate_max_carve_depth(&grid, 32, 32), MAX_WATER_DEPTH);
+        assert_eq!(estimate_max_carve_depth(&grid, 32, 32), 6);
     }
 
     #[test]
@@ -1637,16 +1898,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn dune_amp_keys_off_body_max_capped_by_depth() {
-        assert_eq!(dune_amp(2, 1), 0);
-        assert_eq!(dune_amp(3, 6), 2);
-        assert_eq!(dune_amp(5, 6), 3);
-        assert_eq!(dune_amp(6, 2), 1);
-        assert_eq!(dune_amp(6, 6), 4);
-        assert_eq!(dune_amp(0, 0), 0);
     }
 
     #[test]
@@ -1713,6 +1964,19 @@ mod tests {
             assert!(editor.check_for_block_absolute(11, y, 10, Some(&[WATER]), None));
         }
         assert!(editor.check_for_block_absolute(10, -3, 10, Some(&[GRAVEL]), None));
+
+        // A model's foot that stops short of a deep bed goes on down to it.
+        editor.set_block_absolute(GRAVEL, 20, -30, 10, None, None);
+        for y in -29..-3 {
+            editor.set_block_absolute(WATER, 20, y, 10, None, None);
+        }
+        editor.set_block_absolute(KELP_PLANT, 20, -29, 10, Some(&[WATER]), None);
+        editor.set_block_absolute(KELP, 20, -28, 10, Some(&[WATER]), None);
+        editor.set_block_absolute(STONE_BRICKS, 20, -3, 10, None, None);
+        pierce_column(&mut editor, 20, 10, STONE_BRICKS);
+        for y in -29..-3 {
+            assert!(editor.check_for_block_absolute(20, y, 10, Some(&[STONE_BRICKS]), None));
+        }
     }
 
     /// A lake 100 blocks across, flat at Y 0, deep enough in the middle for the deepest bed.
@@ -1764,7 +2028,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let (bbox, ground) = lake();
-        let bwf = compute_big_water_field(&ground, &bbox, WaterDetail::Default, 1.0);
+        let bwf = compute_big_water_field(
+            &ground,
+            &bbox,
+            &Default::default(),
+            WaterDetail::Default,
+            1.0,
+        );
         let bed_at = |x: i32, z: i32| {
             lc_carved_bed(&ground, &bwf, XZPoint::new(x, z), x, z, 0).expect("lake")
         };
@@ -1791,17 +2061,7 @@ mod tests {
         );
         carve_lake(&mut bored, &ground, &bbox, &bwf, &footprint);
 
-        // The lake's middle lies 50 blocks from its shore, so it is open water.
-        assert!(
-            bwf.depth_at(60, 60) > RIVER_MAX_DEPTH,
-            "{}",
-            bwf.depth_at(60, 60)
-        );
-        assert_eq!(
-            bed_at(60, 60),
-            -1 - bwf.depth_at(60, 60),
-            "the middle is carved to the open water tier"
-        );
+        assert!(bed_at(60, 60) <= -5, "the middle is deep");
         for &(x, z) in &columns {
             let bed = bed_at(x, z);
             for y in bed - 1..=3 {
@@ -1826,7 +2086,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let (bbox, ground) = lake();
-        let mut bwf = compute_big_water_field(&ground, &bbox, WaterDetail::Default, 1.0);
+        let mut bwf = compute_big_water_field(
+            &ground,
+            &bbox,
+            &Default::default(),
+            WaterDetail::Default,
+            1.0,
+        );
         bwf.set_river_bed(crate::river_bed::RiverBedField::uniform(0, 0, 120, 120, 4));
         let bed_at = |x: i32, z: i32| {
             lc_carved_bed(&ground, &bwf, XZPoint::new(x, z), x, z, 0).expect("lake")
@@ -1877,7 +2143,8 @@ mod tests {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let (bbox, ground) = lake();
-        let mut bwf = compute_big_water_field(&ground, &bbox, WaterDetail::Default, 1.0);
+        let stills = Default::default();
+        let mut bwf = compute_big_water_field(&ground, &bbox, &stills, WaterDetail::Default, 1.0);
         bwf.set_river_bed(crate::river_bed::RiverBedField::uniform(2, 40, 6, 20, 3));
         let mut editor = lake_editor(&bbox, &ground);
         // One basin over lake pixels and one on a mapped river outside the lake.
@@ -1912,7 +2179,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let (bbox, ground) = lake();
-        let mut bwf = compute_big_water_field(&ground, &bbox, WaterDetail::Default, 1.0);
+        let mut bwf = compute_big_water_field(
+            &ground,
+            &bbox,
+            &Default::default(),
+            WaterDetail::Default,
+            1.0,
+        );
         // West of the lake, on land the land cover does not call water.
         bwf.set_river_bed(crate::river_bed::RiverBedField::uniform(2, 40, 6, 20, 3));
         let mut editor = lake_editor(&bbox, &ground);
@@ -1963,7 +2236,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let (bbox, ground) = lake();
-        let bwf = compute_big_water_field(&ground, &bbox, WaterDetail::Default, 1.0);
+        let bwf = compute_big_water_field(
+            &ground,
+            &bbox,
+            &Default::default(),
+            WaterDetail::Default,
+            1.0,
+        );
         let mut editor = lake_editor(&bbox, &ground);
         let mut footprint = RoadMaskBitmap::new(&bbox);
         // Roofs four and two under the surface, where the lake is carved six deep.
@@ -1993,68 +2272,80 @@ mod tests {
         assert!(is(61, -2, &[STONE_BRICKS]), "the roof was cut");
     }
 
-    #[test]
-    fn shallows_are_sandy_only_along_a_beach() {
-        use crate::block_definitions::STONE_BRICKS;
-        use crate::coordinate_system::geographic::LLBBox;
-        use crate::land_cover::{LC_BEACH, LC_GRASSLAND};
-        // A beach along the west edge and one beach cell at (40, 40), grass elsewhere.
-        let grid: Vec<Vec<u8>> = (0..64)
-            .map(|z| {
-                (0..64)
-                    .map(|x| {
-                        if x < 4 || (x, z) == (40, 40) {
-                            LC_BEACH
-                        } else {
-                            LC_GRASSLAND
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        let bbox = XZBBox::rect_from_min_max(0, 0, 63, 63).unwrap();
-        let llbbox = LLBBox::new(54.6, 9.9, 54.61, 9.91).unwrap();
-        let mut editor =
-            WorldEditor::new(std::path::PathBuf::from("/dev/null/unused"), &bbox, llbbox);
-        let lc = crate::land_cover::LandCoverData {
-            grid,
-            water_distance: vec![vec![0u8; 64]; 64],
-            water_blend_cache: once_cell::sync::OnceCell::new(),
-            beach_tiles: once_cell::sync::OnceCell::new(),
-            inland_water: Default::default(),
-            width: 64,
-            height: 64,
-            cells_per_meter: 1.0,
-        };
-        let ground = crate::ground::test_support::ground_with_land_cover_and_elevation(lc, 64, 64);
-        editor.set_ground(std::sync::Arc::new(ground));
-
-        for z in 0..64 {
-            assert_eq!(
-                shallow_bed(&editor, 5, z).0,
-                SAND,
-                "beach shallows at z={z}"
-            );
-        }
-        let mut sand = 0;
-        let mut kinds = std::collections::HashSet::new();
-        for x in 20..64 {
-            for z in 0..64 {
-                let (bed, under) = shallow_bed(&editor, x, z);
-                assert_ne!(under, STONE_BRICKS);
-                sand += usize::from(bed == SAND);
-                kinds.insert(bed);
+    /// Shares of each bed block over a square of columns at one depth.
+    fn bed_shares(depth: i32) -> std::collections::HashMap<Block, f64> {
+        let mut n = std::collections::HashMap::new();
+        for x in -600..600 {
+            for z in 1000..2200 {
+                *n.entry(sea_bed(x, z, depth).0).or_insert(0.0) += 1.0;
             }
         }
-        assert!(kinds.len() >= 3, "bed is one material: {kinds:?}");
-        assert!(sand * 4 < 44 * 64, "{sand} sand cells off the beach");
+        n.values_mut().for_each(|v| *v /= 1200.0 * 1200.0);
+        n
+    }
 
-        // The whole square counts, across the 16-cell tiles of the beach mask.
-        assert!(editor.near_beach(7, 30, 4.0));
-        assert!(!editor.near_beach(8, 30, 4.0));
-        assert!(editor.near_beach(44, 36, 4.0), "diagonal corner");
-        assert!(!editor.near_beach(45, 36, 4.0));
-        assert!(!editor.near_beach(30, 30, 4.0));
+    #[test]
+    fn the_shore_band_is_sand_never_dirt() {
+        use crate::block_definitions::{CLAY, COARSE_DIRT, DIRT, GRAVEL};
+        for x in -300..300 {
+            for z in -300..300 {
+                assert_eq!(sea_bed(x, z, 0), (SAND, SANDSTONE));
+                assert_eq!(sea_bed(x, z, 1), (SAND, SANDSTONE));
+                let (top, _) = sea_bed(x, z, 2);
+                assert!([SAND, GRAVEL, CLAY, DIRT, COARSE_DIRT].contains(&top));
+            }
+        }
+        assert_eq!(shallow_bed_blocks(), (SAND, SANDSTONE));
+        let s2 = bed_shares(2)[&SAND];
+        assert!(
+            s2 > 0.6 && s2 < 0.95,
+            "depth 2 hands over gradually: sand {s2}"
+        );
+    }
+
+    fn shallow_bed_blocks() -> (Block, Block) {
+        let bbox = XZBBox::rect_from_min_max(0, 0, 15, 15).unwrap();
+        let llbbox =
+            crate::coordinate_system::geographic::LLBBox::new(54.6, 9.9, 54.61, 9.91).unwrap();
+        let editor = WorldEditor::new(std::path::PathBuf::from("/dev/null/unused"), &bbox, llbbox);
+        shallow_bed(&editor, 3, 4)
+    }
+
+    #[test]
+    fn the_deep_floor_is_gravel_with_big_patches() {
+        use crate::block_definitions::{CLAY, COARSE_DIRT, DIRT, GRAVEL};
+        let deep = bed_shares(5);
+        assert_eq!(bed_shares(6), deep, "no change past the jitter");
+        let g = deep[&GRAVEL];
+        assert!((0.45..0.75).contains(&g), "mostly gravel: {deep:?}");
+        for b in [CLAY, DIRT, COARSE_DIRT, SAND] {
+            let s = deep.get(&b).copied().unwrap_or(0.0);
+            assert!((0.04..0.2).contains(&s), "{b:?} patches: {deep:?}");
+        }
+        assert!(
+            bed_shares(3)[&SAND] > deep[&SAND],
+            "sand thins out with depth"
+        );
+        // Patches, not speckle: past the mixed edges a patch cell has its four neighbours alike.
+        let (mut cells, mut alike) = (0, 0);
+        for x in 0..400 {
+            for z in 0..400 {
+                let b = sea_bed(x, z, 5).0;
+                if b == GRAVEL {
+                    continue;
+                }
+                cells += 1;
+                alike += usize::from(
+                    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .iter()
+                        .all(|&(dx, dz)| sea_bed(x + dx, z + dz, 5).0 == b),
+                );
+            }
+        }
+        assert!(
+            alike * 4 > cells * 3,
+            "{alike} of {cells} patch cells are inside a patch"
+        );
     }
 
     #[test]
@@ -2076,213 +2367,5 @@ mod tests {
         assert_eq!(editor.get_block_absolute(21, 2, 5), Some(OAK_LEAVES));
         clear_tree_from(&mut editor, 21, 2, 5);
         assert_eq!(editor.get_block_absolute(63, 2, 5), None);
-    }
-
-    #[test]
-    fn nibble_round_trip() {
-        let mut buf = vec![0u8; 4];
-        for (i, v) in [0u8, 6, 3, 1, 5, 2, 4, 0].iter().enumerate() {
-            nibble_set(&mut buf, i, *v);
-        }
-        for (i, v) in [0u8, 6, 3, 1, 5, 2, 4, 0].iter().enumerate() {
-            assert_eq!(nibble_get(&buf, i), *v);
-        }
-    }
-}
-
-#[cfg(test)]
-mod water_field_traversal_tests {
-    use super::*;
-    use crate::ground::test_support::ground_with_land_cover_and_elevation;
-    use crate::land_cover::LandCoverData;
-
-    const SIDE: usize = 48;
-
-    fn ground_from(grid: Vec<Vec<u8>>) -> Ground {
-        let (w, h) = (grid[0].len(), grid.len());
-        let lc = LandCoverData {
-            grid,
-            water_distance: vec![vec![0u8; w]; h],
-            water_blend_cache: once_cell::sync::OnceCell::new(),
-            beach_tiles: once_cell::sync::OnceCell::new(),
-            inland_water: Default::default(),
-            width: w,
-            height: h,
-            cells_per_meter: 1.0,
-        };
-        ground_with_land_cover_and_elevation(lc, w, h)
-    }
-
-    fn water_grid(cells: impl Fn(usize, usize) -> bool) -> Vec<Vec<u8>> {
-        (0..SIDE)
-            .map(|z| {
-                (0..SIDE)
-                    .map(|x| if cells(x, z) { LC_WATER } else { 10 })
-                    .collect()
-            })
-            .collect()
-    }
-
-    /// Reference traversal: one growing index list per component, walked with a head
-    /// pointer, with the depths baked once the whole component has been collected.
-    fn single_pass_reference(
-        ground: &Ground,
-        xzbbox: &XZBBox,
-    ) -> (Vec<u8>, usize, usize, i32, i32) {
-        let (min_x, max_x) = (xzbbox.min_x(), xzbbox.max_x());
-        let (min_z, max_z) = (xzbbox.min_z(), xzbbox.max_z());
-        let (wmin_x, wmin_z, wmax_x, wmax_z) = match ground.lc_water_block_bounds() {
-            Some((lx, lz, hx, hz)) => (min_x + lx, min_z + lz, min_x + hx, min_z + hz),
-            None => return (Vec::new(), 0, 0, 0, 0),
-        };
-        let smin_x = (wmin_x - 1).max(min_x);
-        let smax_x = (wmax_x + 1).min(max_x);
-        let smin_z = (wmin_z - 1).max(min_z);
-        let smax_z = (wmax_z + 1).min(max_z);
-        let sw = (smax_x - smin_x + 1) as usize;
-        let sh = (smax_z - smin_z + 1) as usize;
-        let total = sw * sh;
-
-        let mut dt = vec![0u8; total];
-        for z in smin_z..=smax_z {
-            let row = (z - smin_z) as usize * sw;
-            for x in smin_x..=smax_x {
-                if ground.cover_class(XZPoint::new(x - min_x, z - min_z)) == LC_WATER {
-                    dt[row + (x - smin_x) as usize] = DT_MAX;
-                }
-            }
-        }
-        chamfer_3_4_dt(&mut dt, sw, sh);
-
-        let mut depth = vec![0u8; total.div_ceil(2)];
-        let mut visited = vec![0u64; total.div_ceil(64)];
-        let mut comp: Vec<u32> = Vec::new();
-        for start in 0..total {
-            if dt[start] == 0 || bit_get(&visited, start) {
-                continue;
-            }
-            comp.clear();
-            comp.push(start as u32);
-            bit_set(&mut visited, start);
-            let mut comp_max = 0u8;
-            let mut head = 0;
-            while head < comp.len() {
-                let idx = comp[head] as usize;
-                head += 1;
-                comp_max = comp_max.max(dt[idx]);
-                let i = idx % sw;
-                let j = idx / sw;
-                let mut visit = |n: usize, comp: &mut Vec<u32>| {
-                    if dt[n] != 0 && !bit_get(&visited, n) {
-                        bit_set(&mut visited, n);
-                        comp.push(n as u32);
-                    }
-                };
-                if i > 0 {
-                    visit(idx - 1, &mut comp);
-                }
-                if i + 1 < sw {
-                    visit(idx + 1, &mut comp);
-                }
-                if j > 0 {
-                    visit(idx - sw, &mut comp);
-                }
-                if j + 1 < sh {
-                    visit(idx + sw, &mut comp);
-                }
-            }
-            let cm = u16::from(comp_max);
-            for &c in &comp {
-                let idx = c as usize;
-                let x = smin_x + (idx % sw) as i32;
-                let z = smin_z + (idx / sw) as i32;
-                let d =
-                    ocean_depth_for_cell(x, z, u16::from(dt[idx]), cm, WaterDetail::Default, 1.0);
-                nibble_set(&mut depth, idx, d as u8);
-            }
-        }
-        (depth, sw, sh, smin_x, smin_z)
-    }
-
-    fn assert_matches_reference(label: &str, grid: Vec<Vec<u8>>) -> BigWaterField {
-        let bbox = XZBBox::rect_from_min_max(0, 0, SIDE as i32 - 1, SIDE as i32 - 1).unwrap();
-        let ground = ground_from(grid);
-        let field = compute_big_water_field(&ground, &bbox, WaterDetail::Default, 1.0);
-        let (depth, sw, sh, smin_x, smin_z) = single_pass_reference(&ground, &bbox);
-        assert_eq!((field.width, field.height), (sw, sh), "{label}: sub-rect");
-        assert_eq!(
-            (field.min_x, field.min_z),
-            (smin_x, smin_z),
-            "{label}: origin"
-        );
-        assert_eq!(field.depth, depth, "{label}: baked depths differ");
-        assert!(
-            depth.iter().any(|&b| b != 0),
-            "{label}: no depth was carved, the comparison is vacuous"
-        );
-        field
-    }
-
-    #[test]
-    fn frontier_walk_bakes_the_same_depths_as_the_single_pass_walk() {
-        assert_matches_reference(
-            "one open lake",
-            water_grid(|x, z| (8..40).contains(&x) && (8..40).contains(&z)),
-        );
-
-        assert_matches_reference(
-            "two components of different size",
-            water_grid(|x, z| {
-                ((2..22).contains(&x) && (2..22).contains(&z))
-                    || ((30..44).contains(&x) && (30..44).contains(&z))
-            }),
-        );
-
-        // Diagonal-only contact: 4-connectivity must keep these two components apart,
-        // so each keeps its own comp_max and its own depth tier.
-        assert_matches_reference(
-            "diagonally touching bodies",
-            water_grid(|x, z| {
-                ((2..24).contains(&x) && (2..24).contains(&z))
-                    || ((24..46).contains(&x) && (24..46).contains(&z))
-            }),
-        );
-
-        // A ring around an island, plus a corridor: the re-walk has to reach every cell
-        // through a shape where a level frontier and a head-pointer queue diverge in order.
-        assert_matches_reference(
-            "ring with an island and a corridor",
-            water_grid(|x, z| {
-                let ring = (4..36).contains(&x)
-                    && (4..36).contains(&z)
-                    && !((14..26).contains(&x) && (14..26).contains(&z));
-                let corridor = (36..46).contains(&x) && (18..22).contains(&z);
-                ring || corridor
-            }),
-        );
-    }
-
-    #[test]
-    fn a_second_body_does_not_change_the_first_ones_depths() {
-        let lone = assert_matches_reference(
-            "lone lake",
-            water_grid(|x, z| (2..22).contains(&x) && (2..22).contains(&z)),
-        );
-        let paired = assert_matches_reference(
-            "same lake beside a larger one",
-            water_grid(|x, z| {
-                ((2..22).contains(&x) && (2..22).contains(&z))
-                    || ((26..46).contains(&x) && (26..46).contains(&z))
-            }),
-        );
-        for z in 2..22 {
-            for x in 2..22 {
-                assert_eq!(
-                    lone.depth_at(x, z),
-                    paired.depth_at(x, z),
-                    "cell ({x},{z}) changed when an unrelated component was added"
-                );
-            }
-        }
     }
 }

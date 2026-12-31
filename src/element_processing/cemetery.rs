@@ -29,7 +29,7 @@ pub fn claims(tags: &HashMap<String, String>) -> bool {
     is_cemetery(tags) || is_sector(tags)
 }
 
-fn is_cemetery(tags: &HashMap<String, String>) -> bool {
+pub(crate) fn is_cemetery(tags: &HashMap<String, String>) -> bool {
     tags.get("landuse").map(String::as_str) == Some("cemetery")
         || tags.get("amenity").map(String::as_str) == Some("grave_yard")
 }
@@ -82,6 +82,7 @@ pub fn prepare(elements: &mut [ProcessedElement], region: SignRegion) {
         SignRegion::NorthAmerica
         | SignRegion::Canada
         | SignRegion::Oceania
+        | SignRegion::Ireland
         | SignRegion::UkIreland => "lawn",
         _ => "beds",
     };
@@ -216,6 +217,7 @@ pub fn cemetery_area(
         let path = matches!(&plan, Some(Plan::Beds(b)) if b.on_path(x, z));
         let ground = if path { GRAVEL } else { GRASS_BLOCK };
         editor.set_block(ground, x, 0, z, None, None);
+        editor.mark_ground(crate::world_editor::GroundMark::Clean, x, z);
     }
 
     match &plan {
@@ -241,12 +243,12 @@ pub fn cemetery_area(
         let on_grid = x.rem_euclid(3) == 0 && z.rem_euclid(3) == 0;
         if on_grid && roll < 30 {
             if editor.land_cover_backs_trees(x, z) && clear_around(editor, x, z) {
-                Tree::create(
-                    editor,
-                    (x, 1, z),
-                    Some(building_footprints),
-                    Some(bridge_surface),
-                );
+                let at = (x, 1, z);
+                let (footprints, bridges) = (Some(building_footprints), Some(bridge_surface));
+                match crate::nature_region::trees::of_graveyard(editor, x, z) {
+                    Some(tree) => Tree::create_planted(editor, at, &tree, footprints, bridges),
+                    None => Tree::create(editor, at, footprints, bridges),
+                }
             }
         } else if style != Style::War && (30..34).contains(&roll) && clear_around(editor, x, z) {
             place_bush(editor, x, z, BushKind::Garden);

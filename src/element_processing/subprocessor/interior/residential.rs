@@ -10,7 +10,7 @@ fn chest_gate(x: i32, z: i32, floor_y: i32, salt: u32, modulus: u32) -> bool {
     let h = (x as u32).wrapping_mul(0x9E37_79B1)
         ^ (z as u32).wrapping_mul(0x85EB_CA77)
         ^ (floor_y as u32).wrapping_mul(0xC2B2_AE35)
-        ^ salt;
+        ^ crate::deterministic_rng::seeded_v2(u64::from(salt)) as u32;
     h.is_multiple_of(modulus)
 }
 

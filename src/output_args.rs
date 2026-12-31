@@ -52,14 +52,11 @@ pub fn validate(args: &Args) -> Result<(), String> {
         if !args.java() {
             return Err("--region-format blinear applies to Java worlds only.".to_string());
         }
-        // One World merges into existing .mca files and nothing reads B_Linear back; the LOD
-        // builders and the map preview read the Anvil regions.
-        if args.one_world {
-            return Err("--region-format blinear does not combine with --one-world.".to_string());
-        }
-        if args.voxy_lod || args.dh_lod {
+        // The LOD builders and the redraws read the Anvil regions.
+        if args.voxy_lod || args.dh_lod || args.redraws_only() {
             return Err(
-                "--region-format blinear does not combine with --voxy-lod or --dh-lod.".to_string(),
+                "--region-format blinear does not combine with --voxy-lod, --dh-lod or the redraws."
+                    .to_string(),
             );
         }
     }

@@ -123,7 +123,7 @@ struct Site {
     levels: Option<f64>,
 }
 
-fn rings(element: &ProcessedElement) -> Vec<&[ProcessedNode]> {
+pub(super) fn rings(element: &ProcessedElement) -> Vec<&[ProcessedNode]> {
     match element {
         ProcessedElement::Way(w) => vec![w.nodes.as_slice()],
         ProcessedElement::Relation(r) => r
@@ -136,7 +136,7 @@ fn rings(element: &ProcessedElement) -> Vec<&[ProcessedNode]> {
     }
 }
 
-fn mapped_levels(tags: &HashMap<String, String>) -> Option<f64> {
+pub(super) fn mapped_levels(tags: &HashMap<String, String>) -> Option<f64> {
     tags.get("building:levels")
         .and_then(|l| l.trim().parse::<f64>().ok())
         .filter(|l| l.is_finite() && *l >= 1.0)
@@ -254,7 +254,10 @@ pub fn mark(elements: &mut [ProcessedElement], scale: f64, pieces: bool) {
         };
         let n = ring.len() as f64;
         let landmark = landmark_neighbour(tags) || lifted_off_the_ground(tags);
-        let levels = mapped_levels(tags).filter(|_| !landmark);
+        // Heights from the tiles are mostly the tall ones: they would raise the rest.
+        let ours = tags.get("arnis:height_source").map(String::as_str);
+        let levels =
+            mapped_levels(tags).filter(|_| !landmark && ours != Some(crate::open_heights::SOURCE));
         let site = Site {
             element,
             kind: Kind::of(tags),

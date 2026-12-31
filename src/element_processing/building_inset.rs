@@ -119,7 +119,7 @@ fn free_edges_by(
 
 /// The ring with edge `i` (`nodes[i]` to `nodes[i + 1]`) moved in `depths[i]`
 /// blocks, corners mitred; None where it is open, degenerate or too sharp.
-fn inset_ring_by(nodes: &[ProcessedNode], depths: &[i32]) -> Option<Vec<ProcessedNode>> {
+pub(crate) fn inset_ring_by(nodes: &[ProcessedNode], depths: &[i32]) -> Option<Vec<ProcessedNode>> {
     let n = nodes.len().checked_sub(1)?;
     if n < 3 || depths.len() != n {
         return None;

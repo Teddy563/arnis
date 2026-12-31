@@ -265,7 +265,7 @@ pub(crate) fn mix(mut h: u64) -> u64 {
 
 /// A hash of an element and a lattice point, for per-plot choices every tile agrees on.
 pub(crate) fn cell_hash(id: u64, i: i64, j: i64) -> u64 {
-    mix(id ^ mix((i as u64) ^ mix(j as u64 ^ 0x51ED)))
+    mix(crate::deterministic_rng::seeded_v2(id) ^ mix((i as u64) ^ mix(j as u64 ^ 0x51ED)))
 }
 
 #[cfg(test)]

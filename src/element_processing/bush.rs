@@ -211,6 +211,8 @@ fn species_at(editor: &WorldEditor, x: i32, z: i32, kind: BushKind) -> Block {
         )
     };
     let species = pick(weights, roll);
+    let garden = kind == BushKind::Garden;
+    let species = crate::nature_region::plants::bush(editor, x, z, garden, roll >> 8, species);
     // Gardens favour azalea for its flowers.
     if kind == BushKind::Garden && species != AZALEA_LEAVES && (own >> 40).is_multiple_of(5) {
         AZALEA_LEAVES

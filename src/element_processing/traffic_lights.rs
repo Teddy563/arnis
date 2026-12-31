@@ -2,9 +2,13 @@
 //! cycle their lamps. The tags written here are the contract with
 //! `assets/minecraft/datapack_extras/data/arnis/function/traffic`.
 
-use crate::block_definitions::{COBBLESTONE_WALL, IRON_BARS};
+use crate::block_definitions::{
+    BLACK_CONCRETE, COBBLESTONE_WALL, IRON_BARS, LIME_CONCRETE, RED_CONCRETE, YELLOW_CONCRETE,
+};
 use crate::element_processing::cars::drivable;
+use crate::element_processing::connected_blocks::{connected_iron_bars, four_connected_line};
 use crate::element_processing::highways::{highway_block_range, is_walkway};
+use crate::element_processing::level_crossings::cardinal;
 use crate::element_processing::road_markings::oneway_sign;
 use crate::floodfill_cache::RoadMaskBitmap;
 use crate::osm_parser::{ProcessedElement, ProcessedNode, ProcessedWay};
@@ -34,6 +38,9 @@ const BIKE_SCALE: f64 = 0.62;
 const MAST_Y: i32 = 7;
 /// Roads this wide get a mast arm with a second head over the lanes.
 const MAST_HALF: i32 = 3;
+/// The same with the regional style: two lanes each way, where a head at the kerb is out of
+/// sight of the inner one.
+const STYLED_MAST_HALF: i32 = 5;
 
 /// East-west roads are group a, north-south ones group b; the two take turns.
 pub(crate) fn group_of(dir: (f64, f64)) -> char {
@@ -444,6 +451,8 @@ struct Pole {
     heads: Vec<Head>,
     /// The arm's last cell and the head hanging under it.
     mast: Option<((i32, i32), Head)>,
+    /// Half the width of the road the mast reaches over.
+    mast_half: i32,
 }
 
 /// Every pole and head, planned once for the whole area.
@@ -458,6 +467,8 @@ pub struct SignalIndex {
     /// The extras' data pack cycles the heads. Without it they are built from vanilla
     /// blocks, frozen in their first state.
     cycling: bool,
+    /// The world takes no entities: poles and heads are whole blocks.
+    pub plain: bool,
 }
 
 /// Two heads facing one way this close together are one head mapped twice, as a junction
@@ -511,6 +522,8 @@ struct Plan<'r> {
 pub(crate) struct Ground<'r> {
     pub stands: &'r (dyn Fn(i32, i32) -> bool + Sync),
     pub lane: &'r (dyn Fn(i32, i32) -> bool + Sync),
+    /// The walls the posts keep a block off, with the regional style.
+    pub walls: Option<&'r (dyn Fn(i32, i32) -> bool + Sync)>,
 }
 
 impl Ground<'static> {
@@ -519,9 +532,13 @@ impl Ground<'static> {
         Ground {
             stands: &|_, _| true,
             lane: &|_, _| false,
+            walls: None,
         }
     }
 }
+
+/// How far a pole moves along the pavement to get a block off a wall.
+const OFF_WALL_REACH: i32 = 3;
 
 impl Plan<'_> {
     fn node(&mut self, id: u64, node: &SignalNode) {
@@ -530,7 +547,10 @@ impl Plan<'_> {
             if !arm.inbound {
                 continue;
             }
-            let side = kerb_side((-arm.dir.0, -arm.dir.1), self.drives_on_left);
+            let side = kerb_side(
+                (-arm.dir.0, -arm.dir.1),
+                left_at(node.x, node.z, self.drives_on_left),
+            );
             // At a junction the head stands back behind the crossing road.
             let back = if junction {
                 node.arms
@@ -578,6 +598,7 @@ impl Plan<'_> {
                 let lane = if both_ways { arm.half / 2 } else { 0 };
                 let end = mast_end(origin, (px, pz), own.map(|k| k.2), side, lane);
                 self.poles[pole].mast = Some((end, head));
+                self.poles[pole].mast_half = arm.half;
                 self.poles[pole].top = MAST_Y;
             }
         }
@@ -646,6 +667,54 @@ impl Plan<'_> {
         }
     }
 
+    /// Moves the poles right against a wall to the nearest pavement a block off it, and takes
+    /// the heads from those that have none.
+    fn keep_off_walls(&mut self) {
+        let Some(wall) = self.ground.walls else {
+            return;
+        };
+        let against = |x: i32, z: i32| {
+            [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|&(dx, dz)| wall(x + dx, z + dz))
+        };
+        for i in 0..self.poles.len() {
+            let (px, pz) = (self.poles[i].x, self.poles[i].z);
+            if !wall(px, pz) && !against(px, pz) {
+                continue;
+            }
+            let r = OFF_WALL_REACH;
+            let spot = (-r..=r)
+                .flat_map(|dx| (-r..=r).map(move |dz| (dx, dz)))
+                .filter(|&(dx, dz)| {
+                    let (x, z) = (px + dx, pz + dz);
+                    (self.ground.stands)(x, z)
+                        && !wall(x, z)
+                        && !(self.ground.lane)(x, z)
+                        && (!self.road_mask.contains(x, z) || self.paths.contains(x, z))
+                        && !against(x, z)
+                        && self.walkways.clear(x, z)
+                        && !self
+                            .poles
+                            .iter()
+                            .enumerate()
+                            .any(|(j, p)| j != i && (p.x - x).abs().max((p.z - z).abs()) <= 1)
+                })
+                .min_by_key(|&(dx, dz)| (dx * dx + dz * dz, dx, dz));
+            let pole = &mut self.poles[i];
+            if let Some((dx, dz)) = spot {
+                (pole.x, pole.z) = (px + dx, pz + dz);
+            } else {
+                pole.heads.clear();
+                pole.mast = None;
+            }
+        }
+        self.grid = PoleGrid::default();
+        for (i, p) in self.poles.iter().enumerate() {
+            self.grid.insert(p.x, p.z, i);
+        }
+    }
+
     /// Whether a head of this kind already faces this way nearby.
     fn covered(&self, x: i32, z: i32, head: Head) -> bool {
         self.grid.near(x, z, COVER).into_iter().any(|i| {
@@ -674,6 +743,7 @@ impl Plan<'_> {
             top: 4,
             heads: Vec::new(),
             mast: None,
+            mast_half: 0,
         });
         self.by_node
             .entry(owner)
@@ -732,12 +802,14 @@ impl SignalIndex {
         for id in &ids {
             plan.node(*id, &nodes[id]);
         }
+        plan.keep_off_walls();
         Self {
             poles: plan.poles,
             grid: plan.grid,
             by_node: plan.by_node,
             handled: plan.handled,
             cycling,
+            plain: false,
         }
     }
 
@@ -781,6 +853,10 @@ impl SignalIndex {
         for &i in poles {
             let pole = &self.poles[i];
             let base = base_y(editor, pole.x, pole.z, 1);
+            if self.plain {
+                plain_pole(editor, pole, base, base_y);
+                continue;
+            }
             let mut builder = Builder {
                 editor,
                 seed_base: i as i64 * 1_000,
@@ -818,6 +894,110 @@ impl SignalIndex {
         }
         self.handled.contains(&node.id)
     }
+}
+
+/// A pole and its heads from whole blocks. A car head is red over yellow over green on a
+/// post three blocks up, a walkers' one red over green, and both show their colour on every
+/// side, so a black column behind a car head makes the back of its housing. Bike heads are
+/// left out: at this size they only clutter.
+///
+/// With the regional style they come near the height of real ones: the top is five blocks up
+/// for cars and three for walkers, and there is no housing behind a head.
+fn plain_pole(
+    editor: &mut WorldEditor,
+    pole: &Pole,
+    base: i32,
+    base_y: &dyn Fn(&WorldEditor, i32, i32, i32) -> i32,
+) {
+    let slim = editor.streets().is_some();
+    let lamps = [LIME_CONCRETE, YELLOW_CONCRETE, RED_CONCRETE];
+    let cars: Vec<&Head> = pole.heads.iter().filter(|h| h.kind == Kind::Car).collect();
+    let walkers = pole.heads.iter().any(|h| h.kind == Kind::Pedestrian);
+    if cars.is_empty() && !walkers {
+        return;
+    }
+    let (x, z) = (pole.x, pole.z);
+    let set = |editor: &mut WorldEditor, block, x, y, z| {
+        editor.set_block_absolute(block, x, y, z, None, None);
+    };
+    // The black cell behind a head, away from the traffic it faces.
+    let back = |editor: &mut WorldEditor, facing, x: i32, z: i32, foot: i32| {
+        if slim {
+            return;
+        }
+        let (_, (fx, fz)) = cardinal(facing);
+        for y in foot..foot + 3 {
+            set(editor, BLACK_CONCRETE, x - fx, y, z - fz);
+        }
+    };
+    set(editor, COBBLESTONE_WALL, x, base + 1, z);
+    if cars.is_empty() {
+        let foot = if slim { base + 2 } else { base + 3 };
+        for y in base + 2..foot {
+            set(editor, IRON_BARS, x, y, z);
+        }
+        set(editor, LIME_CONCRETE, x, foot, z);
+        set(editor, RED_CONCRETE, x, foot + 1, z);
+        return;
+    }
+    // Heads facing two ways share the column, which then has no back.
+    let one_way = cars
+        .iter()
+        .all(|h| cardinal(h.facing).0 == cardinal(cars[0].facing).0);
+    // Where the road stops short of its kerb the post is on the lanes' edge: the head, one
+    // block higher, stays over the vehicles.
+    let lift = i32::from(editor.on_carriageway(x, z));
+    let foot = base + if slim { 3 } else { 4 } + lift;
+    for y in base + 2..foot {
+        set(editor, IRON_BARS, x, y, z);
+    }
+    for (y, block) in (foot..).zip(lamps) {
+        set(editor, block, x, y, z);
+    }
+    let (_, (fx, fz)) = cardinal(cars[0].facing);
+    if one_way && !editor.on_carriageway(x - fx, z - fz) {
+        back(editor, cars[0].facing, x, z, foot);
+    }
+
+    let wide = !slim || pole.mast_half >= STYLED_MAST_HALF;
+    let Some((end, head)) = pole.mast.filter(|(_, h)| wide && h.kind == Kind::Car) else {
+        return;
+    };
+    // The head hangs under the arm, five blocks clear of the road below it.
+    let under = base_y(editor, end.0, end.1, 1);
+    let arm_y = base.max(under) + 8;
+    for y in foot + 3..=arm_y {
+        set(editor, IRON_BARS, x, y, z);
+    }
+    let arm = four_connected_line(
+        &crate::bresenham::bresenham_line(x, 0, z, end.0, 0, end.1)
+            .into_iter()
+            .map(|(x, _, z)| (x, z))
+            .collect::<Vec<_>>(),
+    );
+    let cells: FnvHashSet<(i32, i32)> = arm.iter().copied().collect();
+    for &(ax, az) in &arm {
+        let joins = |dx: i32, dz: i32| cells.contains(&(ax + dx, az + dz));
+        editor.set_block_with_properties_absolute(
+            connected_iron_bars(joins(0, -1), joins(0, 1), joins(1, 0), joins(-1, 0)),
+            ax,
+            arm_y,
+            az,
+            None,
+            None,
+        );
+    }
+    for (y, block) in (arm_y - 3..).zip(lamps) {
+        set(editor, block, end.0, y, end.1);
+    }
+    back(editor, head.facing, end.0, end.1, arm_y - 3);
+}
+
+/// The side traffic keeps at block (x, z): a Mini Earth's own country there, else `area`'s.
+pub(crate) fn left_at(x: i32, z: i32, area: bool) -> bool {
+    crate::mini_earth::place_at(x, z).map_or(area, |(lat, lon)| {
+        super::guide_signs::Style::of_place(lat, lon).drives_on_left()
+    })
 }
 
 pub(crate) fn kerb_side(travel: (f64, f64), drives_on_left: bool) -> (f64, f64) {
@@ -1423,6 +1603,7 @@ mod tests {
         let ground = |lane: &'static (dyn Fn(i32, i32) -> bool + Sync)| Ground {
             stands: &wall,
             lane,
+            walls: None,
         };
         // The road's edge takes it where no lane runs there.
         assert_eq!(
@@ -1461,6 +1642,7 @@ mod tests {
                 Ground {
                     stands: &open,
                     lane: &|_, z| z == 4,
+                    walls: None,
                 }
             ),
             Some((0, 3, 3))
@@ -1926,6 +2108,181 @@ mod tests {
                 let (foot, front) = (meta.bounds[0][1], meta.bounds[0][2]);
                 assert!((-2.0..=0.0).contains(&foot) && front < -8.0, "{model}");
             }
+        }
+    }
+
+    fn plain_world(
+        elements: &[ProcessedElement],
+        mask: &RoadMaskBitmap,
+        of: (i32, i32),
+    ) -> (SignalIndex, Vec<Option<crate::block_definitions::Block>>) {
+        plain_world_in(elements, mask, of, false)
+    }
+
+    /// The signals at `elements` built from whole blocks in the area `min`..`max`.
+    fn plain_world_in(
+        elements: &[ProcessedElement],
+        mask: &RoadMaskBitmap,
+        (min, max): (i32, i32),
+        styled: bool,
+    ) -> (SignalIndex, Vec<Option<crate::block_definitions::Block>>) {
+        use crate::coordinate_system::{cartesian::XZBBox, geographic::LLBBox};
+        let mut index = SignalIndex::build(elements, 1.0, false, mask, false);
+        index.plain = true;
+        let area = XZBBox::rect_from_min_max(min, -48, max, 48).unwrap();
+        let llbbox = LLBBox::new(47.0, 8.0, 47.01, 8.01).unwrap();
+        let mut editor = WorldEditor::new(std::env::temp_dir(), &area, llbbox);
+        if styled {
+            let land = crate::element_processing::regional_streets::Land::survey(
+                &[],
+                &area,
+                1.0,
+                |_, _| (44.18, 28.64),
+            );
+            editor.set_streets(Some(std::sync::Arc::new(land)));
+        }
+        index.place(&mut editor, &node(9, 0, 0, &[]), &|_, _, _, _| 0);
+        assert!(editor.entities_of("minecraft:block_display").is_empty());
+        assert!(editor.entities_of("minecraft:item_display").is_empty());
+        let mut cells = Vec::new();
+        for x in -48..=48 {
+            for z in -48..=48 {
+                for y in 1..=14 {
+                    cells.push(editor.get_block_absolute(x, y, z));
+                }
+            }
+        }
+        (index, cells)
+    }
+
+    fn cell(
+        cells: &[Option<crate::block_definitions::Block>],
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<crate::block_definitions::Block> {
+        cells[(((x + 48) * 97 + z + 48) * 14 + y - 1) as usize]
+    }
+
+    #[test]
+    fn plain_heads_are_red_over_yellow_over_green_whichever_way_they_face() {
+        let (elements, mask) = crossroads(&[]);
+        let (index, cells) = plain_world(&elements, &mask, (-48, 48));
+        let mut faced = FnvHashSet::default();
+        for pole in &index.poles {
+            let (x, z) = (pole.x, pole.z);
+            for head in &pole.heads {
+                let (side, (fx, fz)) = cardinal(head.facing);
+                faced.insert(side);
+                assert_eq!(cell(&cells, x, 1, z), Some(COBBLESTONE_WALL));
+                assert_eq!(cell(&cells, x, 3, z), Some(IRON_BARS));
+                for (y, lamp) in [(4, LIME_CONCRETE), (5, YELLOW_CONCRETE), (6, RED_CONCRETE)] {
+                    assert_eq!(cell(&cells, x, y, z), Some(lamp), "{side}");
+                    // The housing's back, away from the traffic; nothing in front.
+                    assert_eq!(
+                        cell(&cells, x - fx, y, z - fz),
+                        Some(BLACK_CONCRETE),
+                        "{side}"
+                    );
+                    assert_eq!(cell(&cells, x + fx, y, z + fz), None, "{side}");
+                }
+            }
+        }
+        assert_eq!(faced.len(), 4);
+    }
+
+    #[test]
+    fn a_styled_light_is_as_tall_as_a_real_one_and_only_a_wide_road_has_a_second_overhead() {
+        let signal = [("highway", "traffic_signals")];
+        let tops = |lanes: &str, half: i32| {
+            let tags = [("highway", "primary"), ("oneway", "yes"), ("lanes", lanes)];
+            let nodes = vec![
+                node(1, -40, 0, &[]),
+                node(9, 0, 0, &signal),
+                node(2, 40, 0, &[]),
+            ];
+            let mask = road_mask((-40..=40).flat_map(|x| (-half..=half).map(move |z| (x, z))));
+            let (index, cells) = plain_world_in(&[way(1, nodes, &tags)], &mask, (-48, 48), true);
+            let pole = &index.poles[0];
+            let top = |x, z| (1..=14).filter(|&y| cell(&cells, x, y, z).is_some()).max();
+            assert_eq!(cell(&cells, pole.x, 3, pole.z), Some(LIME_CONCRETE));
+            assert_eq!(cell(&cells, pole.x, 4, pole.z), Some(YELLOW_CONCRETE));
+            assert_eq!(cell(&cells, pole.x, 5, pole.z), Some(RED_CONCRETE));
+            let black = Some(BLACK_CONCRETE);
+            assert!(!cells.contains(&black));
+            let end = pole.mast.unwrap().0;
+            // Room for a lorry under what hangs over the lanes.
+            assert!((1..=4).all(|y| cell(&cells, end.0, y, end.1).is_none()));
+            (top(pole.x, pole.z), top(end.0, end.1))
+        };
+        assert_eq!(tops("2", 4), (Some(5), None));
+        assert_eq!(tops("4", 8), (Some(8), Some(8)));
+    }
+
+    #[test]
+    fn a_styled_light_keeps_a_block_off_a_wall_or_is_left_out() {
+        let (elements, mask) = crossroads(&[]);
+        let before = SignalIndex::build(&elements, 1.0, false, &mask, false).poles[0].clone();
+        let build = |wall: &(dyn Fn(i32, i32) -> bool + Sync)| {
+            let ground = Ground {
+                stands: &|x, z| !wall(x, z),
+                lane: &|_, _| false,
+                walls: Some(wall),
+            };
+            let none = RoadMaskBitmap::new_empty();
+            SignalIndex::build_beside(&elements, 1.0, false, &mask, &none, ground, false)
+        };
+        let (px, pz) = (before.x, before.z);
+        // One corner of a house beside the pole: a step away there is room.
+        let index = build(&|x, z| (x, z) == (px + px.signum(), pz));
+        let pole = &index.poles[0];
+        assert!(!pole.heads.is_empty() && (pole.x, pole.z) != (px, pz));
+        assert!((pole.x - px).abs().max((pole.z - pz).abs()) <= OFF_WALL_REACH);
+        assert!(index.grid.near(pole.x, pole.z, 0).contains(&0));
+        // Walls all around it: no light.
+        let index = build(&|x, z| {
+            (x, z) != (px, pz) && (x - px).abs() <= 5 && (z - pz).abs() <= 5 && !mask.contains(x, z)
+        });
+        assert!(index
+            .poles
+            .iter()
+            .all(|p| (p.x, p.z) != (px, pz) || p.heads.is_empty()));
+    }
+
+    #[test]
+    fn a_plain_mast_head_hangs_over_the_road_clear_of_vehicles() {
+        let signal = [("highway", "traffic_signals")];
+        let road = way(
+            1,
+            vec![
+                node(1, -40, 0, &[]),
+                node(9, 0, 0, &signal),
+                node(2, 40, 0, &[]),
+            ],
+            &[("highway", "primary"), ("oneway", "yes")],
+        );
+        let mask = road_mask((-40..=40).flat_map(|x| (-6..=6).map(move |z| (x, z))));
+        let (index, cells) = plain_world(std::slice::from_ref(&road), &mask, (-48, 48));
+        let pole = &index.poles[0];
+        let (end, _) = pole.mast.expect("a wide road gets a mast");
+        assert!(mask.contains(end.0, end.1));
+        for (y, lamp) in [(5, LIME_CONCRETE), (6, YELLOW_CONCRETE), (7, RED_CONCRETE)] {
+            assert_eq!(cell(&cells, end.0, y, end.1), Some(lamp));
+        }
+        assert_eq!(cell(&cells, end.0, 8, end.1), Some(IRON_BARS));
+        assert!((1..=4).all(|y| cell(&cells, end.0, y, end.1).is_none()));
+    }
+
+    #[test]
+    fn plain_heads_are_the_same_built_whole_or_in_pieces() {
+        let (elements, mask) = crossroads(&[]);
+        let whole = plain_world(&elements, &mask, (-48, 48)).1;
+        // A border right through the junction's poles.
+        let border = plain_world(&elements, &mask, (-48, 48)).0.poles[0].x;
+        let west = plain_world(&elements, &mask, (-48, border)).1;
+        let east = plain_world(&elements, &mask, (border + 1, 48)).1;
+        for (i, block) in whole.iter().enumerate() {
+            assert_eq!(*block, west[i].or(east[i]), "cell {i}");
         }
     }
 }

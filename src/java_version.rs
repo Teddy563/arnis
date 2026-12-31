@@ -19,6 +19,9 @@ pub enum JavaVersion {
     #[default]
     #[value(name = "1.21.4")]
     V1_21_4,
+    /// 26.3 and later: as 1.21.4, and the blocks added since are written as themselves.
+    #[value(name = "26.3")]
+    V26_3,
 }
 
 impl JavaVersion {
@@ -27,6 +30,7 @@ impl JavaVersion {
             Self::V1_20_1 => "1.20.1",
             Self::V1_21_1 => "1.21.1",
             Self::V1_21_4 => "1.21.4",
+            Self::V26_3 => "26.3",
         }
     }
 
@@ -35,6 +39,7 @@ impl JavaVersion {
         match s.trim() {
             "1.20.1" => Self::V1_20_1,
             "1.21.1" => Self::V1_21_1,
+            "26.3" => Self::V26_3,
             _ => Self::V1_21_4,
         }
     }
@@ -42,7 +47,12 @@ impl JavaVersion {
     /// Whether an item takes its model from the `minecraft:item_model` component, which
     /// 1.21.4 resolves through `assets/<ns>/items/`.
     pub fn item_models(self) -> bool {
-        self == Self::V1_21_4
+        matches!(self, Self::V1_21_4 | Self::V26_3)
+    }
+
+    /// Whether the world is written as the default one is, apart from the newer blocks.
+    pub fn is_current(self) -> bool {
+        self.item_models()
     }
 
     /// Whether items carry components (1.20.5 and later) rather than a `tag` and `Count`.
@@ -60,7 +70,7 @@ impl JavaVersion {
         match self {
             Self::V1_20_1 => 3465,
             Self::V1_21_1 => 3955,
-            Self::V1_21_4 => 4189,
+            Self::V1_21_4 | Self::V26_3 => 4189,
         }
     }
 
@@ -68,7 +78,7 @@ impl JavaVersion {
         match self {
             Self::V1_20_1 => 15,
             Self::V1_21_1 => 48,
-            Self::V1_21_4 => 61,
+            Self::V1_21_4 | Self::V26_3 => 61,
         }
     }
 
@@ -76,7 +86,7 @@ impl JavaVersion {
         match self {
             Self::V1_20_1 => 15,
             Self::V1_21_1 => 34,
-            Self::V1_21_4 => 46,
+            Self::V1_21_4 | Self::V26_3 => 46,
         }
     }
 }
@@ -97,6 +107,7 @@ fn code(version: JavaVersion) -> u8 {
         JavaVersion::V1_21_4 => 0,
         JavaVersion::V1_21_1 => 1,
         JavaVersion::V1_20_1 => 2,
+        JavaVersion::V26_3 => 3,
     }
 }
 
@@ -104,8 +115,62 @@ fn from_code(code: u8) -> JavaVersion {
     match code {
         1 => JavaVersion::V1_21_1,
         2 => JavaVersion::V1_20_1,
+        3 => JavaVersion::V26_3,
         _ => JavaVersion::V1_21_4,
     }
+}
+
+/// The 1.21.4 block that stands in for one added after it, both bare names: the nearest in
+/// colour (Lab) with a calm texture. Bedrock worlds take these too.
+pub fn block_before_26_3(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "white_concrete_stairs" => "smooth_quartz_stairs",
+        "white_concrete_slab" => "smooth_quartz_slab",
+        "light_gray_concrete_stairs" => "stone_stairs",
+        "light_gray_concrete_slab" => "stone_slab",
+        "gray_concrete_stairs" => "deepslate_tile_stairs",
+        "gray_concrete_slab" => "deepslate_tile_slab",
+        "black_concrete_stairs" => "blackstone_stairs",
+        "black_concrete_slab" => "blackstone_slab",
+        "blue_concrete_stairs" => "purpur_stairs",
+        "blue_concrete_slab" => "purpur_slab",
+        "light_blue_concrete_stairs" => "stone_brick_stairs",
+        "light_blue_concrete_slab" => "stone_brick_slab",
+        "cyan_concrete_stairs" => "warped_stairs",
+        "cyan_concrete_slab" => "warped_slab",
+        "green_concrete_stairs" => "dark_prismarine_stairs",
+        "green_concrete_slab" => "dark_prismarine_slab",
+        "red_concrete_stairs" => "mangrove_stairs",
+        "red_concrete_slab" => "mangrove_slab",
+        "brown_concrete_stairs" => "dark_oak_stairs",
+        "brown_concrete_slab" => "dark_oak_slab",
+        "orange_concrete_stairs" => "smooth_red_sandstone_stairs",
+        "orange_concrete_slab" => "smooth_red_sandstone_slab",
+        "yellow_concrete_stairs" => "smooth_red_sandstone_stairs",
+        "yellow_concrete_slab" => "smooth_red_sandstone_slab",
+        "pink_concrete_stairs" => "purpur_stairs",
+        "pink_concrete_slab" => "purpur_slab",
+        "lime_concrete_stairs" => "waxed_weathered_cut_copper_stairs",
+        "lime_concrete_slab" => "waxed_weathered_cut_copper_slab",
+        "magenta_concrete_stairs" => "purpur_stairs",
+        "magenta_concrete_slab" => "purpur_slab",
+        "purple_concrete_stairs" => "purpur_stairs",
+        "purple_concrete_slab" => "purpur_slab",
+        "poplar_stairs" => "andesite_stairs",
+        "poplar_slab" => "andesite_slab",
+        "cinnabar_brick_stairs" => "mangrove_stairs",
+        "cinnabar_brick_slab" => "mangrove_slab",
+        "sulfur_brick_stairs" => "birch_stairs",
+        "sulfur_brick_slab" => "birch_slab",
+        "polished_sulfur_stairs" => "birch_stairs",
+        "polished_sulfur_slab" => "birch_slab",
+        "poplar_planks" => "andesite",
+        "cinnabar_bricks" => "red_terracotta",
+        "sulfur_bricks" => "birch_planks",
+        "polished_sulfur" => "birch_planks",
+        "stripped_poplar_log" => "smooth_stone",
+        _ => return None,
+    })
 }
 
 /// The 1.21.1 block that stands in for one added after it, both bare names with the same
@@ -114,8 +179,15 @@ pub fn block_before_1_21_4(name: &str) -> Option<&'static str> {
     match name {
         // The palest planks 1.21.1 has.
         "pale_oak_trapdoor" => Some("birch_trapdoor"),
+        "pale_oak_door" => Some("birch_door"),
         "pale_oak_fence" => Some("birch_fence"),
         "pale_oak_planks" => Some("birch_planks"),
+        "pale_oak_stairs" => Some("birch_stairs"),
+        "pale_oak_slab" => Some("birch_slab"),
+        "stripped_pale_oak_log" => Some("stripped_birch_log"),
+        "resin_bricks" => Some("red_sandstone"),
+        "resin_brick_stairs" => Some("red_sandstone_stairs"),
+        "resin_brick_slab" => Some("red_sandstone_slab"),
         _ => None,
     }
 }
@@ -130,6 +202,11 @@ pub fn block_before_1_20_3(name: &str) -> Option<&'static str> {
             Some("waxed_exposed_cut_copper")
         }
         "waxed_exposed_copper_door" => Some("iron_door"),
+        // 1.21's tuff shapes.
+        "tuff_stairs" | "tuff_brick_stairs" | "polished_tuff_stairs" => {
+            Some("cobbled_deepslate_stairs")
+        }
+        "tuff_slab" | "tuff_brick_slab" => Some("cobbled_deepslate_slab"),
         "polished_tuff_slab" => Some("polished_deepslate_slab"),
         _ => block_before_1_21_4(name),
     }
@@ -137,10 +214,15 @@ pub fn block_before_1_20_3(name: &str) -> Option<&'static str> {
 
 /// A block's bare name as `version` saves it.
 pub fn block_name_for(name: &str, version: JavaVersion) -> &str {
+    if version == JavaVersion::V26_3 {
+        return name;
+    }
+    // A stand-in for a 26.3 block is itself old enough for 1.21.4, not always for older.
+    let name = block_before_26_3(name).unwrap_or(name);
     match version {
-        JavaVersion::V1_21_4 => name,
         JavaVersion::V1_21_1 => block_before_1_21_4(name).unwrap_or(name),
         JavaVersion::V1_20_1 => block_before_1_20_3(name).unwrap_or(name),
+        _ => name,
     }
 }
 
@@ -610,6 +692,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_26_3_world_holds_the_blocks_added_since_1_21_4() {
+        let late = |n: &str| {
+            [
+                "_concrete_stairs",
+                "_concrete_slab",
+                "poplar",
+                "cinnabar",
+                "sulfur",
+            ]
+            .iter()
+            .any(|part| n.contains(part))
+        };
+        for id in 0..crate::block_definitions::FIRST_DRAWN_ID {
+            let block = crate::block_definitions::Block::from_raw_id(id);
+            let Some(name) = block.try_name() else {
+                continue;
+            };
+            assert_eq!(block_name_for(name, JavaVersion::V26_3), name);
+            for version in [
+                JavaVersion::V1_21_4,
+                JavaVersion::V1_21_1,
+                JavaVersion::V1_20_1,
+            ] {
+                let written = block_name_for(name, version);
+                assert!(!late(written), "{name} as {written}");
+                if version != JavaVersion::V1_21_4 {
+                    assert!(
+                        !written.contains("resin") && !written.contains("pale_oak"),
+                        "{name} as {written}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            block_name_for("tuff_stairs", JavaVersion::V1_20_1),
+            "cobbled_deepslate_stairs"
+        );
+    }
+
+    #[test]
     fn names_and_parsing_agree() {
         for v in [
             JavaVersion::V1_20_1,
@@ -633,20 +755,52 @@ mod tests {
         .unwrap()
     }
 
+    /// Blocks this fork writes (ids 553..=601 and 700: leaf litter, chains, spawners ...) that
+    /// an older Java version does not have. Earth refuses `--mc-version`, so they are not
+    /// written to such a world; a new block of ours outside these lists fails the test.
+    const KNOWN_MISSING_1_21_1: &[&str] = &["iron_chain", "leaf_litter"];
+    const KNOWN_MISSING_1_20_1: &[&str] = &[
+        "chiseled_tuff",
+        "chiseled_tuff_bricks",
+        "iron_chain",
+        "leaf_litter",
+        "oxidized_copper_trapdoor",
+        "polished_tuff",
+        "trial_spawner",
+        "tuff_bricks",
+        "vault",
+        "waxed_chiseled_copper",
+        "waxed_copper_bulb",
+        "waxed_copper_door",
+        "waxed_copper_grate",
+        "waxed_exposed_copper_bulb",
+        "waxed_oxidized_chiseled_copper",
+        "waxed_oxidized_copper_bulb",
+        "waxed_oxidized_copper_door",
+        "waxed_oxidized_copper_grate",
+        "waxed_oxidized_copper_trapdoor",
+        "waxed_weathered_copper_bulb",
+    ];
+
     #[test]
     fn every_block_arnis_writes_for_1_21_1_is_one_it_has() {
         use crate::block_definitions::Block;
         let fixture = fixture();
         let blocks = fixture["blocks"].as_object().unwrap();
         let mut stand_ins = 0;
+        let mut missing: Vec<String> = Vec::new();
         for id in 0..crate::block_definitions::FIRST_DRAWN_ID {
             let block = Block::from_raw_id(id);
             let Some(name) = block.try_name() else {
                 continue;
             };
-            let saved = block_before_1_21_4(name).unwrap_or(name);
-            assert!(blocks.contains_key(saved), "{name} is not in 1.21.1");
-            if saved != name {
+            let saved = block_name_for(name, JavaVersion::V1_21_1);
+            if !blocks.contains_key(saved) {
+                missing.push(name.to_string());
+                continue;
+            }
+            // The blocks added since 1.21.4 have their own test.
+            if saved != name && block_before_26_3(name).is_none() && !name.starts_with("resin") {
                 stand_ins += 1;
                 // The same properties as the oak block of that shape, which pale oak shares.
                 let keys = |b: &str| {
@@ -662,7 +816,12 @@ mod tests {
                 );
             }
         }
-        assert_eq!(stand_ins, 3);
+        assert_eq!(stand_ins, 7);
+        missing.sort();
+        assert_eq!(
+            missing, KNOWN_MISSING_1_21_1,
+            "a block this fork writes that 1.21.1 lacks"
+        );
     }
 
     fn fixture_1_20_1() -> serde_json::Value {
@@ -686,19 +845,28 @@ mod tests {
             k
         };
         let mut stand_ins = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
         for id in 0..crate::block_definitions::FIRST_DRAWN_ID {
             let block = Block::from_raw_id(id);
             let Some(name) = block.try_name() else {
                 continue;
             };
             let saved = block_name_for(name, JavaVersion::V1_20_1);
-            assert!(old.contains_key(saved), "{name} is not in 1.20.1");
+            if !old.contains_key(saved) {
+                missing.push(name.to_string());
+                continue;
+            }
             if saved != name {
+                if block_before_26_3(name).is_some() {
+                    continue;
+                }
                 stand_ins.push(name.to_string());
                 // Every property the stand-in has, the block it stands for has too, so none
                 // is left at its default by what Arnis writes.
                 let own = if new.contains_key(name) {
                     keys(new, name)
+                } else if !name.contains("pale_oak") {
+                    keys(new, saved)
                 } else {
                     keys(new, &name.replace("pale_oak", "oak"))
                 };
@@ -707,15 +875,32 @@ mod tests {
                 }
             }
         }
+        missing.sort();
+        assert_eq!(
+            missing, KNOWN_MISSING_1_20_1,
+            "a block this fork writes that 1.20.1 lacks"
+        );
         stand_ins.sort();
         assert_eq!(
             stand_ins,
             [
+                "pale_oak_door",
                 "pale_oak_fence",
                 "pale_oak_planks",
+                "pale_oak_slab",
+                "pale_oak_stairs",
                 "pale_oak_trapdoor",
                 "polished_tuff_slab",
+                "polished_tuff_stairs",
+                "resin_brick_slab",
+                "resin_brick_stairs",
+                "resin_bricks",
                 "short_grass",
+                "stripped_pale_oak_log",
+                "tuff_brick_slab",
+                "tuff_brick_stairs",
+                "tuff_slab",
+                "tuff_stairs",
                 "waxed_exposed_chiseled_copper",
                 "waxed_exposed_copper_door",
                 "waxed_exposed_copper_grate"

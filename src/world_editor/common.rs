@@ -108,6 +108,32 @@ pub fn terrain_floor_y() -> i32 {
     TERRAIN_FLOOR_Y.load(MemOrdering::Relaxed)
 }
 
+/// Layers of the vanilla bedrock floor: the floor itself plus four above it.
+pub const BEDROCK_LAYERS: i32 = 5;
+
+/// Whether the bedrock floor has a block `dy` above the floor at column (x, z).
+///
+/// Vanilla's overworld gradient: always at the floor, then 80/60/40/20 % one layer up, none
+/// beyond. A pure function of (seed, x, z, dy) and nothing about the piece being built, so
+/// separately generated neighbours agree on every column.
+pub fn bedrock_at(seed: u64, x: i32, z: i32, dy: i32) -> bool {
+    if dy <= 0 {
+        return dy == 0;
+    }
+    if dy >= BEDROCK_LAYERS {
+        return false;
+    }
+    // splitmix64 over the packed position.
+    let mut h = seed
+        ^ (x as u32 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (z as u32 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (dy as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 31;
+    (h % 5) < (BEDROCK_LAYERS - dy) as u64
+}
+
 static BASE_CHUNK_Y: AtomicI32 = AtomicI32::new(DEFAULT_GROUND_LEVEL);
 
 /// Y of the plane used for out-of-bbox filler chunks. Follows the terrain base, which
@@ -127,7 +153,22 @@ static TERRAIN_TOP_Y: AtomicI32 = AtomicI32::new(DEFAULT_GROUND_LEVEL);
 /// Highest Y the elevation scaler placed terrain at. Consumers that need the band the terrain
 /// actually fills read this rather than the dimension ceiling, which the relief rarely reaches.
 pub fn set_terrain_top_y(y: i32) {
-    TERRAIN_TOP_Y.store(y, MemOrdering::Relaxed);
+    if !TOP_KEPT.get() {
+        TERRAIN_TOP_Y.store(y, MemOrdering::Relaxed);
+    }
+}
+
+thread_local! {
+    static TOP_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` on ground that is not the world's own: what it scales on this thread leaves
+/// `terrain_top_y` alone.
+pub fn keeping_terrain_top<T>(f: impl FnOnce() -> T) -> T {
+    let before = TOP_KEPT.replace(true);
+    let out = f();
+    TOP_KEPT.set(before);
+    out
 }
 
 #[inline]
@@ -937,6 +978,17 @@ pub(crate) enum BlockStorage {
 }
 
 impl BlockStorage {
+    /// False only if no position can hold a block `of` accepts: a palette may list kinds that
+    /// are gone, the byte and full arrays are not looked through.
+    pub fn may_hold(&self, of: impl Fn(Block) -> bool) -> bool {
+        match self {
+            BlockStorage::Uniform(b) => of(*b),
+            BlockStorage::Packed(storage) => storage.palette.iter().any(|&b| of(b)),
+            BlockStorage::Paletted(storage) => storage.palette.iter().any(|&b| of(b)),
+            BlockStorage::Dense(_) | BlockStorage::Direct(_) => true,
+        }
+    }
+
     /// Read block at flat `index` (0..4095).
     #[inline(always)]
     pub fn get(&self, index: usize) -> Block {
@@ -1717,6 +1769,12 @@ impl SectionMap {
         self.slots.get(self.offset(y))?.as_ref()
     }
 
+    /// The highest section held.
+    pub fn top(&self) -> Option<i8> {
+        let i = self.slots.iter().rposition(Option::is_some)?;
+        Some((i32::from(self.base) + i as i32) as i8)
+    }
+
     #[inline]
     pub fn get_mut(&mut self, y: i8) -> Option<&mut SectionToModify> {
         let i = self.offset(y);
@@ -1783,6 +1841,26 @@ impl SectionMap {
 
     pub fn is_empty(&self) -> bool {
         self.slots.iter().all(Option::is_none)
+    }
+}
+
+/// One cell of [`WorldToModify::swap_column`]: a stored block that `swap` maps is replaced if `pick()`.
+#[inline(always)]
+fn swap_cell(
+    section: &mut SectionToModify,
+    idx: usize,
+    pick: impl FnOnce() -> bool,
+    swap: &impl Fn(Block) -> Option<Block>,
+) {
+    let existing = section.storage.get(idx);
+    if existing == AIR {
+        return;
+    }
+    if let Some(b) = swap(existing) {
+        if pick() {
+            section.storage.set(idx, b);
+            section.clear_properties_at(idx);
+        }
     }
 }
 
@@ -1892,6 +1970,89 @@ impl ChunkToModify {
 
     pub fn sections(&self) -> impl Iterator<Item = Section> + '_ {
         self.sections.iter().map(|(y, s)| s.to_section(y))
+    }
+
+    /// Ys in `lo..=hi`, top down, where the column (lx, lz) holds water or lava with nothing
+    /// under it: `get_block` per cell, but a section that cannot hold either is skipped whole.
+    pub fn fluid_over_air(&self, lx: u8, lz: u8, lo: i32, hi: i32, mut found: impl FnMut(i32)) {
+        let hi = hi.min(world_max_y());
+        let is_fluid = |b: Block| b.id() == WATER.id() || b.id() == LAVA.id();
+        let mut y = hi;
+        while y >= lo {
+            let base = y & !15;
+            let dry = self
+                .sections
+                .get((y.max(min_y()) >> 4) as i8)
+                .is_none_or(|s| !s.storage.may_hold(is_fluid));
+            if dry && y >= min_y() {
+                y = base - 1;
+                continue;
+            }
+            let fluid = self.get_block(lx, y, lz).is_some_and(is_fluid);
+            if fluid && self.get_block(lx, y - 1, lz).is_none() {
+                found(y);
+            }
+            y -= 1;
+        }
+    }
+
+    /// Whether any column's topmost non-air block is not water (or a plant standing in it):
+    /// terrain, a building, a pier or a bridge all count as land. A chunk with nothing in it
+    /// has none. Water under a bridge deck does not matter, the deck is the top.
+    pub fn has_land(&self) -> bool {
+        let is_water = |b: Block| {
+            matches!(
+                b,
+                WATER
+                    | KELP
+                    | KELP_PLANT
+                    | SEAGRASS
+                    | TALL_SEAGRASS_BOTTOM
+                    | TALL_SEAGRASS_TOP
+                    | SEA_PICKLE
+                    | LILY_PAD
+                    | BUBBLE_COLUMN
+            )
+        };
+        let mut sections: Vec<_> = self.sections.iter().collect();
+        sections.sort_by_key(|(y, _)| std::cmp::Reverse(*y));
+        let mut done = [false; 256];
+        let mut left = 256;
+        for (_, section) in sections {
+            if let BlockStorage::Uniform(b) = section.storage {
+                if b == AIR {
+                    continue;
+                }
+                if !is_water(b) {
+                    return true;
+                }
+                // Every column still open has water on top.
+                return false;
+            }
+            for y in (0..16u8).rev() {
+                for z in 0..16u8 {
+                    for x in 0..16u8 {
+                        let col = usize::from(z) * 16 + usize::from(x);
+                        if done[col] {
+                            continue;
+                        }
+                        let b = section.storage.get(SectionToModify::index(x, y, z));
+                        if b == AIR {
+                            continue;
+                        }
+                        if !is_water(b) {
+                            return true;
+                        }
+                        done[col] = true;
+                        left -= 1;
+                    }
+                }
+            }
+            if left == 0 {
+                return false;
+            }
+        }
+        false
     }
 }
 
@@ -2207,6 +2368,24 @@ impl WorldToModify {
         self.regions.get(&(x, z))
     }
 
+    /// No block of column (x, z) lies above this.
+    pub fn top_of(&self, x: i32, z: i32) -> i32 {
+        let (cx, cz) = (x >> 4, z >> 4);
+        self.get_region(cx >> 5, cz >> 5)
+            .and_then(|r| r.get_chunk(cx & 31, cz & 31))
+            .and_then(|c| c.sections.top())
+            .map_or(i32::MIN, |s| i32::from(s) * 16 + 15)
+    }
+
+    /// `get_block` for one column, its chunk looked up once.
+    pub fn column_at(&self, x: i32, z: i32) -> impl Fn(i32) -> Option<Block> + '_ {
+        let chunk = self
+            .get_region(x >> 9, z >> 9)
+            .and_then(|r| r.get_chunk((x >> 4) & 31, (z >> 4) & 31));
+        let (x, z) = ((x & 15) as u8, (z & 15) as u8);
+        move |y| chunk?.get_block(x, y, z)
+    }
+
     #[inline]
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> Option<Block> {
         let chunk_x: i32 = x >> 4;
@@ -2448,6 +2627,87 @@ impl WorldToModify {
                 section.storage.set(idx, block);
                 section.clear_properties_at(idx);
             }
+        }
+    }
+
+    /// `fill_column(x, z, y_min, y_max, AIR, false)`, but an all-air section with no properties
+    /// is not walked cell by cell. Sections are still created as before: the DHS rows take a
+    /// chunk's biome only where its sea-level section exists (`ChunkView::new`).
+    pub fn clear_column(&mut self, x: i32, z: i32, y_min: i32, y_max: i32) {
+        let (chunk_x, chunk_z) = (x >> 4, z >> 4);
+        let chunk = self
+            .regions
+            .entry((chunk_x >> 5, chunk_z >> 5))
+            .or_default()
+            .chunks
+            .get_or_default(chunk_x & 31, chunk_z & 31);
+        if y_min > world_max_y() {
+            return;
+        }
+        let (local_x, local_z) = ((x & 15) as u8, (z & 15) as u8);
+        let y_max = y_max.clamp(min_y(), world_max_y());
+        let mut y = y_min.clamp(min_y(), world_max_y());
+        while y <= y_max {
+            let top = y_max.min(y | 15);
+            let section = chunk.sections.get_or_default((y >> 4) as i8);
+            let empty = section.properties.is_empty()
+                && matches!(&section.storage, BlockStorage::Uniform(b) if *b == AIR);
+            if !empty {
+                for y in y..=top {
+                    let idx = SectionToModify::index(local_x, (y & 15) as u8, local_z);
+                    section.storage.set(idx, AIR);
+                    section.clear_properties_at(idx);
+                }
+            }
+            y = top + 1;
+        }
+    }
+
+    /// For y in `lo..hi` where `pick(y)`, the stored block b of the column becomes `swap(b)` when
+    /// that is Some: `get_block` then `set_block_with_properties_if` per cell (a write with no
+    /// properties), resolving the chunk once. A missing chunk or section holds nothing to swap.
+    pub fn swap_column(
+        &mut self,
+        x: i32,
+        z: i32,
+        lo: i32,
+        hi: i32,
+        pick: impl Fn(i32) -> bool,
+        swap: impl Fn(Block) -> Option<Block>,
+    ) {
+        let (chunk_x, chunk_z) = (x >> 4, z >> 4);
+        let Some(chunk) = self
+            .regions
+            .get_mut(&(chunk_x >> 5, chunk_z >> 5))
+            .and_then(|r| r.chunks.get_mut(chunk_x & 31, chunk_z & 31))
+        else {
+            return;
+        };
+        let (local_x, local_z) = ((x & 15) as u8, (z & 15) as u8);
+        let hi = hi.min(world_max_y() + 1);
+        // Cells under the world floor read the floor cell (clamped), as get_block does.
+        for y in lo..hi.min(min_y()) {
+            if let Some(section) = chunk.sections.get_mut((min_y() >> 4) as i8) {
+                swap_cell(
+                    section,
+                    SectionToModify::index(local_x, (min_y() & 15) as u8, local_z),
+                    || pick(y),
+                    &swap,
+                );
+            }
+        }
+        let mut y = lo.max(min_y());
+        while y < hi {
+            let top = hi.min((y | 15) + 1);
+            if let Some(section) = chunk.sections.get_mut((y >> 4) as i8) {
+                if !matches!(&section.storage, BlockStorage::Uniform(b) if *b == AIR) {
+                    for y in y..top {
+                        let idx = SectionToModify::index(local_x, (y & 15) as u8, local_z);
+                        swap_cell(section, idx, || pick(y), &swap);
+                    }
+                }
+            }
+            y = top;
         }
     }
 
@@ -2775,6 +3035,11 @@ impl WorldToModify {
     ) {
         Self::merge_entities(&mut self_chunk.entities, entities);
         for (key, value) in other {
+            // Only the tile that owns a chunk writes its structure records.
+            if key == "structures" {
+                self_chunk.other.entry(key).or_insert(value);
+                continue;
+            }
             if !Self::merges_as_list(&key) {
                 continue;
             }
@@ -4514,6 +4779,33 @@ mod terrain_floor_tests {
 }
 
 #[cfg(test)]
+mod bedrock_floor_tests {
+    use super::*;
+
+    #[test]
+    fn bedrock_is_vanilla_shaped_and_deterministic() {
+        let n = 20_000;
+        let mut counts = [0u32; 6];
+        for i in 0..n {
+            let (x, z) = (i % 200 - 100, i / 200);
+            assert!(bedrock_at(563, x, z, 0));
+            assert!(!bedrock_at(563, x, z, BEDROCK_LAYERS));
+            for dy in 1..BEDROCK_LAYERS {
+                assert_eq!(bedrock_at(563, x, z, dy), bedrock_at(563, x, z, dy));
+                counts[dy as usize] += bedrock_at(563, x, z, dy) as u32;
+            }
+        }
+        for dy in 1..BEDROCK_LAYERS {
+            let want = (BEDROCK_LAYERS - dy) as f64 / 5.0;
+            let got = counts[dy as usize] as f64 / n as f64;
+            assert!((got - want).abs() < 0.03, "dy {dy}: {got} vs {want}");
+        }
+        // The seed matters.
+        assert!((0..500).any(|x| bedrock_at(1, x, 0, 2) != bedrock_at(2, x, 0, 2)));
+    }
+}
+
+#[cfg(test)]
 mod columnbitvec_tests {
     use super::*;
 
@@ -4620,5 +4912,43 @@ mod columnbitvec_tests {
         let mut world = WorldColumnBitVec::default();
         world.set((4, 64, 4), false);
         assert!(world.get_column((4, 4)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod fluid_tests {
+    use super::*;
+
+    /// Skipping sections finds what a look at every cell finds.
+    #[test]
+    fn fluid_over_air_is_every_cell_looked_at() {
+        let mut chunk = ChunkToModify::default();
+        for y in -64..200i32 {
+            // Rock, a band of open cave and, here and there, water and lava over it.
+            let block = match (y * 7).rem_euclid(13) {
+                0 => WATER,
+                1 => LAVA,
+                2..=4 if y % 3 == 0 => continue,
+                _ if (100..150).contains(&y) => continue,
+                _ => STONE,
+            };
+            chunk.set_block(3, y, 5, block);
+            chunk.set_block(4, y / 2, 5, DIRT);
+        }
+        for (x, z) in [(3, 5), (4, 5), (0, 0)] {
+            let mut found = Vec::new();
+            chunk.fluid_over_air(x, z, -63, 210, |y| found.push(y));
+            let all: Vec<i32> = (-63..=210)
+                .rev()
+                .filter(|&y| {
+                    matches!(chunk.get_block(x, y, z), Some(b) if b == WATER || b == LAVA)
+                        && chunk.get_block(x, y - 1, z).is_none()
+                })
+                .collect();
+            assert_eq!(found, all);
+        }
+        let mut found = 0;
+        chunk.fluid_over_air(3, 5, -63, 210, |_| found += 1);
+        assert!(found > 3, "{found}");
     }
 }

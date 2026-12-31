@@ -20,18 +20,21 @@ use crate::block_definitions::{
     STONE_BLOCK_SLAB, STONE_STAIRS,
 };
 use crate::block_definitions::{
-    Block, AIR, ANDESITE, ANDESITE_SLAB, BEDROCK, BLACK_CONCRETE, BRICK, CARROTS, COARSE_DIRT,
-    COBBLED_DEEPSLATE, COBBLESTONE, CRACKED_STONE_BRICKS, CYAN_TERRACOTTA, DEAD_BUSH, DIRT,
-    DIRT_PATH, FARMLAND, FERN, GRASS, GRASS_BLOCK, GRAVEL, GRAY_CONCRETE, GRAY_CONCRETE_POWDER,
-    HAY_BALE, LARGE_FERN_LOWER, LIGHT_GRAY_CONCRETE, LIGHT_GRAY_CONCRETE_POWDER, MOSS_BLOCK, MUD,
-    OAK_PLANKS, PACKED_ICE, PODZOL, POLISHED_ANDESITE, POTATOES, RED_SAND, SAND, SANDSTONE,
-    SMOOTH_STONE, SNOW_BLOCK, STONE, STONE_BRICKS, TALL_GRASS_BOTTOM, TALL_GRASS_TOP, WATER, WHEAT,
-    WHITE_CONCRETE, YELLOW_CONCRETE,
+    Block, AIR, ANDESITE, ANDESITE_SLAB, BEDROCK, BLACK_CONCRETE, BRICK, CALCITE, CARROTS,
+    COARSE_DIRT, COBBLED_DEEPSLATE, COBBLESTONE, CRACKED_STONE_BRICKS, CYAN_TERRACOTTA, DEAD_BUSH,
+    DIRT, DIRT_PATH, FARMLAND, FERN, GRASS, GRASS_BLOCK, GRAVEL, GRAY_CONCRETE,
+    GRAY_CONCRETE_POWDER, HAY_BALE, LARGE_FERN_LOWER, LIGHT_GRAY_CONCRETE,
+    LIGHT_GRAY_CONCRETE_POWDER, MOSS_BLOCK, MUD, OAK_PLANKS, PACKED_ICE, PODZOL, POLISHED_ANDESITE,
+    POTATOES, RED_SAND, SAND, SANDSTONE, SMOOTH_STONE, SNOW_BLOCK, STONE, STONE_BRICKS,
+    TALL_GRASS_BOTTOM, TALL_GRASS_TOP, WATER, WHEAT, WHITE_CONCRETE, YELLOW_CONCRETE,
 };
 use crate::coordinate_system::cartesian::{XZBBox, XZPoint};
 use crate::element_processing::bridges::BridgeSurfaceMap;
 use crate::element_processing::field_texture::{place_cover, CroplandGrid, Plot};
 use crate::element_processing::highways::{COBBLED, SIDEWALK_PAVING};
+use crate::element_processing::parcel_fields::Laid;
+use crate::element_processing::regional_streets;
+use crate::element_processing::surfaces::{fit_slabs, road_slab};
 use crate::element_processing::swimming_pools;
 use crate::element_processing::tree;
 use crate::floodfill_cache::BuildingFootprintBitmap;
@@ -40,6 +43,7 @@ use crate::ground_decoration::{LOOSE_PLANTS, STACKED_PLANT_PARTS, WOOD};
 use crate::land_cover;
 use crate::progress::emit_gui_progress_update;
 use crate::terrain_surface;
+use crate::village_args::FieldCrops;
 use crate::world_editor::WorldEditor;
 use crate::world_editor::{min_y, terrain_floor_y};
 use colored::Colorize;
@@ -55,6 +59,10 @@ const SALT_BARE_EARTH: u32 = 0xBA4E_EA27;
 const SALT_SWARD: u32 = 0x5A7D_0001;
 const SALT_TALL_SWARD: u32 = 0x5A7D_0002;
 const SALT_WETLAND_POOLS: u32 = 0x9001_5E75;
+/// The share of land-cover wetland and mangrove ground that stands in pools, and the blocks
+/// their noise is spread over: together they set how many pools there are.
+const WETLAND_POOL_SHARE: f64 = 0.14;
+const WETLAND_POOL_SPACING: i32 = 7;
 const SALT_PAVING_WEAR: u32 = 0xBA7E_3EA1;
 const SALT_PAVING_KIND: u32 = 0xBA7E_3EA2;
 const SALT_GARDEN: u32 = 0x6A2D_E001;
@@ -213,7 +221,9 @@ impl ChunkGroundCache {
         ] {
             lowest = lowest.min(self.get(editor, x + dx, z + dz));
         }
-        (ground_y - lowest + 1).clamp(2, 64)
+        // A gathered fall may be hundreds of blocks high.
+        let most = if editor.streets().is_some() { 2048 } else { 64 };
+        (ground_y - lowest + 1).clamp(2, most)
     }
 }
 
@@ -270,6 +280,162 @@ impl WaterColumnMemo {
     }
 }
 
+/// Chance a free slot gets a young tree for every 100 % above the real amount.
+const FREE_GROUND_FILL: f64 = 0.12;
+
+/// Share of a steep face above the snow line that carries snow, by its slope (`8 * tan`)
+/// and metres above the line: all of it up to 45 degrees, patches from 70 % down to 15 % up
+/// to 70 degrees (a little more higher up), bare rock beyond.
+fn face_snow_share(slope: f64, above_m: f64) -> f64 {
+    const FULL: f64 = 8.0; // 45 degrees
+    const ROCK: f64 = 22.0; // 70 degrees
+    if slope <= FULL {
+        1.0
+    } else if slope > ROCK {
+        0.0
+    } else {
+        let steepness = (slope - FULL) / (ROCK - FULL);
+        0.7 - 0.55 * steepness + 0.15 * (above_m / 2000.0).clamp(0.0, 1.0)
+    }
+}
+
+/// Share of ground snowed at all, by metres above the snow line: nothing 250 m under it,
+/// closed 250 m over it. `facing` is `SnowLine::shade` (1 away from the sun) and `hollow`
+/// is 1 in a gully and -1 on a rib; both move the edge.
+fn snow_edge_share(above_m: f64, facing: f64, hollow: f64) -> f64 {
+    let t = (above_m + SNOW_FADE_M) / (2.0 * SNOW_FADE_M);
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    // The push fades out towards both ends, so neither end steps.
+    let t = (t + (0.6 * facing + 0.8 * hollow) * t * (1.0 - t)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Metres either side of the snow line and the tree line over which they fade.
+pub(crate) const SNOW_FADE_M: f64 = 250.0;
+
+/// Whether a `--mini-earth` column near or above the snow line is snowed (`Some(true)`) or
+/// bare (`Some(false)`); `None` off the option and well below the line. Steep faces carry
+/// patches stretched down the fall line into streaks.
+#[allow(clippy::too_many_arguments)]
+fn mini_snow_face(
+    ground: &Ground,
+    coord: XZPoint,
+    x: i32,
+    y: i32,
+    z: i32,
+    slope: f64,
+    (gx, gz): (f64, f64),
+    facing: f64,
+) -> Option<bool> {
+    if !crate::mini_earth::on() {
+        return None;
+    }
+    let line = ground.snow_threshold_at(x, z);
+    if line == i32::MAX || line == i32::MIN {
+        return None;
+    }
+    let above_m = f64::from(y - line) / ground.blocks_per_meter().max(1e-6);
+    if above_m <= -SNOW_FADE_M {
+        return None;
+    }
+    if above_m < SNOW_FADE_M {
+        let hollow = terrain_surface::hollow_shape(ground.convexity(coord));
+        let patch = 0.7 * patch_noise(x, z, 24, SALT_FACE_SNOW ^ 2)
+            + 0.3 * patch_noise(x, z, 6, SALT_FACE_SNOW ^ 3);
+        if patch >= snow_edge_share(above_m, facing, hollow) {
+            return Some(false);
+        }
+    }
+    let (u, v) = if gx.abs() > gz.abs() {
+        (x.div_euclid(3), z)
+    } else {
+        (x, z.div_euclid(3))
+    };
+    let noise = 0.75 * patch_noise(u, v, 7, SALT_FACE_SNOW)
+        + 0.25 * patch_noise(x, z, 4, SALT_FACE_SNOW ^ 1);
+    Some(noise < face_snow_share(slope, above_m))
+}
+
+const SALT_FACE_SNOW: u32 = 0x005E_0FAC;
+
+/// Whether more trees than the map saw may stand here: grass, parks, gardens and woods
+/// below the alpine line, not fields, bare land or water.
+fn fills_free_ground(ground: &Ground, point: XZPoint, x: i32, z: i32) -> bool {
+    use land_cover::{LC_BUILT_UP, LC_GRASSLAND, LC_SHRUBLAND, LC_TREE_COVER};
+    let alpine = match ground.snow_threshold_at(x, z) {
+        i32::MAX | i32::MIN => false,
+        t => {
+            let band = ground.alpine_band_at(x, z) * ground.blocks_per_meter();
+            ground.level(point) >= t - band.round() as i32
+        }
+    };
+    !alpine
+        && matches!(
+            ground.cover_class(point),
+            LC_TREE_COVER | LC_SHRUBLAND | LC_GRASSLAND | LC_BUILT_UP
+        )
+}
+
+const SALT_PARK_CLUMP: u32 = 0x0009_A2C7;
+
+/// Whether a park column stays open lawn though the land cover calls it wooded. Without
+/// measured crowns that class would close a whole park into a wood; a park keeps groups of
+/// trees and trees beside its paths. A wood mapped inside it is left as it is.
+pub(crate) fn park_opening(editor: &WorldEditor, x: i32, z: i32) -> bool {
+    use crate::world_editor::GroundMark;
+    let marked = |kind| editor.ground_marks(kind).is_some_and(|m| m.contains(x, z));
+    if !marked(GroundMark::Park) || marked(GroundMark::Wild) || editor.crowns_measured(x, z) {
+        return false;
+    }
+    let beside_path = [(5, 0), (-5, 0), (0, 5), (0, -5)]
+        .iter()
+        .any(|&(dx, dz)| editor.on_mapped_path(x + dx, z + dz));
+    !beside_path && ground_noise(x, z, 14, SALT_PARK_CLUMP) > 0.3
+}
+
+/// Steepest ground that carries a wood, 75 degrees as `Ground::slope_and_gradient` counts it.
+const WOODED_SLOPE_MAX: i32 = 30;
+const SALT_ROCK_STEP: u32 = 0x00F0_7E60;
+
+/// Share of bare rock on the ground of a wood this steep.
+fn rock_steps(slope: i32) -> f64 {
+    match slope {
+        ..=6 => 0.05,
+        7..=8 => 0.12,
+        9..=14 => 0.2,
+        15..=20 => 0.35,
+        _ => 0.6,
+    }
+}
+
+const SALT_THICKET: u32 = 0x0074_1C4E;
+
+/// Chaparral, maquis, matorral or fynbos: scrub so thick that it holds its slopes like a wood.
+fn thick_scrub(ground: &Ground, coord: XZPoint) -> bool {
+    ground.cover_class(coord) == land_cover::LC_SHRUBLAND
+        && ground
+            .ecoregion(coord)
+            .is_some_and(|eco| eco.biome == crate::ecoregion::EcoBiome::Mediterranean)
+}
+
+/// Whether the land cover has a wood here, young growth or thick scrub too, or trees were
+/// measured over this column or beside it.
+fn holds_wood(ground: &Ground, coord: XZPoint) -> bool {
+    let near = [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3)];
+    ground.cover_class(coord) == land_cover::LC_TREE_COVER
+        || thick_scrub(ground, coord)
+        || near.iter().any(|&(dx, dz)| {
+            let p = XZPoint::new(coord.x + dx, coord.z + dz);
+            let high = ground.canopy_height_m(p);
+            high.is_some_and(|h| h >= crate::canopy::CANOPY_MIN_M)
+        })
+}
+
 /// Whether the canopy map covers this column's lattice cell, and whether it
 /// wants a trunk rooted here. Decided once per cell, at the cell's own trunk
 /// slot, since every column in a cell snaps to that slot anyway. An unmeasured
@@ -284,6 +450,7 @@ pub(crate) fn canopy_verdict(
     spacing: i32,
     tree_pack: Option<&crate::trees::region::RegionLibrary>,
     scale: f64,
+    density: f64,
 ) -> (bool, bool) {
     let (x0, z0) = crate::trees::schematic::slot_cell(x, z, spacing);
     let cell = XZPoint::new(x0 - origin_x, z0 - origin_z);
@@ -309,12 +476,26 @@ pub(crate) fn canopy_verdict(
         // The crown the pack grows at the height the cell measured.
         Some(pack) => {
             let height = ((f64::from(top) * scale).round() as i32).max(1);
+            // Taller trees have wider crowns, so fewer of them fill the same cover.
+            let height = pack.crown_height(height, x, z);
             crate::canopy::slot_probability(fraction, spacing, pack.crown_columns(height))
         }
     };
+    // Above 100 % the chance grows, up to what a closed canopy has. Below 100 % the tree
+    // pass thins, mapped and scattered alike.
+    let p = if density > 1.0 {
+        let fill = if fills_free_ground(ground, XZPoint::new(x - origin_x, z - origin_z), x, z) {
+            (density - 1.0) * FREE_GROUND_FILL
+        } else {
+            0.0
+        };
+        (p * density + fill).min(crate::canopy::SLOT_P_MAX).max(p)
+    } else {
+        p
+    };
     // Its own salt, so no existing draw shifts when the option is off.
     let roll = (land_cover::coord_hash(x ^ 0x434D, z ^ 0x484D) % 10_000) as f64 / 10_000.0;
-    (true, roll < p)
+    (true, density > 0.0 && roll < p)
 }
 
 /// Generate the ground layer for the entire bounding box.
@@ -371,9 +552,15 @@ pub fn generate_ground_region(
     let center_lat = ground
         .anchor()
         .or(args.bbox.as_ref())
-        .map(|b| (b.min().lat() + b.max().lat()) * 0.5)
+        .map(|b| crate::mini_earth::centre(b).0)
         .unwrap_or(0.0);
     let has_land_cover = ground.has_land_cover();
+    let styled =
+        args.regional_style == crate::regional_style::RegionalStyle::On && ground.body().is_earth();
+    let mid_lat = args
+        .bbox
+        .as_ref()
+        .map_or(45.0, |b| crate::mini_earth::centre(b).0);
     let has_canopy = ground.has_canopy();
     let tree_spacing = editor.tree_slot_spacing();
     let tree_pack = editor.tree_pack();
@@ -387,6 +574,13 @@ pub fn generate_ground_region(
     let batch_size: u64 = (total_blocks / desired_updates).max(1);
 
     let mut block_counter: u64 = 0;
+    // --crust: the ground stops at this floor (bedrock included), nothing is filled under it.
+    let tp = crate::caves::prof::now();
+    let crust_floor =
+        crate::crust::Floor::get(editor, args, iter_min_x, iter_max_x, iter_min_z, iter_max_z);
+    let _ = crate::caves::prof::lap("gr_floor", tp);
+    // Ground columns of a Server Earth storey may sit where objects are dropped.
+    let ground_phase = crate::storeys::GroundPhase::enter();
 
     if show_progress {
         println!("{} Generating ground...", "[6/7]".bold());
@@ -423,6 +617,8 @@ pub fn generate_ground_region(
     // Wetland at or under it may be tidal flat, which keeps its mud.
     let sea_max_y = ground.sea_surface_max_y();
     let cropland = CroplandGrid::new(args.fields, args.scale);
+    let nature = editor.nature().cloned();
+    let watered = nature.is_some() && cropland.is_some();
     // Share of forest-floor grass that grows as ferns, by the habitat the forest is in.
     // Undergrowth thins out with dryness: sparse in deserts, thinner on steppe,
     // full in savanna, temperate and boreal country.
@@ -488,6 +684,7 @@ pub fn generate_ground_region(
             };
             // Dwellings' gardens, worked out on the chunk's first built-up column.
             let mut gardens: Option<Option<Box<[bool; 256]>>> = None;
+            let yard_land = editor.yard_land();
             // Fallen rock is only looked for where the relief could hold a cliff.
             let talus_field = (terrain_enabled && planetary_body.is_none())
                 .then(|| {
@@ -526,7 +723,7 @@ pub fn generate_ground_region(
             // section. Gated on full bbox coverage so out-of-bbox columns
             // don't get stone underneath.
             let mut column_fill_y_min = terrain_floor_y() + 1;
-            if args.fillground {
+            if args.fillground && crust_floor.is_none() {
                 let chunk_fully_in_bbox = chunk_min_x == chunk_x << 4
                     && chunk_max_x == (chunk_x << 4) + 15
                     && chunk_min_z == chunk_z << 4
@@ -602,8 +799,39 @@ pub fn generate_ground_region(
                     } else {
                         args.ground_level - i32::from(editor.on_sunk_street(x, z))
                     };
+                    let ground_y = ground_y - i32::from(editor.in_ditch(x, z));
 
                     let coord = XZPoint::new(x - xzbbox.min_x(), z - xzbbox.min_z());
+                    // Server Earth: ground under the visible range is a cloud, nothing else.
+                    if let Some(run) = &args.storey_run {
+                        if crate::storeys::void(x, z) {
+                            block_counter += 1;
+                            continue;
+                        }
+                        if crate::storeys::skin(x, z) {
+                            editor.fill_column_absolute(
+                                crate::block_definitions::BEDROCK,
+                                x,
+                                z,
+                                run.preset.min_y,
+                                (ground_y - 4).min(run.preset.max_y),
+                                false,
+                            );
+                        }
+                        if ground_y < run.preset.terrain_floor_y {
+                            let sea = ground.cover_class(coord) == crate::land_cover::LC_WATER;
+                            crate::storeys::write_cloud(
+                                editor,
+                                run,
+                                x,
+                                z,
+                                args.seed.unwrap_or(0),
+                                sea,
+                            );
+                            block_counter += 1;
+                            continue;
+                        }
+                    }
                     let climate = ground.climate_at(coord);
                     // Slope once per column (used for surface selection and depth), from
                     // unrounded heights so a contour doesn't flicker between tiers.
@@ -612,7 +840,24 @@ pub fn generate_ground_region(
                     } else {
                         (0.0, (0.0, 0.0))
                     };
-                    let slope = slope_f.round() as i32;
+                    // Where grade.bin moved the land, its cover is chosen by the slope it
+                    // had: grass and sand stay on the sides of a fill. Past 1 : 1 it is rock.
+                    let eased = crate::grading::natural_slope(x, z);
+                    let slope = match eased {
+                        Some((was, _)) if slope_f <= 8.0 => was.round() as i32,
+                        _ => slope_f.round() as i32,
+                    };
+                    let wooded = nature.is_some()
+                        && (5..=WOODED_SLOPE_MAX).contains(&slope)
+                        && holds_wood(ground, coord);
+                    // Roots hold the soil: only single steps are the rock of a steeper face.
+                    let slope = if !wooded {
+                        slope
+                    } else if patch_noise(x, z, 3, SALT_ROCK_STEP) < rock_steps(slope) {
+                        7
+                    } else {
+                        4
+                    };
 
                     // On steep terrain, override any existing OSM surface block
                     // (e.g., a quarry's stone, a park's grass) with slope-appropriate
@@ -631,8 +876,11 @@ pub fn generate_ground_region(
                     let lies = |blocks: &[Block]| {
                         editor.check_for_block_absolute(x, ground_y, z, Some(blocks), None)
                     };
+                    let field = editor.field_ground(x, z);
                     let steep_override = terrain_enabled
                         && slope > 4
+                        // Registered fields hold on slopes that are farmed.
+                        && (field == Laid::No || slope > 8)
                         && (slope > 6
                             || !(lies(&[SAND, RED_SAND])
                                 || editor
@@ -720,8 +968,10 @@ pub fn generate_ground_region(
                         // the 0.5 isoline of the smoothed water mask —
                         // instead of either the raw ESA 10 m rectangle grid
                         // or a stochastic noise-dithered transition.
-                        let is_esa_water =
-                            grid_is_water || placed_water || osm_gap || blend_is_water;
+                        // A built bank is land up to its wall.
+                        let is_esa_water = placed_water
+                            || (grid_is_water || osm_gap || blend_is_water)
+                                && !ground.is_built_bank(coord);
 
                         let mut water_y = 0;
                         let mut place_esa_water = false;
@@ -756,18 +1006,69 @@ pub fn generate_ground_region(
                                 editor.set_block_if_absent_absolute(under, x, water_y - 2, z);
                             }
                         } else {
-                            let cover_here = if has_land_cover {
+                            let squared =
+                                yard_land.as_ref().is_some_and(|l| l.square(x, z).is_some());
+                            let cover_here = if squared {
+                                land_cover::LC_BUILT_UP
+                            } else if has_land_cover {
                                 ground.cover_class(coord)
+                            } else if yard_land.as_ref().is_some_and(|l| l.in_town(x, z)) {
+                                // Without the data the land round the houses is a town's.
+                                land_cover::LC_BUILT_UP
                             } else {
                                 0
                             };
+                            // The map of land cover calls the front lawns of a suburb grass or
+                            // trees, and its streets have a walk all along nevertheless.
+                            let suburb = yard_land.as_ref().is_some_and(|yards| {
+                                cover_here != land_cover::LC_BUILT_UP
+                                    && beside_paved_lane(editor, x, z)
+                                    && yards.strip_street(x, z)
+                            });
+                            // Under the trees of a court in an old block lies the court, no forest floor.
+                            let court = cover_here == land_cover::LC_TREE_COVER
+                                && yard_land.as_ref().is_some_and(|l| l.in_old_block(x, z));
+                            let cover_here = if suburb || court {
+                                land_cover::LC_BUILT_UP
+                            } else {
+                                cover_here
+                            };
+                            // The side of an embankment or cutting through a field is grass.
+                            let cover_here = if cover_here == land_cover::LC_CROPLAND
+                                && eased.is_some_and(|(_, moved)| moved)
+                                && slope_f > 1.0
+                            {
+                                land_cover::LC_GRASSLAND
+                            } else {
+                                cover_here
+                            };
                             // A pavement along a street with buildings, worked out once.
                             let street_here =
-                                cover_here == land_cover::LC_BUILT_UP && street_side(editor, x, z);
+                                cover_here == land_cover::LC_BUILT_UP && on_pavement(editor, x, z);
+                            // In North America with a strip of grass along the road.
+                            let strip =
+                                yard_land
+                                    .as_ref()
+                                    .filter(|_| street_here)
+                                    .and_then(|yards| {
+                                        yards.street_strip(x, z, |x, z| beside_road(editor, x, z))
+                                    });
+                            // Beside a street of earth its trodden side instead.
+                            let verge = editor
+                                .streets()
+                                .filter(|_| cover_here == land_cover::LC_BUILT_UP && !street_here)
+                                .and_then(|s| s.verge(x, z));
                             let rock = terrain_surface::Rock::at(climate, x, z, |sx, sz| {
                                 let p = XZPoint::new(sx - xzbbox.min_x(), sz - xzbbox.min_z());
                                 ground.ecoregion(p)
                             });
+                            // A compressed mountain: its ground above the tree line is grey.
+                            let bare_heights = editor.above_mini_tree_line(x, z);
+                            let rock = if bare_heights {
+                                terrain_surface::Rock::Grey
+                            } else {
+                                rock
+                            };
                             // Snow by altitude and terrain shape. An ESA snow/ice cell near
                             // the snow line or in a cold climate is a glacier, which keeps
                             // patches of old snow even below the line.
@@ -790,15 +1091,35 @@ pub fn generate_ground_region(
                                     slope_f,
                                     || ground.convexity(coord),
                                     snow_line.shade(gradient, slope_f),
+                                    snow_line.steep(x, z),
                                     x,
                                     z,
                                 )
                             };
 
-                            // Below a cliff, from gentle ground up to the talus's own angle.
+                            // Its faces are too steep for the rule above, which would leave
+                            // whole peaks grey: above the snow line they are snowed by steepness.
+                            let face = (piste.is_none() && planetary_body.is_none())
+                                .then(|| {
+                                    let facing = snow_line.shade(gradient, slope_f);
+                                    mini_snow_face(
+                                        ground, coord, x, ground_y, z, slope_f, gradient, facing,
+                                    )
+                                })
+                                .flatten();
+                            let snow = match face {
+                                Some(true) => terrain_surface::Snow::Block,
+                                Some(false) => terrain_surface::Snow::None,
+                                None => snow,
+                            };
+
+                            // Below a cliff, from gentle ground up to the talus's own angle, but
+                            // not on the floor of a wood.
                             let talus = match &talus_field {
                                 Some(field)
-                                    if slope <= 6 && terrain_surface::takes_talus(cover_here) =>
+                                    if slope <= 6
+                                        && terrain_surface::takes_talus(cover_here)
+                                        && !(nature.is_some() && holds_wood(ground, coord)) =>
                                 {
                                     field.near(x, z, ground.level_exact(coord))
                                 }
@@ -822,16 +1143,33 @@ pub fn generate_ground_region(
                                     })
                                     .as_ref()
                                     .is_some_and(|g| g[((z & 15) * 16 + (x & 15)) as usize]);
+                            // Between the buildings of a regional town: what lies there by its place.
+                            let common = yard_land
+                                .as_ref()
+                                .filter(|_| {
+                                    cover_here == land_cover::LC_BUILT_UP
+                                        && !street_here
+                                        && !building_footprints.contains(x, z)
+                                        && !editor.block_exists_absolute(x, ground_y, z)
+                                })
+                                .map(|land| land.common(x, z, climate));
                             // Forest cover outside measured clearings, or open cover inside a stand.
                             let floor_here = forest_floor.filter(|_| match cover_here {
-                                land_cover::LC_TREE_COVER => ground
-                                    .canopy_height_m(coord)
-                                    .is_none_or(|h| h >= crate::canopy::CANOPY_MIN_M),
+                                land_cover::LC_TREE_COVER => match ground.canopy_height_m(coord) {
+                                    Some(h) => h >= crate::canopy::CANOPY_MIN_M,
+                                    // Without a reading the clearings of a village are not known.
+                                    None => {
+                                        !editor.nature().is_some_and(|m| m.streets.in_town(x, z))
+                                    }
+                                },
                                 land_cover::LC_GRASSLAND | land_cover::LC_SHRUBLAND => {
                                     in_closed_stand(ground, coord)
                                 }
                                 _ => false,
                             });
+                            let glade = cover_here == land_cover::LC_TREE_COVER
+                                && park_opening(editor, x, z);
+                            let floor_here = floor_here.filter(|_| !glade);
 
                             // The field plot this column's cropland surface came from.
                             let mut cropland_plot: Option<(Plot, Block)> = None;
@@ -842,7 +1180,7 @@ pub fn generate_ground_region(
                                 crate::celestial::surface_palette(
                                     body, slope, center_lat, ground_y, x, z,
                                 )
-                            } else if has_land_cover {
+                            } else if has_land_cover || cover_here != 0 {
                                 // ESA WorldCover + slope-based material selection
                                 let cover = cover_here;
 
@@ -876,12 +1214,25 @@ pub fn generate_ground_region(
                                     terrain_surface::glacier_ice(x, z, slope, || {
                                         ground.convexity(coord)
                                     })
-                                } else if let Some(p) = climate.surface_palette(
-                                    cover,
-                                    x,
-                                    z,
-                                    rock == terrain_surface::Rock::Red,
-                                ) {
+                                } else if let Some(earth) = editor
+                                    .streets()
+                                    .filter(|_| {
+                                        !street_here
+                                            && !editor.street_room().is_some_and(|r| r.paves(x, z))
+                                    })
+                                    .and_then(|s| s.worn_edge(x, z))
+                                {
+                                    (earth, DIRT)
+                                } else if let Some(p) = climate
+                                    .surface_palette(
+                                        cover,
+                                        x,
+                                        z,
+                                        rock == terrain_surface::Rock::Red,
+                                    )
+                                    // A field in a dry country is still a field.
+                                    .filter(|_| !(watered && cover == land_cover::LC_CROPLAND))
+                                {
                                     p
                                 } else if let Some(kind) = floor_here {
                                     floored = true;
@@ -889,7 +1240,44 @@ pub fn generate_ground_region(
                                 } else {
                                     // Select surface block based on ESA land cover class
                                     match cover {
+                                        // A car park is paved by its own drawing, not as pavement.
+                                        _ if !editor.in_car_park(x, z)
+                                            && editor
+                                                .street_room()
+                                                .is_some_and(|r| r.paves(x, z)) =>
+                                        {
+                                            let alley = editor
+                                                .street_room()
+                                                .and_then(|r| r.alley(editor.streets(), x, z));
+                                            let kerb = editor
+                                                .streets()
+                                                .filter(|_| beside_asphalt(editor, x, ground_y, z))
+                                                .and_then(|s| s.kerb(x, z, true));
+                                            let own = || pavement_block(editor.streets(), x, z);
+                                            (alley.or(kerb).unwrap_or_else(own), STONE)
+                                        }
+                                        land_cover::LC_TREE_COVER
+                                            if crate::mini_earth::biome_at(x, z)
+                                                == crate::mini_earth::biome::JUNGLE =>
+                                        {
+                                            match ground_noise(x, z, 6, SALT_SHRUB_DIRT) {
+                                                n if n < 0.35 => (MOSS_BLOCK, DIRT),
+                                                n if n < 0.55 => (PODZOL, DIRT),
+                                                _ => (GRASS_BLOCK, DIRT),
+                                            }
+                                        }
                                         land_cover::LC_TREE_COVER => (GRASS_BLOCK, DIRT),
+                                        land_cover::LC_SHRUBLAND
+                                            if crate::mini_earth::biome_at(x, z)
+                                                == crate::mini_earth::biome::BUSHLAND =>
+                                        {
+                                            match ground_noise(x, z, 7, SALT_SHRUB_DIRT) {
+                                                n if n < 0.2 => (STONE, STONE),
+                                                n if n < 0.3 => (ANDESITE, STONE),
+                                                n if n < 0.55 => (COARSE_DIRT, DIRT),
+                                                _ => (GRASS_BLOCK, DIRT),
+                                            }
+                                        }
                                         land_cover::LC_SHRUBLAND => {
                                             // Coarse-dirt patches on a fifth of the ground.
                                             let noise = ground_noise(x, z, 5, SALT_SHRUB_DIRT);
@@ -904,6 +1292,13 @@ pub fn generate_ground_region(
                                                 (GRASS_BLOCK, DIRT)
                                             }
                                         }
+                                        land_cover::LC_GRASSLAND
+                                            if crate::mini_earth::biome_at(x, z)
+                                                == crate::mini_earth::biome::SAVANNA
+                                                && ground_noise(x, z, 9, SALT_SHRUB_DIRT) < 0.3 =>
+                                        {
+                                            (COARSE_DIRT, DIRT)
+                                        }
                                         land_cover::LC_GRASSLAND => (GRASS_BLOCK, DIRT),
                                         land_cover::LC_CROPLAND => match &cropland {
                                             // No plot under a column a mapped feature holds.
@@ -911,7 +1306,15 @@ pub fn generate_ground_region(
                                                 if !editor
                                                     .block_exists_absolute(x, ground_y, z) =>
                                             {
-                                                let plot = grid.plot_at(x, z);
+                                                let plot = match args.villages.field_crops {
+                                                    FieldCrops::Classic => grid.plot_at(x, z),
+                                                    FieldCrops::Climate => {
+                                                        grid.plot_in(x, z, |x, z| {
+                                                            editor.local_climate(x, z)
+                                                        })
+                                                    }
+                                                }
+                                                .in_country(nature.as_deref(), None, x, z);
                                                 let top = plot.surface(x, z);
                                                 cropland_plot = Some((plot, top));
                                                 (top, DIRT)
@@ -919,10 +1322,42 @@ pub fn generate_ground_region(
                                             _ => (FARMLAND, DIRT),
                                         },
                                         land_cover::LC_BUILT_UP
+                                            if strip.is_some()
+                                                && beside_asphalt(editor, x, ground_y, z) =>
+                                        {
+                                            strip.unwrap_or((GRASS_BLOCK, DIRT))
+                                        }
+                                        land_cover::LC_BUILT_UP
                                             if street_here
                                                 && beside_asphalt(editor, x, ground_y, z) =>
                                         {
-                                            (SMOOTH_STONE, STONE)
+                                            (
+                                                editor
+                                                    .streets()
+                                                    .and_then(|s| {
+                                                        // Painted in pieces it reads as rubble.
+                                                        let whole = editor.street_room().is_none();
+                                                        s.kerb(x, z, whole)
+                                                    })
+                                                    .unwrap_or(SMOOTH_STONE),
+                                                STONE,
+                                            )
+                                        }
+                                        land_cover::LC_BUILT_UP if verge.is_some() => {
+                                            (verge.unwrap_or(GRASS_BLOCK), DIRT)
+                                        }
+                                        land_cover::LC_BUILT_UP
+                                            if street_here && yard_land.is_some() =>
+                                        {
+                                            yard_land
+                                                .as_ref()
+                                                .and_then(|yards| yards.verge(x, z))
+                                                .unwrap_or_else(|| {
+                                                    (pavement_block(editor.streets(), x, z), STONE)
+                                                })
+                                        }
+                                        land_cover::LC_BUILT_UP if common.is_some() => {
+                                            common.unwrap_or((GRASS_BLOCK, DIRT))
                                         }
                                         land_cover::LC_BUILT_UP if garden_here => {
                                             gardened = true;
@@ -934,7 +1369,7 @@ pub fn generate_ground_region(
                                             )
                                         }
                                         land_cover::LC_BUILT_UP if street_here => {
-                                            (pavement_block(x, z), STONE)
+                                            (pavement_block(editor.streets(), x, z), STONE)
                                         }
                                         // Ground reads the flag from args; roads and roofs read the
                                         // process flag set from the same args (surfaces::patches).
@@ -943,7 +1378,8 @@ pub fn generate_ground_region(
                                         }
                                         land_cover::LC_BUILT_UP => {
                                             let h = land_cover::coord_hash(x, z) % 100;
-                                            if h < 72 {
+                                            // Cracked paving belongs under ruins.
+                                            if h < 72 || regional_streets::on() {
                                                 (STONE_BRICKS, STONE)
                                             } else if h < 87 {
                                                 (CRACKED_STONE_BRICKS, STONE)
@@ -952,6 +1388,22 @@ pub fn generate_ground_region(
                                             } else {
                                                 (COBBLESTONE, STONE)
                                             }
+                                        }
+                                        land_cover::LC_BARE
+                                            if crate::mini_earth::biome_at(x, z)
+                                                == crate::mini_earth::biome::STONE_DESERT =>
+                                        {
+                                            match ground_noise(x, z, 11, SALT_SHRUB_DIRT) {
+                                                n if n < 0.4 => (GRAVEL, STONE),
+                                                n if n < 0.7 => (RED_SAND, STONE),
+                                                _ => (STONE, STONE),
+                                            }
+                                        }
+                                        land_cover::LC_BARE
+                                            if crate::mini_earth::biome_at(x, z)
+                                                == crate::mini_earth::biome::SALT_FLAT =>
+                                        {
+                                            (CALCITE, STONE)
                                         }
                                         land_cover::LC_BARE | land_cover::LC_SNOW_ICE => {
                                             // Skip isolated bare pixels (surrounded by non-bare)
@@ -1045,6 +1497,42 @@ pub fn generate_ground_region(
                             } else {
                                 (GRASS_BLOCK, DIRT)
                             };
+
+                            let surface_block = if face == Some(false) && slope > 8 {
+                                terrain_surface::steep_palette(
+                                    x,
+                                    z,
+                                    ground_y,
+                                    slope.max(9),
+                                    cover_here,
+                                    rock,
+                                    || 0.0,
+                                )
+                                .0
+                            } else if bare_heights {
+                                match surface_block {
+                                    COARSE_DIRT
+                                    | DIRT
+                                    | PODZOL
+                                    | crate::block_definitions::GRANITE
+                                    | crate::block_definitions::BROWN_TERRACOTTA => {
+                                        crate::climate::speckle(STONE, x, z)
+                                    }
+                                    other => other,
+                                }
+                            } else {
+                                surface_block
+                            };
+
+                            let (surface_block, under_block) = terrain_surface::mini_dry_ground(
+                                climate,
+                                rock,
+                                cover_here,
+                                if talus_block.is_some() { 5 } else { slope },
+                                surface_block,
+                                (x, ground_y, z),
+                            )
+                            .unwrap_or((surface_block, under_block));
 
                             // Garden detail takes only the columns no mapped feature
                             // claimed: no surface placed, nothing sealed, no footprint;
@@ -1213,7 +1701,7 @@ pub fn generate_ground_region(
                                         e.on_mapped_path(a, b)
                                             || (has_land_cover
                                                 && e.cover_class(a, b) == land_cover::LC_BUILT_UP
-                                                && street_side(e, a, b))
+                                                && on_pavement(e, a, b))
                                     },
                                 )
                             };
@@ -1233,7 +1721,9 @@ pub fn generate_ground_region(
                                 && snow == terrain_surface::Snow::None
                                 && top.is_some_and(|b| SIDEWALK_PAVING.contains(&b))
                                 && kerb_slab(editor, x, ground_y, z)
+                                && !kerb_by_garden(editor, x, ground_y, z)
                                 && !editor.near_crossing(x, z)
+                                && strip.is_none()
                             {
                                 editor.set_block_if_absent_absolute(
                                     ANDESITE_SLAB,
@@ -1257,7 +1747,7 @@ pub fn generate_ground_region(
                                     matches!(
                                         b,
                                         STONE_STAIRS | POLISHED_DEEPSLATE_SLAB | STONE_BLOCK_SLAB
-                                    )
+                                    ) || fit_slabs() && b.name().ends_with("_slab")
                                 })
                             {
                                 let eighths =
@@ -1428,6 +1918,7 @@ pub fn generate_ground_region(
                                     tree_spacing,
                                     tree_pack.as_deref(),
                                     args.scale,
+                                    editor.nature_rules().planting(),
                                 )
                             } else {
                                 (false, false)
@@ -1469,9 +1960,19 @@ pub fn generate_ground_region(
                             });
                             // Placed before the vegetation pass, whose own guard then sees
                             // the trunk and leaves the column alone.
-                            if canopy_tree
+                            let estate_tree = yard_land
+                                .as_ref()
+                                .filter(|_| survey_owned.is_none())
+                                .and_then(|l| match canopy_tree {
+                                    true => l.estate_crown(editor, building_footprints, x, z),
+                                    false => l.estate_tree(editor, building_footprints, x, z),
+                                });
+                            let canopy_tree = canopy_tree
+                                && field != Laid::Kept
+                                && yard_land.as_ref().is_none_or(|l| !l.on_plot(x, z));
+                            if (canopy_tree || estate_tree.is_some())
                                 && survey_allows_tree
-                                && slope <= 4
+                                && (slope <= 4 || wooded)
                                 && ground_allows_trees
                                 && !tunnel_footprint.contains(x, z)
                                 && !editor.block_exists_absolute(x, ground_y + 1, z)
@@ -1493,12 +1994,22 @@ pub fn generate_ground_region(
                                     );
                                 }
                                 // A raised or lowered sidewalk moved its column off the ground level.
-                                tree::Tree::create_from_canopy(
-                                    editor,
-                                    (x, 1 + shift, z),
-                                    Some(building_footprints),
-                                    Some(bridge_surface),
-                                );
+                                let at = (x, 1 + shift, z);
+                                match estate_tree {
+                                    Some(h) => tree::Tree::create_planted(
+                                        editor,
+                                        at,
+                                        &crate::nature_region::trees::of_height(editor, x, z, h),
+                                        Some(building_footprints),
+                                        Some(bridge_surface),
+                                    ),
+                                    None => tree::Tree::create_from_canopy(
+                                        editor,
+                                        at,
+                                        Some(building_footprints),
+                                        Some(bridge_surface),
+                                    ),
+                                }
                                 if let Some(b) = paved {
                                     if !editor.block_exists_absolute(x, ground_y + 1, z) {
                                         editor.set_block_absolute(
@@ -1519,12 +2030,13 @@ pub fn generate_ground_region(
                             {
                                 // A mown lawn: a tuft here and there, flowers from the decoration pass.
                                 editor.set_block_absolute(GRASS, x, ground_y + 1, z, None, None);
-                            } else if has_land_cover
+                            } else if (has_land_cover || cover_here != 0)
+                                && field == Laid::No
                                 && survey_owned.is_none()
                                 && !sealed
                                 && !editor.block_exists_absolute(x, ground_y + 1, z)
                             {
-                                let cover = ground.cover_class(coord);
+                                let cover = cover_here;
                                 let mut rng = crate::deterministic_rng::coord_rng(x, z, 0);
                                 // Worn coarse-dirt ground carries half the grass of a lawn.
                                 let worn = editor.check_for_block_absolute(
@@ -1535,10 +2047,14 @@ pub fn generate_ground_region(
                                     None,
                                 );
                                 // A mown lawn keeps a short sward: no tall grass, no wild bushes.
-                                let mown = editor.is_lawn(x, z);
+                                // So does the garden of a house.
+                                let mown = editor.is_lawn(x, z)
+                                    || cover != land_cover::LC_BUILT_UP
+                                        && yard_land.as_ref().is_some_and(|l| l.on_plot(x, z));
                                 let sward = climate_sward(climate)
                                     * if worn { 0.5 } else { 1.0 }
-                                    * if mown { MOWN_SWARD } else { 1.0 };
+                                    * if mown { MOWN_SWARD } else { 1.0 }
+                                    * editor.nature_rules().plants;
                                 // Litter carries ferns alone; the sward under a crown thins out.
                                 let litter = floored
                                     && editor.check_for_block_absolute(
@@ -1562,7 +2078,7 @@ pub fn generate_ground_region(
 
                                 match cover {
                                     land_cover::LC_TREE_COVER
-                                        if slope <= 4
+                                        if (slope <= 4 || wooded)
                                             && ground_allows_trees
                                             && !tunnel_footprint.contains(x, z) =>
                                     {
@@ -1576,11 +2092,25 @@ pub fn generate_ground_region(
                                             30
                                         };
                                         let choice = rng.random_range(0..tree_rate);
-                                        if choice == 0
+                                        if choice != 0
+                                            && !glade
                                             && !canopy_covered
                                             && !editor.under_mapped_crown(x, z)
                                         {
-                                            tree::Tree::create(
+                                            tree::Tree::create_extra(
+                                                editor,
+                                                (x, 1 + shift, z),
+                                                1.0 / f64::from(tree_rate),
+                                                Some(building_footprints),
+                                                Some(bridge_surface),
+                                            );
+                                        }
+                                        if choice == 0
+                                            && !glade
+                                            && !canopy_covered
+                                            && !editor.under_mapped_crown(x, z)
+                                        {
+                                            tree::Tree::create_on_cover(
                                                 editor,
                                                 (x, 1 + shift, z),
                                                 Some(building_footprints),
@@ -1637,6 +2167,11 @@ pub fn generate_ground_region(
                                             );
                                         }
                                     }
+                                    land_cover::LC_BUILT_UP if common.is_some() => {
+                                        if let Some(yards) = &yard_land {
+                                            yards.common_plants(editor, x, z);
+                                        }
+                                    }
                                     // A garden: a lawn with the odd tuft, flower and shrub.
                                     land_cover::LC_BUILT_UP
                                         if garden_laid && ground_is_natural && !mown =>
@@ -1674,7 +2209,11 @@ pub fn generate_ground_region(
                                     }
                                     land_cover::LC_SHRUBLAND if ground_is_natural => {
                                         let choice = rng.random_range(0..100);
-                                        if choice < 2 && !mown {
+                                        // Thick scrub has thickets, with ways through between.
+                                        let thick = nature.is_some() && thick_scrub(ground, coord);
+                                        let thicket = || patch_noise(x, z, 7, SALT_THICKET) * 18.0;
+                                        let bushes = if thick { 2 + thicket() as i32 } else { 2 };
+                                        if choice < bushes && !mown {
                                             crate::element_processing::bush::place_bush(
                                                 editor,
                                                 x,
@@ -1784,7 +2323,12 @@ pub fn generate_ground_region(
                                         let choice = rng.random_range(0..100);
                                         // Standing water in pools rather than single-block
                                         // holes, and only where it cannot run off downhill.
-                                        if patch_noise(x, z, 5, SALT_WETLAND_POOLS) < 0.28
+                                        if patch_noise(
+                                            x,
+                                            z,
+                                            WETLAND_POOL_SPACING,
+                                            SALT_WETLAND_POOLS,
+                                        ) < WETLAND_POOL_SHARE
                                             && editor.water_source_is_enclosed(x, z)
                                         {
                                             editor.set_block_absolute(
@@ -1876,6 +2420,41 @@ pub fn generate_ground_region(
                                         }
                                     }
                                     _ => {}
+                                }
+                                // Town ground that nothing above plants, or only thinly. The block
+                                // test comes first: most town columns are paved.
+                                if styled
+                                    && editor.check_for_block_absolute(
+                                        x,
+                                        ground_y,
+                                        z,
+                                        Some(&[GRASS_BLOCK]),
+                                        None,
+                                    )
+                                    && !editor.block_exists_absolute(x, ground_y + 1, z)
+                                {
+                                    let lawn = editor.is_lawn(x, z);
+                                    let plot = yard_land.as_ref().is_some_and(|l| l.on_plot(x, z));
+                                    // A garden or park lawn the satellite takes for a field is
+                                    // still one.
+                                    let town = matches!(
+                                        cover,
+                                        land_cover::LC_BUILT_UP
+                                            | land_cover::LC_BARE
+                                            | land_cover::LC_MOSS
+                                    ) || cover == land_cover::LC_CROPLAND
+                                        && (lawn || plot);
+                                    if town {
+                                        let keep = if lawn || plot && common.is_none() {
+                                            crate::tufts::Keep::Mown
+                                        } else {
+                                            crate::tufts::Keep::Rough
+                                        };
+                                        let lat = ground.local_lat(coord).unwrap_or(mid_lat).abs();
+                                        crate::tufts::place(
+                                            editor, x, ground_y, z, keep, climate, lat,
+                                        );
+                                    }
                                 }
                             }
                         } // end else (non-water)
@@ -2012,16 +2591,48 @@ pub fn generate_ground_region(
 
                     // Fill underground; column_fill_y_min skips already-Uniform sections.
                     if args.fillground {
+                        let tp = crate::caves::prof::now();
                         editor.fill_column_absolute(
                             STONE,
                             x,
                             z,
-                            column_fill_y_min,
+                            crust_floor
+                                .as_ref()
+                                .map_or(column_fill_y_min, |c| c.at(x, z) - c.bedrock),
                             ground_y - 3,
                             true, // skip_existing: don't overwrite blocks placed by element processing
                         );
+                        let _ = crate::caves::prof::lap("gr_fill", tp);
                     }
-                    bedrock[(z & 15) as usize] |= 1 << (x & 15);
+                    // Vanilla bedrock floor: solid at the terrain floor, ragged for four layers
+                    // above it. Seeded by world seed + column, never by the piece, so pieces
+                    // built apart agree. Kept clear of the surface crust. Flat under and beside
+                    // water, which goes down close to it.
+                    let vanilla_floor = if crust_floor.is_some() {
+                        0
+                    } else if editor.water_field_beside(x, z) {
+                        1
+                    } else {
+                        crate::world_editor::common::BEDROCK_LAYERS
+                    };
+                    for dy in 0..vanilla_floor {
+                        let y = terrain_floor_y() + dy;
+                        if dy == 0 {
+                            // The flat bottom layer is laid per chunk below.
+                            if !crate::storeys::hidden(x, z) {
+                                bedrock[(z & 15) as usize] |= 1 << (x & 15);
+                            }
+                        } else if y <= ground_y - 3
+                            && crate::world_editor::common::bedrock_at(
+                                args.seed.unwrap_or(0),
+                                x,
+                                z,
+                                dy,
+                            )
+                        {
+                            editor.set_block_absolute(BEDROCK, x, y, z, None, Some(&[BEDROCK]));
+                        }
+                    }
 
                     water_memo.forget(x, z);
                     block_counter += 1;
@@ -2039,7 +2650,7 @@ pub fn generate_ground_region(
                     }
                 }
             }
-            // Bedrock is a flat plane at the terrain floor, as in vanilla.
+            // The bottom of the vanilla bedrock floor (none with --crust).
             editor.set_chunk_layer_absolute(BEDROCK, chunk_x, chunk_z, terrain_floor_y(), &bedrock);
         }
 
@@ -2047,6 +2658,7 @@ pub fn generate_ground_region(
         // at the end of generation for maximum throughput.
     }
 
+    drop(ground_phase);
     // Plant patches need every column of the region finished first, and grow
     // around any rocks and bushes scattered there.
     crate::ground_scatter::scatter_region(
@@ -2529,6 +3141,11 @@ fn street_top(editor: &WorldEditor, x: i32, y: i32, z: i32) -> bool {
         || editor.check_for_block_absolute(x, y, z, Some(STREET), None)
         || (editor.on_sett_street(x, z)
             && editor.check_for_block_absolute(x, y, z, Some(COBBLED), None))
+        || editor.on_carriageway(x, z)
+            && editor
+                .streets()
+                .and_then(|s| s.laid_street(x, z))
+                .is_some_and(|stone| editor.check_for_block_absolute(x, y, z, Some(&[stone]), None))
 }
 
 /// The street surface a kerb runs along: asphalt and the paint on it, so a zebra or a stop line
@@ -2550,7 +3167,7 @@ fn kerb_slab(editor: &WorldEditor, x: i32, y: i32, z: i32) -> bool {
                 .iter()
                 .any(|&(dx, dz)| street(a + dx, b + dz))
     };
-    if !kerb(x, z) {
+    if !kerb(x, z) || regional_streets::on() && kerb_finger(editor, x, y, z) {
         return false;
     }
     if straight_kerb(editor, x, y, z) {
@@ -2580,11 +3197,52 @@ fn kerb_slab(editor: &WorldEditor, x: i32, y: i32, z: i32) -> bool {
     false
 }
 
+/// Whether the pavement at (x, y, z) has a street close on two opposite sides: a narrow finger
+/// between parking bays, where kerb slabs all round stand on the street as a stone frame.
+fn kerb_finger(editor: &WorldEditor, x: i32, y: i32, z: i32) -> bool {
+    [(1, 0), (0, 1)].iter().any(|&(dx, dz)| {
+        [1, -1].iter().all(|side| {
+            (1..=3).any(|k| street_top(editor, x + side * k * dx, y, z + side * k * dz))
+        })
+    })
+}
+
+/// Whether a kerb has the bed, lawn or fence of a yard behind it in place of a pavement. It then
+/// stays flat: the one block beside the road is all there is to walk on.
+pub(crate) fn kerb_by_garden(editor: &WorldEditor, x: i32, y: i32, z: i32) -> bool {
+    let Some(yards) = editor.yard_land() else {
+        return false;
+    };
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+        let (a, b) = (x + dx, z + dz);
+        // Yards are laid before any ground, so what other cells of this pass set does not count.
+        yards.on_plot(a, b)
+            && ((y - 1..=y + 1)
+                .any(|h| editor.check_for_block_absolute(a, h, b, Some(YARD_GROUND), None))
+                || editor
+                    .get_block_absolute(a, y + 1, b)
+                    .is_some_and(|up| up != ANDESITE_SLAB && up != SNOW_LAYER))
+    })
+}
+
+const YARD_GROUND: &[Block] = &[
+    GRASS_BLOCK,
+    COARSE_DIRT,
+    DIRT_PATH,
+    PODZOL,
+    MOSS_BLOCK,
+    FARMLAND,
+    GRAVEL,
+];
+
 /// Pavement: light grey concrete and andesite mixed block by block, or in Europe smooth stone flags,
 /// whose joints read as laid slabs. Patches of andesite read as stains; single blocks do not.
-pub(crate) fn pavement_block(x: i32, z: i32) -> Block {
+pub(crate) fn pavement_block(streets: Option<&regional_streets::Land>, x: i32, z: i32) -> Block {
+    if let Some(block) = streets.and_then(|s| s.pavement(x, z)) {
+        return block;
+    }
     pavement_block_with(
-        crate::element_processing::surfaces::concrete_pavements(),
+        crate::element_processing::surfaces::concrete_pavements_at(x, z),
         x,
         z,
     )
@@ -2888,6 +3546,7 @@ fn road_top(editor: &WorldEditor, x: i32, z: i32, block: Block) -> bool {
 /// get the stair curb.
 fn ramp_for(surface: Block) -> Option<Block> {
     match surface {
+        s if ROAD_TOPS.contains(&s) && fit_slabs() => road_slab(s),
         s if ROAD_TOPS.contains(&s) => Some(POLISHED_DEEPSLATE_SLAB),
         GRAY_CONCRETE | BLACK_CONCRETE => Some(STONE_BLOCK_SLAB),
         _ => None,
@@ -3074,11 +3733,32 @@ fn street_side(editor: &WorldEditor, x: i32, z: i32) -> bool {
             .iter()
             .any(|&k| hit(x + k, z) || hit(x - k, z) || hit(x, z + k) || hit(x, z - k))
     };
-    near(&|a, b| editor.on_carriageway(a, b), &[1, 3, 5, 6])
+    near(&|a, b| paved_lane(editor, a, b), &[1, 3, 5, 6])
         && near(
             &|a, b| editor.on_wall_footprint(a, b),
             &[1, 2, 4, 6, 8, 10, 12, 14, 16],
         )
+}
+
+/// `street_side`, and in a regional town the two blocks beside a paved carriageway wherever its
+/// buildings stand: people walk there.
+pub(crate) fn on_pavement(editor: &WorldEditor, x: i32, z: i32) -> bool {
+    let town = || editor.yard_land().is_some_and(|l| l.town_street(x, z));
+    street_side(editor, x, z) || beside_paved_lane(editor, x, z) && town()
+}
+
+fn paved_lane(editor: &WorldEditor, x: i32, z: i32) -> bool {
+    editor.on_carriageway(x, z) && !editor.streets().is_some_and(|s| s.on_bare_street(x, z))
+}
+
+/// The first row of blocks along a paved carriageway.
+fn beside_road(editor: &WorldEditor, x: i32, z: i32) -> bool {
+    let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    !editor.on_carriageway(x, z) && sides.iter().any(|&(a, b)| paved_lane(editor, x + a, z + b))
+}
+
+fn beside_paved_lane(editor: &WorldEditor, x: i32, z: i32) -> bool {
+    (-2..=2).any(|a| (-2..=2).any(|b| paved_lane(editor, x + a, z + b)))
 }
 
 /// A kerb cell on a straight edge (five in a line), or on a run of three that turns a street
@@ -3189,7 +3869,56 @@ pub(crate) fn patch_noise(x: i32, z: i32, scale: i32, salt: u32) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mini_earth_face_keeps_less_snow_the_steeper_it_is() {
+        use super::face_snow_share as share;
+        let edge = super::snow_edge_share;
+        assert_eq!(
+            (edge(-250.0, 1.0, 1.0), edge(250.0, -1.0, -1.0)),
+            (0.0, 1.0)
+        );
+        assert!((edge(0.0, 0.0, 0.0) - 0.5).abs() < 1e-9);
+        assert!(edge(0.0, 0.5, 0.5) > 0.6 && edge(0.0, -0.5, -0.5) < 0.4);
+        assert_eq!(share(8.0, 100.0), 1.0);
+        assert!((share(8.01, 0.0) - 0.7).abs() < 0.01);
+        assert!((share(22.0, 0.0) - 0.15).abs() < 0.01);
+        assert!(share(15.0, 2000.0) > share(15.0, 0.0));
+        assert_eq!(share(22.1, 5000.0), 0.0);
+    }
+
+    #[test]
+    fn wetland_pools_cover_about_their_share_of_wetland() {
+        let pools = (0..400)
+            .flat_map(|x| (0..400).map(move |z| (x, z)))
+            .filter(|&(x, z)| {
+                let (scale, salt) = (super::WETLAND_POOL_SPACING, super::SALT_WETLAND_POOLS);
+                super::patch_noise(x, z, scale, salt) < super::WETLAND_POOL_SHARE
+            })
+            .count();
+        let share = pools as f64 / 160_000.0;
+        assert!((0.11..0.17).contains(&share), "{share}");
+    }
+
     use super::*;
+
+    #[test]
+    fn a_narrow_finger_of_pavement_between_bays_gets_no_kerb() {
+        let bbox = XZBBox::rect_from_xz_lengths(64.0, 64.0).unwrap();
+        let llbbox = crate::coordinate_system::geographic::LLBBox::new(0.0, 0.0, 1.0, 1.0).unwrap();
+        let mut editor = WorldEditor::new("unused".into(), &bbox, llbbox);
+        // Road along z < 10, pavement behind it, and a finger 3 wide into bays at x 20..=22.
+        for (x, z) in (10..40).flat_map(|x| (4..14).map(move |z| (x, z))) {
+            let finger = (20..=22).contains(&x) && z >= 6;
+            let block = if z < 10 && !finger {
+                GRAY_CONCRETE_POWDER
+            } else {
+                ANDESITE
+            };
+            editor.set_block_absolute(block, x, 0, z, None, None);
+        }
+        assert!(kerb_finger(&editor, 20, 0, 7) && kerb_finger(&editor, 21, 0, 6));
+        assert!(!kerb_finger(&editor, 15, 0, 10) && !kerb_finger(&editor, 30, 0, 11));
+    }
 
     #[test]
     fn raceway_runoff_follows_track_width_scale_and_surface() {
@@ -4499,6 +5228,80 @@ mod tests {
     }
 
     #[test]
+    fn woods_climb_steep_slopes_but_no_cliffs() {
+        use crate::land_cover::{InlandWater, LandCoverData};
+        use clap::Parser;
+        const SIDE: usize = 96;
+        let last = SIDE as i32 - 1;
+        let bbox = XZBBox::rect_from_min_max(0, 0, last, last).unwrap();
+        let args = Args::parse_from(["arnis", "--bbox", "1,2,3,4"].iter());
+        // Trunks of a wood over ground rising `rise` a block, and the soil in 100 columns.
+        let wood_on = |rise: f32, regional: bool| {
+            let ground = crate::ground::Ground::new_elevation_test(
+                vec![(0..SIDE).map(|x| x as f32 * rise).collect(); SIDE],
+                SIDE,
+                SIDE,
+            )
+            .with_land_cover_test(LandCoverData {
+                grid: vec![vec![land_cover::LC_TREE_COVER; SIDE]; SIDE],
+                water_distance: vec![vec![0; SIDE]; SIDE],
+                water_blend_cache: Default::default(),
+                beach_tiles: Default::default(),
+                inland_water: InlandWater::new(SIDE, SIDE),
+                width: SIDE,
+                height: SIDE,
+                cells_per_meter: 1.0,
+            });
+            if regional {
+                let nowhere = XZBBox::rect_from_min_max(9000, 9000, 9001, 9001).unwrap();
+                ground.set_nature(crate::nature_region::NatureMap::of_town(
+                    48.0, 11.0, &nowhere,
+                ));
+            }
+            let mut editor = garden_editor(&bbox, &[]);
+            editor.set_ground(std::sync::Arc::new(ground.clone()));
+            let empty = crate::floodfill_cache::CoordinateBitmap::new_empty();
+            generate_ground_region(
+                &mut editor,
+                &ground,
+                &args,
+                &bbox,
+                &empty,
+                &empty,
+                &BridgeSurfaceMap::empty(),
+                0,
+                last,
+                0,
+                last,
+                false,
+            );
+            let wood = Some(crate::ground_decoration::WOOD);
+            // The ground levels out at the edge of the test's heights.
+            let inner = || (12..=last - 12).flat_map(|x| (0..=last).map(move |z| (x, z)));
+            let count = |y: i32, of| {
+                inner()
+                    .filter(|&(x, z)| editor.check_for_block(x, y, z, of))
+                    .count()
+            };
+            let soil = Some(crate::terrain_surface::TALUS_BURIES);
+            (count(2, wood), count(0, soil) * 100 / inner().count())
+        };
+        assert!(wood_on(0.2, true).0 > 40);
+        let (trunks, soil) = wood_on(0.75, true);
+        assert!(
+            trunks > 40 && soil > 85,
+            "37 degrees: {trunks} trunks, soil {soil}"
+        );
+        let (trunks, soil) = wood_on(1.4, true);
+        assert!(
+            trunks > 40 && (65..95).contains(&soil),
+            "54 degrees: {trunks}, soil {soil}"
+        );
+        assert_eq!(wood_on(0.75, false).0, 0, "with the style off as before");
+        assert_eq!(wood_on(4.5, true).0, 0, "a cliff");
+    }
+
+    #[test]
     fn the_uphill_side_of_a_fountain_keeps_a_single_water_surface() {
         use crate::floodfill_cache::CoordinateBitmap;
         use clap::Parser;
@@ -4731,7 +5534,7 @@ mod tests {
             for x in 0..250 {
                 if (x, z) == crate::trees::schematic::trunk_slot_s(x, z, 5) {
                     slots += 1;
-                    trees += u32::from(canopy_verdict(&ground, x, z, 0, 0, 5, pack, scale).1);
+                    trees += u32::from(canopy_verdict(&ground, x, z, 0, 0, 5, pack, scale, 1.0).1);
                 }
             }
         }

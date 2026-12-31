@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 pub struct Bench {
     on: bool,
     last: Instant,
+    cpu: u64,
 }
 
 impl Bench {
@@ -12,20 +13,28 @@ impl Bench {
         Self {
             on,
             last: Instant::now(),
+            cpu: crate::caves::prof::process_cpu(),
         }
     }
 
     /// Report time since the previous mark/reset, then restart the clock.
     pub fn mark(&mut self, label: &str) {
         if self.on {
-            eprintln!("[BENCHMARK] {label}_ms={}", self.last.elapsed().as_millis());
+            let cpu = crate::caves::prof::process_cpu();
+            eprintln!(
+                "[BENCHMARK] {label}_ms={} {label}_cpu_ms={}",
+                self.last.elapsed().as_millis(),
+                cpu.saturating_sub(self.cpu) / 1_000_000
+            );
             self.last = Instant::now();
+            self.cpu = cpu;
         }
     }
 
     /// Restart the clock without printing.
     pub fn reset(&mut self) {
         self.last = Instant::now();
+        self.cpu = crate::caves::prof::process_cpu();
     }
 
     /// Leave a phase reported on its own line out of the next mark.

@@ -76,7 +76,12 @@ impl ClimateField {
     }
 
     pub fn lat(&self, coord: XZPoint) -> f64 {
-        (self.geo)(f64::from(coord.x) + 0.5, f64::from(coord.z) + 0.5).0
+        self.position(coord).0
+    }
+
+    /// Latitude and longitude.
+    pub fn position(&self, coord: XZPoint) -> (f64, f64) {
+        (self.geo)(f64::from(coord.x) + 0.5, f64::from(coord.z) + 0.5)
     }
 }
 

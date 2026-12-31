@@ -168,6 +168,20 @@ fn error_payload(message: &str) -> serde_json::Value {
     json!({ "progress": 0.0, "message": format!("Error! {truncated}"), "detail": message })
 }
 
+/// Something asked for that this run leaves out: the console, a `warning` record of
+/// `--progress-json` and the status line.
+pub fn warn(message: &str) {
+    eprintln!("{message}");
+    crate::progress_json::record("warning", json!({ "message": message }));
+    // The window lists these apart from the status line, which the next stage takes over.
+    if let Some(window) = get_main_window() {
+        let payload = json!({ "progress": MESSAGE_ONLY, "message": "", "warning": message });
+        if let Err(e) = window.emit("progress-update", payload) {
+            eprintln!("Failed to emit progress event: {e}");
+        }
+    }
+}
+
 pub fn emit_gui_error(message: &str) {
     crate::progress_json::error(message);
     let payload = error_payload(message);

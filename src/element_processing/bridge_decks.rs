@@ -2,7 +2,7 @@
 
 use crate::block_definitions::*;
 use crate::bresenham::bresenham_line;
-use crate::element_processing::bridge_styles::BridgeStyle;
+use crate::element_processing::bridge_styles::{arch_segment, BridgeStyle};
 use crate::element_processing::bridges::{
     deck_columns, grade_obstacle, is_non_vehicular_bridge_highway, way_cells, BridgeMemberInfo,
     BridgeStructureMap, BridgeSurfaceMap,
@@ -20,6 +20,8 @@ const GAP_FILL_MAX: i32 = 4;
 const PIER_MIN_HEIGHT: i32 = 3;
 /// Deck height above water below which no pier stands in it.
 const LOW_WATER_PIER: i32 = 6;
+/// Least centerline cells between pier stations of a deck over water.
+const RIVER_PIER_SPACING: f32 = 24.0;
 /// Cells between lamps along a lit bridge.
 const LAMP_SPACING: usize = 16;
 /// Least distance between two lamps of one structure.
@@ -31,7 +33,7 @@ const VARIED_MAX_LENGTH: f32 = 60.0;
 
 /// One of 8 looks for a structure, fixed by its lowest way id.
 fn variety(seed: u64) -> u64 {
-    seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 61
+    crate::deterministic_rng::seeded_v2(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 61
 }
 
 /// How a bridge structure is built: its deck edge, railing, beams and piers.
@@ -724,8 +726,14 @@ fn plan_piers(
     editor: &WorldEditor,
     out: &mut HashMap<u64, DeckParts>,
 ) {
-    // Arches stand on their springers, boardwalks on their own posts.
-    if matches!(style, BridgeStyle::Arch | BridgeStyle::Boardwalk) {
+    // Arches stand on their own piers, which get cutwaters in the water; boardwalks on posts.
+    if style == BridgeStyle::Arch {
+        for p in paths {
+            cutwaters(p, all, surface, editor, out);
+        }
+        return;
+    }
+    if style == BridgeStyle::Boardwalk {
         return;
     }
     let hangs = |p: &MemberPath, x: i32, z: i32| match &p.info.cable_span {
@@ -768,7 +776,12 @@ fn plan_piers(
             })
             .max()
             .unwrap_or(0);
-        let spacing = design.pier_spacing(style, height);
+        let mut spacing = design.pier_spacing(style, height);
+        // Piers in a river are few and thick.
+        let river = |p: &&MemberPath| p.cells.iter().any(|&(x, z)| editor.is_mapped_water(x, z));
+        if design != DeckDesign::Timber && group.iter().any(river) {
+            spacing = spacing.max(RIVER_PIER_SPACING);
+        }
         // A span under twice the spacing is crossed in one.
         let spans = if span < 2.0 * spacing {
             1
@@ -805,7 +818,8 @@ fn plan_piers(
                     let (cx, cz) = p.cells[i];
                     let y = p.y(i);
                     let ground = editor.get_ground_level(cx, cz);
-                    if y - ground < PIER_MIN_HEIGHT || hangs(p, cx, cz) {
+                    let under_cables = surface.hung(cx, cz) && editor.is_mapped_water(cx, cz);
+                    if y - ground < PIER_MIN_HEIGHT || hangs(p, cx, cz) || under_cables {
                         break;
                     }
                     // Low over water a pier would wall it off; look along for the bank.
@@ -824,6 +838,50 @@ fn plan_piers(
                     lay_pier(p, i, &line, y - ground, water, design, surface, out);
                     placed.extend(line.iter().copied());
                     break;
+                }
+            }
+        }
+    }
+}
+
+/// Pointed cutwaters off both sides of an arch bridge's piers that stand in water.
+fn cutwaters(
+    p: &MemberPath,
+    all: &HashMap<(i32, i32), DeckCell>,
+    surface: &BridgeSurfaceMap,
+    editor: &WorldEditor,
+    out: &mut HashMap<u64, DeckParts>,
+) {
+    for (i, &(cx, cz)) in p.cells.iter().enumerate() {
+        let y = p.y(i);
+        // The middle cell of a pier between two arches.
+        if i == 0
+            || arch_segment(i, p.cells.len(), editor.streets().is_some()).0 != i
+            || !editor.is_mapped_water(cx, cz)
+            || y - editor.get_water_level(cx, cz) < 4
+        {
+            continue;
+        }
+        let water = editor.get_water_level(cx, cz);
+        let (hx, hz) = p.heading(i);
+        let line = station_line(p, i, all);
+        for &(ex, ez) in line.first().into_iter().chain(line.last()) {
+            // Away from the middle of the deck.
+            let side = if (ex - cx) as f32 * -hz + (ez - cz) as f32 * hx < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let (px, pz) = (-hz * side, hx * side);
+            for (away, along, height) in [(1, -1, 2), (1, 0, 2), (1, 1, 2), (2, 0, 1)] {
+                let x = (ex as f32 + px * away as f32 + hx * along as f32).round() as i32;
+                let z = (ez as f32 + pz * away as f32 + hz * along as f32).round() as i32;
+                if !all.contains_key(&(x, z))
+                    && editor.is_mapped_water(x, z)
+                    && !surface.support_blocked(x, z, y)
+                {
+                    let parts = out.entry(p.way.id).or_default();
+                    parts.piers.push((x, z, water + height));
                 }
             }
         }
@@ -902,6 +960,14 @@ fn lay_pier(
     let mut seen: HashSet<(i32, i32)> = HashSet::new();
     // Square columns grow across the line as well as along the deck; a wall only along.
     let widths = if wall { 1 } else { thick };
+    // In a river at least two by three, never a post.
+    let stout = water && design != DeckDesign::Timber;
+    let thick = if stout { thick.max(2) } else { thick };
+    let widths = if stout && !wall {
+        widths.max(3)
+    } else {
+        widths
+    };
     for &k in &picks {
         let (lx, lz) = line[k];
         for t in 0..thick {
@@ -939,6 +1005,12 @@ fn lit_lamp() -> BlockWithProperties {
     )
 }
 
+/// Whether a railing gets a second block where the deck beside it is a block higher. Not iron
+/// bars of a region: on a short humped deck they stand two high every few blocks, a cage.
+pub fn steps_double(editor: &WorldEditor, railing: Block) -> bool {
+    railing != IRON_BARS || editor.streets().is_none()
+}
+
 /// Draws the parts member `way_id` owns.
 pub fn render(editor: &mut WorldEditor, design: DeckDesign, parts: &DeckParts) {
     let slab = design.slab();
@@ -972,11 +1044,16 @@ pub fn render(editor: &mut WorldEditor, design: DeckDesign, parts: &DeckParts) {
     }
     if let Some(parapet) = design.parapet() {
         let joined = is_connectable(parapet);
+        let steps = if steps_double(editor, parapet) {
+            &parts.steps[..]
+        } else {
+            &[]
+        };
         for (x, z, y) in parts
             .rails
             .iter()
             .map(|r| (r.0, r.1, r.2 + 1))
-            .chain(parts.steps.iter().copied())
+            .chain(steps.iter().copied())
         {
             if at_door(editor, x, z, y - 1) || at_door(editor, x, z, y) {
                 continue;
@@ -1007,7 +1084,7 @@ pub fn render(editor: &mut WorldEditor, design: DeckDesign, parts: &DeckParts) {
     let pier = design.pier();
     for &(x, z, top) in &parts.piers {
         let ground = editor.get_ground_level(x, z);
-        if top <= ground {
+        if top <= ground || editor.is_narrow_water(x, z) {
             continue;
         }
         for y in ground + 1..=top {
@@ -1018,6 +1095,7 @@ pub fn render(editor: &mut WorldEditor, design: DeckDesign, parts: &DeckParts) {
             for dx in -1..=1 {
                 for dz in -1..=1 {
                     editor.set_block_absolute(pier, x + dx, ground, z + dz, None, None);
+                    editor.register_footing(x + dx, z + dz, pier);
                 }
             }
         }
@@ -1154,6 +1232,35 @@ mod tests {
     }
 
     #[test]
+    fn a_regions_iron_railing_is_one_block_high_at_a_step_too() {
+        let area = XZBBox::rect_from_xz_lengths(20.0, 20.0).unwrap();
+        let bbox = LLBBox::new(54.6, 9.9, 54.61, 9.91).unwrap();
+        for styled in [false, true] {
+            let mut editor = WorldEditor::new("/dev/null/unused".into(), &area, bbox);
+            let land = crate::element_processing::regional_streets::Land::survey(
+                &[],
+                &area,
+                1.0,
+                |_, _| (46.77, 23.6),
+            );
+            editor.set_streets(styled.then(|| Arc::new(land)));
+            let parts = DeckParts {
+                rails: vec![(5, 5, 10), (6, 5, 11)],
+                steps: vec![(5, 5, 12)],
+                ..Default::default()
+            };
+            let bars = |e: &WorldEditor, x, y| {
+                e.check_for_block_absolute(x, y, 5, Some(&[IRON_BARS]), None)
+            };
+            render(&mut editor, DeckDesign::Road, &parts);
+            assert!(bars(&editor, 5, 11) && bars(&editor, 6, 12));
+            assert_eq!(bars(&editor, 5, 12), !styled);
+            // Stone keeps its step.
+            assert!(steps_double(&editor, STONE_BRICK_WALL));
+        }
+    }
+
+    #[test]
     fn lamp_posts_are_made_like_the_railing() {
         assert_eq!(DeckDesign::Road.lamp_pole(), IRON_BARS);
         assert_eq!(DeckDesign::Glass.lamp_pole(), IRON_BARS);
@@ -1167,13 +1274,21 @@ mod tests {
         height: impl Fn(usize) -> f32,
         draw: &[u64],
     ) -> (WorldEditor<'static>, BridgeSurfaceMap) {
+        let row: Vec<f32> = (0..100).map(height).collect();
+        let ground = crate::ground::Ground::new_elevation_test(vec![row; 100], 100, 100);
+        build_on(ways, ground, draw)
+    }
+
+    fn build_on(
+        ways: &[ProcessedWay],
+        ground: crate::ground::Ground,
+        draw: &[u64],
+    ) -> (WorldEditor<'static>, BridgeSurfaceMap) {
         let xzbbox: &'static XZBBox = Box::leak(Box::new(
             XZBBox::rect_from_xz_lengths(100.0, 100.0).unwrap(),
         ));
         let llbbox = LLBBox::new(54.6, 9.9, 54.61, 9.91).unwrap();
         let mut editor = WorldEditor::new(PathBuf::from("/dev/null/unused"), xzbbox, llbbox);
-        let row: Vec<f32> = (0..100).map(height).collect();
-        let ground = crate::ground::Ground::new_elevation_test(vec![row; 100], 100, 100);
         editor.set_ground(Arc::new(ground));
         let elements: Vec<ProcessedElement> =
             ways.iter().cloned().map(ProcessedElement::Way).collect();
@@ -1293,6 +1408,43 @@ mod tests {
         }
         for _ in 0..16 {
             assert_eq!(owners(), first);
+        }
+    }
+
+    #[test]
+    fn piers_in_a_river_are_thick_and_far_apart() {
+        let bridge = way(
+            1,
+            &[("highway", "footway"), ("bridge", "yes")],
+            &[(5, 50), (95, 50)],
+        );
+        let row: Vec<f32> = (0..100).map(VALLEY).collect();
+        let ground = crate::ground::test_support::ground_with_water_over(vec![row; 100], |x, _| {
+            (25..75).contains(&x)
+        });
+        let (_, surface) = build_on(&[bridge], ground, &[1]);
+        let parts = surface.parts_of(1).expect("the deck has parts");
+        let wet: Vec<(i32, i32)> = parts
+            .piers
+            .iter()
+            .filter(|p| (25..75).contains(&p.0))
+            .map(|p| (p.0, p.1))
+            .collect();
+        let mut xs: Vec<i32> = wet.iter().map(|c| c.0).collect();
+        xs.sort_unstable();
+        xs.dedup();
+        assert!(!xs.is_empty(), "a long footbridge over a river has a pier");
+        // Runs of columns along the deck, each a station.
+        let stations: Vec<&[i32]> = xs.chunk_by(|a, b| b - a == 1).collect();
+        for s in &stations {
+            assert!(s.len() >= 2, "a post at {s:?}");
+            assert!(
+                wet.iter().filter(|c| c.0 == s[0]).count() >= 3,
+                "thin at {s:?}"
+            );
+        }
+        for pair in stations.windows(2) {
+            assert!(pair[1][0] - pair[0][0] >= 20, "too close: {stations:?}");
         }
     }
 

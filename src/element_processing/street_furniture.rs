@@ -123,7 +123,7 @@ fn beside_path(
     let drawn = covers((x, z), toward.unwrap_or((0, 1)));
     let mut sides = [(0, 1), (1, 0), (0, -1), (-1, 0)];
     // Four blocks of walk on one side of it, on a stretch wider than a path, let people pass.
-    let walk = |x: i32, z: i32| road_mask.contains(x, z) && !editor.on_carriageway(x, z);
+    let walk = |x: i32, z: i32| road_mask.contains(x, z) && !editor.kept_clear(x, z);
     let passed = |&(dx, dz): &(i32, i32)| {
         (0..=4).all(|d| (-3..=3).all(|a| walk(x + dx * d + dz * a, z + dz * d + dx * a)))
     };
@@ -171,11 +171,11 @@ fn beside_path(
     };
     // Rather not on a pitch or car park beside it, though a playground may be all round. Off a
     // carriageway a sidewalk will do.
-    let driven = drawn.iter().any(|&(cx, cz)| editor.on_carriageway(cx, cz));
+    let driven = drawn.iter().any(|&(cx, cz)| editor.kept_clear(cx, cz));
     let beside = |cx: i32, cz: i32| !road_mask.contains(cx, cz);
     search(&|cx, cz| beside(cx, cz) && !editor.surface_is_sealed(cx, cz))
         .or_else(|| search(&beside))
-        .or_else(|| driven.then(|| search(&|cx, cz| !editor.on_carriageway(cx, cz)))?)
+        .or_else(|| driven.then(|| search(&|cx, cz| !editor.kept_clear(cx, cz)))?)
 }
 
 /// A bench mapped as a point: seats in a row with a back, or without one a plank on two feet.
@@ -289,7 +289,7 @@ pub fn generate_bench_line(editor: &mut WorldEditor, way: &ProcessedWay) {
     for pair in way.nodes.windows(2) {
         for (x, _, z) in bresenham_line(pair[0].x, 0, pair[0].z, pair[1].x, 0, pair[1].z) {
             let y = editor.get_absolute_y(x, 1, z);
-            if !editor.on_carriageway(x, z) && !cells.contains(&(x, y, z)) {
+            if !editor.kept_clear(x, z) && !cells.contains(&(x, y, z)) {
                 editor.set_block_absolute(slab, x, y, z, None, None);
                 cells.push((x, y, z));
             }
@@ -504,7 +504,7 @@ pub fn generate_picnic_table(
             && editor
                 .get_block_absolute(cx, base + 1, cz)
                 .is_none_or(is_undergrowth)
-            && !editor.on_carriageway(cx, cz)
+            && !editor.kept_clear(cx, cz)
             && outside(cx, cz)
     });
     if !room {

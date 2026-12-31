@@ -56,6 +56,33 @@ fn offline_with_empty_cache_fails_fast() {
     }
 }
 
+/// `--prewarm` asks for the rivers past the area, which an offline run reads too. Every
+/// request goes to a dead proxy, so the read fails and says so. A terrain-only scale, as a run
+/// with map data stops before the end of the prewarm when that cannot be fetched.
+#[test]
+fn prewarm_asks_for_the_rivers_past_the_area() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_arnis"));
+    for proxy in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        cmd.env(proxy, "http://127.0.0.1:9")
+            .env(proxy.to_lowercase(), "http://127.0.0.1:9");
+    }
+    let run = cmd
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .env("ARNIS_CACHE_ROOT", tmp.path())
+        .env("ARNIS_NO_UPDATE_CHECK", "1")
+        .args(["--prewarm", "--scale", "0.05"])
+        .args(["--bbox", "44.4450,26.0950,44.4480,26.1030"])
+        .output()
+        .expect("run arnis");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("rivers past this area not read"),
+        "{stderr}"
+    );
+}
+
 const PARITY_BBOX: &str = "44.4450,26.0950,44.4480,26.1030";
 
 fn arnis(cache: &std::path::Path, args: &[&str], out: Option<&std::path::Path>) {

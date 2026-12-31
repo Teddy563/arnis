@@ -11,7 +11,7 @@ use crate::{
     },
     world_editor::WorldEditor,
 };
-use fnv::FnvHashMap;
+use fnv::{FnvHashMap, FnvHashSet};
 use rayon::prelude::*;
 
 pub fn generate_water_area_from_way(
@@ -36,6 +36,7 @@ pub fn generate_water_area_from_way(
         tunnel_footprint,
         bridge_surface,
         surface,
+        surfaces,
     );
 }
 
@@ -73,6 +74,7 @@ pub fn generate_water_areas_from_relation(
         tunnel_footprint,
         bridge_surface,
         surface,
+        surfaces,
     );
 }
 
@@ -189,6 +191,7 @@ fn generate_water_areas(
     tunnel_footprint: &RoadMaskBitmap,
     bridge_surface: &BridgeSurfaceMap,
     still_surface: Option<i32>,
+    surfaces: &StillWaterSurfaces,
 ) {
     // Calculate polygon bounding box to limit fill area
     let mut poly_min_x = i32::MAX;
@@ -240,6 +243,7 @@ fn generate_water_areas(
         tunnel_footprint,
         bridge_surface,
         still_surface,
+        surfaces,
     );
 
     // Scatter boats over open water; grid on a global lattice with independent rolls, so the set is identical across parallel tiles.
@@ -578,12 +582,29 @@ const STILL_SURFACE_MAX_BELOW_SHARE: f64 = 0.01;
 
 /// Water surface Y of every still OSM water body, resolved once per element.
 #[derive(Default)]
-pub struct StillWaterSurfaces(FnvHashMap<(&'static str, u64), i32>);
+pub struct StillWaterSurfaces {
+    by_element: FnvHashMap<(&'static str, u64), i32>,
+    /// Surface at the land columns of bodies too wide for one level: `local_surfaces`.
+    local: FnvHashMap<(i32, i32), i32>,
+    /// Land inside those bodies no fill reaches, as a bar or an exposed bank.
+    dry: FnvHashSet<(i32, i32)>,
+}
 
 impl StillWaterSurfaces {
     fn get(&self, kind: &'static str, id: u64) -> Option<i32> {
-        self.0.get(&(kind, id)).copied()
+        self.by_element.get(&(kind, id)).copied()
     }
+
+    /// Whether (x, z) stays dry land inside a still body.
+    pub fn leaves_dry(&self, x: i32, z: i32) -> bool {
+        self.dry.contains(&(x, z))
+    }
+}
+
+/// Whether a still body at `surface` floods terrain at `ground_y`: not an exposed bank above
+/// it, nor ground so far below that the fill would hang a slab over open air.
+fn still_floods(surface: i32, ground_y: i32) -> bool {
+    ground_y <= surface && surface - ground_y <= MAX_STILL_FILL_DROP
 }
 
 /// Resolve every water polygon's surface before the tile fan-out, so a body spanning
@@ -596,7 +617,8 @@ pub fn prescan_still_surfaces(
     if !ground.has_land_cover() || !ground.elevation_enabled {
         return StillWaterSurfaces::default();
     }
-    let entries: Vec<((&'static str, u64), i32)> = elements
+    #[allow(clippy::type_complexity)]
+    let entries: Vec<(((&'static str, u64), Option<i32>), Vec<((i32, i32), i32)>)> = elements
         .par_iter()
         .filter_map(|element| {
             let (key, outers, inners) = match element {
@@ -615,11 +637,190 @@ pub fn prescan_still_surfaces(
                     .map(|r| r.iter().map(|n| n.xz()).collect())
                     .collect()
             };
-            let surface = still_surface_level(ground, &to_xz(&outers), &to_xz(&inners), xzbbox)?;
-            Some((key, surface))
+            let (outers, inners) = (to_xz(&outers), to_xz(&inners));
+            if !seen_whole(&outers, xzbbox) {
+                return Some((
+                    (key, None),
+                    local_surfaces(ground, &outers, &inners, xzbbox),
+                ));
+            }
+            let surface = still_surface_level(ground, &outers, &inners, xzbbox)?;
+            let mut land = Vec::new();
+            for_each_column(&outers, &inners, xzbbox, |x, z| {
+                let coord = XZPoint::new(x - xzbbox.min_x(), z - xzbbox.min_z());
+                if ground.cover_class(coord) != crate::land_cover::LC_WATER {
+                    land.push(((x, z), surface));
+                }
+            });
+            Some(((key, Some(surface)), land))
         })
         .collect();
-    StillWaterSurfaces(entries.into_iter().collect())
+    let mut stills = StillWaterSurfaces::default();
+    for ((key, surface), land) in entries {
+        for &((x, z), y) in &land {
+            let coord = XZPoint::new(x - xzbbox.min_x(), z - xzbbox.min_z());
+            if !still_floods(y, ground.level(coord)) {
+                stills.dry.insert((x, z));
+            }
+        }
+        match surface {
+            Some(y) => drop(stills.by_element.insert(key, y)),
+            None => stills.local.extend(land),
+        }
+    }
+    for element in elements {
+        let ProcessedElement::Way(way) = element else {
+            continue;
+        };
+        if !stills.dry.is_empty() && is_water_sheet(way) {
+            let ring = way.nodes.iter().map(|n| n.xz()).collect();
+            for_each_column(&[ring], &[], xzbbox, |x, z| {
+                stills.dry.remove(&(x, z));
+            });
+        }
+    }
+    stills
+}
+
+/// Calls `visit` with every column of a polygon inside the area.
+fn for_each_column(
+    outers: &[Vec<XZPoint>],
+    inners: &[Vec<XZPoint>],
+    xzbbox: &XZBBox,
+    mut visit: impl FnMut(i32, i32),
+) {
+    let edges = PolygonEdges::new(outers, inners);
+    let rows = || outers.iter().flatten().map(|p| p.z);
+    let (Some(min_z), Some(max_z)) = (rows().min(), rows().max()) else {
+        return;
+    };
+    for z in min_z.max(xzbbox.min_z())..=max_z.min(xzbbox.max_z()) {
+        for (start, end) in edges.row_spans(z, xzbbox.min_x(), xzbbox.max_x()) {
+            (start..=end).for_each(|x| visit(x, z));
+        }
+    }
+}
+
+/// Whether every run that writes a column of this body sees all of it. A wider body, and one
+/// the area cuts, would get another level in the next run, so its surface is judged locally.
+fn seen_whole(outers: &[Vec<XZPoint>], xzbbox: &XZBBox) -> bool {
+    let max = crate::elevation::postprocess::whole_water_max();
+    let points = || outers.iter().flatten();
+    let inside = |v: Option<(i32, i32)>, lo: i32, hi: i32| {
+        v.is_some_and(|(a, b)| a > lo && b < hi && ((b - a) as usize) < max)
+    };
+    let span = |of: fn(&XZPoint) -> i32| Some((points().map(of).min()?, points().map(of).max()?));
+    max == usize::MAX
+        || (inside(span(|p| p.x), xzbbox.min_x(), xzbbox.max_x())
+            && inside(span(|p| p.z), xzbbox.min_z(), xzbbox.max_z()))
+}
+
+/// How far from its water a land column takes that water's level. The bed reaches 38 blocks
+/// on from there, and both have to stay inside One World's margin of 96.
+const LOCAL_REACH: i32 = 48;
+/// World grid the water around a column is counted on, and how many of its cells either way.
+const LOCAL_CELL: i32 = 8;
+const LOCAL_CELLS: i32 = 5;
+/// Share of the polygon's columns there that must be ESA water: a bar lies in open water.
+const LOCAL_MIN_LC_SHARE: f64 = 0.5;
+
+/// Surface at every land column of a polygon that lies in calm water: the level of the
+/// nearest ESA water of the same polygon. Reads nothing past `LOCAL_REACH`, so neighbouring
+/// runs agree. Left out are columns with little ESA water around them, where the polygon
+/// knows better, those by water that falls, and those ESA sees built on: a boat or a bridge
+/// is no bar. All of them keep the per-column fill.
+fn local_surfaces(
+    ground: &Ground,
+    outers: &[Vec<XZPoint>],
+    inners: &[Vec<XZPoint>],
+    xzbbox: &XZBBox,
+) -> Vec<((i32, i32), i32)> {
+    const FAR: (u8, i32) = (u8::MAX, i32::MAX);
+    let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+    for_each_column(outers, inners, xzbbox, |x, z| {
+        lo = (lo.0.min(x), lo.1.min(z));
+        hi = (hi.0.max(x), hi.1.max(z));
+    });
+    if lo.0 > hi.0 {
+        return Vec::new();
+    }
+    let (w, h) = ((hi.0 - lo.0 + 1) as usize, (hi.1 - lo.1 + 1) as usize);
+    let mut near = vec![FAR; w * h];
+    // Columns, ESA water columns, sum and sum of squares of their levels, per grid cell.
+    let mut cells: FnvHashMap<(i32, i32), [i64; 4]> = FnvHashMap::default();
+    let mut land = Vec::new();
+    for_each_column(outers, inners, xzbbox, |x, z| {
+        let coord = XZPoint::new(x - xzbbox.min_x(), z - xzbbox.min_z());
+        let class = ground.cover_class(coord);
+        let cell = cells
+            .entry((x.div_euclid(LOCAL_CELL), z.div_euclid(LOCAL_CELL)))
+            .or_default();
+        cell[0] += 1;
+        if class == crate::land_cover::LC_WATER {
+            let y = ground.level(coord);
+            near[(z - lo.1) as usize * w + (x - lo.0) as usize] = (0, y);
+            cell[1] += 1;
+            cell[2] += i64::from(y);
+            cell[3] += i64::from(y) * i64::from(y);
+        } else if class != crate::land_cover::LC_BUILT_UP {
+            land.push((x, z));
+        }
+    });
+    if land.is_empty() {
+        return Vec::new();
+    }
+    let calm: FnvHashSet<(i32, i32)> = cells
+        .keys()
+        .copied()
+        .filter(|&(cx, cz)| {
+            let mut sum = [0i64; 4];
+            for z in cz - LOCAL_CELLS..=cz + LOCAL_CELLS {
+                for x in cx - LOCAL_CELLS..=cx + LOCAL_CELLS {
+                    if let Some(cell) = cells.get(&(x, z)) {
+                        sum.iter_mut().zip(cell).for_each(|(s, c)| *s += c);
+                    }
+                }
+            }
+            let [all, n, y, yy] = sum;
+            n >= STILL_SURFACE_MIN_LC_COLUMNS as i64
+                && n as f64 >= LOCAL_MIN_LC_SHARE * all as f64
+                // No more spread than two levels a block apart have.
+                && 4 * (n * yy - y * y) <= n * n
+        })
+        .collect();
+
+    // Nearest water within reach, chamfer 3-4; of two as near, the lower.
+    let mut relax = |i: usize, from: &[(isize, isize, u8)]| {
+        let (x, z) = ((i % w) as isize, (i / w) as isize);
+        for &(dx, dz, step) in from {
+            let (nx, nz) = (x + dx, z + dz);
+            if nx < 0 || nz < 0 || nx >= w as isize || nz >= h as isize {
+                continue;
+            }
+            let (d, y) = near[nz as usize * w + nx as usize];
+            if i32::from(d) + i32::from(step) <= 3 * LOCAL_REACH {
+                near[i] = near[i].min((d + step, y));
+            }
+        }
+    };
+    (0..w * h).for_each(|i| relax(i, &[(-1, 0, 3), (0, -1, 3), (-1, -1, 4), (1, -1, 4)]));
+    (0..w * h)
+        .rev()
+        .for_each(|i| relax(i, &[(1, 0, 3), (0, 1, 3), (1, 1, 4), (-1, 1, 4)]));
+    land.retain(|&(x, z)| calm.contains(&(x.div_euclid(LOCAL_CELL), z.div_euclid(LOCAL_CELL))));
+    land.into_iter()
+        .filter_map(|(x, z)| {
+            let (d, y) = near[(z - lo.1) as usize * w + (x - lo.0) as usize];
+            (d != u8::MAX).then_some(((x, z), y))
+        })
+        .collect()
+}
+
+/// Whether another renderer lays a sheet of water over this way's area.
+fn is_water_sheet(way: &ProcessedWay) -> bool {
+    let tag = |key: &str| way.tags.get(key).map(String::as_str);
+    matches!(tag("natural"), Some("water" | "bay" | "reef"))
+        || matches!(tag("leisure"), Some("marina" | "swimming_area"))
 }
 
 /// Ways this renderer actually receives. `natural=water` and `landuse=reservoir` ways are
@@ -776,6 +977,7 @@ fn scanline_fill_water(
     tunnel_footprint: &RoadMaskBitmap,
     bridge_surface: &BridgeSurfaceMap,
     still_surface: Option<i32>,
+    surfaces: &StillWaterSurfaces,
 ) {
     let edges = PolygonEdges::new(outers, inners);
     // Widened by the interior margin so the interior test reads cached spans too.
@@ -786,22 +988,20 @@ fn scanline_fill_water(
         for &(span_start, span_end) in spans.get(z) {
             let (start, end) = (span_start.max(min_x), span_end.min(max_x));
             for x in start..=end {
-                // Keep road surfaces, except under a raised deck.
-                let on_road = road_mask.contains(x, z);
-                if on_road && !bridge_surface.contains(x, z) {
+                if editor.is_built_bank(x, z) {
                     continue;
                 }
+                let on_road = road_mask.contains(x, z);
                 let ground_y = editor.get_ground_level(x, z);
                 // ESA water below the surface is leveled at its own level, below a waterfall.
                 let still_surface = still_surface.filter(|&surface| {
                     ground_y >= surface - 1
                         || editor.cover_class(x, z) != crate::land_cover::LC_WATER
                 });
+                let still_surface = still_surface.or_else(|| surfaces.local.get(&(x, z)).copied());
                 let water_y = match still_surface {
                     Some(surface) => {
-                        // Exposed bank above the body's surface, or terrain so far below it
-                        // that the fill would hang a slab over open air: no water.
-                        if ground_y > surface || surface - ground_y > MAX_STILL_FILL_DROP {
+                        if !still_floods(surface, ground_y) {
                             continue;
                         }
                         surface
@@ -825,12 +1025,10 @@ fn scanline_fill_water(
                         }
                     }
                 };
-                if on_road
-                    && (!bridge_surface.deck_clears(x, z, water_y)
-                        || bridge_surface.over_grade_way(x, z))
-                {
+                // Keep road surfaces, except over water a bridge spans.
+                let Some(top) = bridge_surface.dig_top(x, z, water_y, on_road) else {
                     continue;
-                }
+                };
                 // Over a bore, fill down to the terrain but never carve into it: its shell
                 // may not be built yet. The land-cover carve deepens it once it is.
                 if crate::water_depth::at_bore(bwf, tunnel_footprint, x, z) {
@@ -840,7 +1038,8 @@ fn scanline_fill_water(
                     continue;
                 }
                 // depth_at gives the carved depth (0 without land-cover water data).
-                carve_water_column(editor, x, z, water_y, bwf.depth_at(x, z), road_mask, bwf);
+                let depth = crate::water_depth::carve_under(bwf.depth_at(x, z), water_y, top);
+                carve_water_column(editor, x, z, top, depth, road_mask, bwf);
             }
         }
     }
@@ -913,8 +1112,13 @@ mod tests {
                 footprint.set(x, z);
             }
         }
-        let bwf =
-            crate::water_depth::compute_big_water_field(&ground, &xzbbox, Default::default(), 1.0);
+        let bwf = crate::water_depth::compute_big_water_field(
+            &ground,
+            &xzbbox,
+            &Default::default(),
+            Default::default(),
+            1.0,
+        );
         let road_mask = CoordinateBitmap::new_empty();
         let surface = 5;
         let mut surfaces = FnvHashMap::default();
@@ -927,7 +1131,10 @@ mod tests {
             &road_mask,
             &footprint,
             &BridgeSurfaceMap::empty(),
-            &StillWaterSurfaces(surfaces),
+            &StillWaterSurfaces {
+                by_element: surfaces,
+                ..Default::default()
+            },
         );
 
         for y in 1..=surface {
@@ -989,6 +1196,96 @@ mod tests {
         assert_eq!(level(5), None);
     }
 
+    /// A river that drops a block, seen by two runs a region apart: the bar in it takes the
+    /// level of the water beside it in both, though each sees another share of the levels.
+    #[test]
+    fn neighbouring_runs_agree_on_a_bar_in_a_river() {
+        const N: usize = 400;
+        let bar = |x: usize| (270..300).contains(&x);
+        let run = |from: usize| {
+            let ground = covered_ground(
+                N,
+                |x, z| {
+                    if bar(x + from) && (100..115).contains(&z) {
+                        crate::land_cover::LC_GRASSLAND
+                    } else {
+                        crate::land_cover::LC_WATER
+                    }
+                },
+                |x, _| if x + from < 285 { 3.0 } else { 2.0 },
+            );
+            let from = from as i32;
+            let area = XZBBox::rect_from_min_max(from, 0, from + N as i32 - 1, N as i32 - 1);
+            let river = [(-50, 20), (900, 20), (900, 300), (-50, 300), (-50, 20)];
+            let river = river.map(|(x, z)| XZPoint::new(x, z)).to_vec();
+            local_surfaces(&ground, &[river], &[], &area.unwrap())
+        };
+        let (a, b) = (run(0), run(150));
+        assert_eq!(a.len(), 30 * 15);
+        assert_eq!(a, b);
+        assert!(a.iter().all(|&((x, _), y)| if x < 270 + 12 {
+            y == 3
+        } else {
+            x < 288 || y == 2
+        }));
+    }
+
+    /// Mapped water the land cover hardly knows, and water on a slope, keep their own fill.
+    #[test]
+    fn little_or_falling_water_gives_no_level() {
+        let square = [(0, 0), (199, 0), (199, 199), (0, 199), (0, 0)];
+        let square = square.map(|(x, z)| XZPoint::new(x, z)).to_vec();
+        let area = XZBBox::rect_from_min_max(0, 0, 199, 199).unwrap();
+        let found = |water_from: usize, fall: f32| {
+            let ground = covered_ground(
+                200,
+                |x, _| {
+                    if x >= water_from {
+                        crate::land_cover::LC_WATER
+                    } else {
+                        crate::land_cover::LC_GRASSLAND
+                    }
+                },
+                |_, z| z as f32 * fall,
+            );
+            local_surfaces(&ground, std::slice::from_ref(&square), &[], &area).len()
+        };
+        assert!(found(60, 0.0) > 0);
+        assert_eq!(found(195, 0.0), 0);
+        assert_eq!(found(60, 0.5), 0);
+    }
+
+    /// A bar over a still body's surface is a shore, unless a sheet of water lies on it.
+    #[test]
+    fn a_bar_in_a_still_body_is_dry_unless_a_marina_covers_it() {
+        let bar = |x: usize, z: usize| (30..40).contains(&x) && (30..50).contains(&z);
+        let ground = covered_ground(
+            80,
+            |x, z| {
+                if bar(x, z) {
+                    crate::land_cover::LC_GRASSLAND
+                } else {
+                    crate::land_cover::LC_WATER
+                }
+            },
+            |x, z| if bar(x, z) { 2.0 } else { 0.0 },
+        );
+        let bbox = XZBBox::rect_from_min_max(0, 0, 79, 79).unwrap();
+        let way = |id, (min, max), key: &str, value: &str| {
+            let mut way = ring(id, min, max);
+            way.tags = StdMap::from([(key.to_string(), value.to_string())]);
+            ProcessedElement::Way(way)
+        };
+        let dock = way(1, (10, 70), "waterway", "dock");
+        let marina = way(2, (5, 39), "leisure", "marina");
+
+        let stills = prescan_still_surfaces(std::slice::from_ref(&dock), &ground, &bbox);
+        assert!(stills.leaves_dry(35, 35) && stills.leaves_dry(35, 45));
+        assert!(!stills.leaves_dry(20, 35));
+        let stills = prescan_still_surfaces(&[dock, marina], &ground, &bbox);
+        assert!(!stills.leaves_dry(35, 35) && stills.leaves_dry(35, 45));
+    }
+
     #[test]
     fn a_polygon_spanning_a_gorge_wall_leaves_the_wall_dry() {
         let n = 80usize;
@@ -1008,8 +1305,13 @@ mod tests {
         );
         let mut editor = WorldEditor::new(PathBuf::from("/dev/null/unused"), &xzbbox, llbbox);
         editor.set_ground(Arc::new(ground.clone()));
-        let bwf =
-            crate::water_depth::compute_big_water_field(&ground, &xzbbox, Default::default(), 1.0);
+        let bwf = crate::water_depth::compute_big_water_field(
+            &ground,
+            &xzbbox,
+            &Default::default(),
+            Default::default(),
+            1.0,
+        );
         let none = CoordinateBitmap::new_empty();
 
         generate_water_area_from_way(
@@ -1046,8 +1348,13 @@ mod tests {
         );
         let mut editor = WorldEditor::new(PathBuf::from("/dev/null/unused"), &xzbbox, llbbox);
         editor.set_ground(Arc::new(ground.clone()));
-        let bwf =
-            crate::water_depth::compute_big_water_field(&ground, &xzbbox, Default::default(), 1.0);
+        let bwf = crate::water_depth::compute_big_water_field(
+            &ground,
+            &xzbbox,
+            &Default::default(),
+            Default::default(),
+            1.0,
+        );
         let none = CoordinateBitmap::new_empty();
 
         generate_water_area_from_way(

@@ -502,7 +502,7 @@ pub fn collect(
     let Some(s) = facades::store() else {
         return 0;
     };
-    if !s.displays || !editor.map_decals_enabled() {
+    if !s.displays || !editor.map_decals_enabled() || !editor.display_props() {
         return 0;
     }
     let Some(columns) = s.way_cells.get(&element_id) else {
@@ -1556,7 +1556,7 @@ pub(crate) fn fit_pending(pending: &[Pending]) -> Option<PendingFit> {
 
 /// pack.mcmeta accepted by every 1.21.x and later: the old keys for 1.21 to
 /// 1.21.8, `min_format`/`max_format` for 1.21.9+, each open-ended upwards.
-fn pack_mcmeta(pack_format: u32) -> String {
+pub(crate) fn pack_mcmeta(pack_format: u32) -> String {
     serde_json::json!({
         "pack": {
             "pack_format": pack_format,

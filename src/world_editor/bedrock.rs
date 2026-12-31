@@ -25,7 +25,7 @@ use rayon::prelude::*;
 use rusty_leveldb::bulk::{install_tables, level_for_size, BulkTable, TableWriter};
 use rusty_leveldb::compressor::NoneCompressor;
 use rusty_leveldb::env::{Env, FileLock, Logger, RandomAccess};
-use rusty_leveldb::{Compressor, CompressorList, Options, PosixDiskEnv};
+use rusty_leveldb::{Compressor, CompressorList, Options, PosixDiskEnv, DB};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -224,6 +224,91 @@ fn bedrock_db_options() -> Options {
         env: Rc::new(Box::new(MonotonicDiskEnv::new())),
         ..Options::default()
     }
+}
+
+/// Feet heights of columns of a .mcworld: one above the highest block that is not air.
+pub(crate) fn stored_heights(
+    mcworld: &Path,
+    columns: &[(i32, i32)],
+) -> Result<Vec<Option<f64>>, String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", mcworld.display());
+    let temp = tempfile::tempdir().map_err(|e| err(&e))?;
+    let file = File::open(mcworld).map_err(|e| err(&e))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| err(&e))?;
+    let db_dir = temp.path().join("db");
+    fs::create_dir_all(&db_dir).map_err(|e| err(&e))?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| err(&e))?;
+        // The database is one flat folder; only the file's own name is used.
+        let entry_name = entry.name().map_err(|e| err(&e))?;
+        let Some(name) = entry_name
+            .strip_prefix("db/")
+            .filter(|n| !n.is_empty() && !n.contains(['/', '\\']))
+        else {
+            continue;
+        };
+        let target = db_dir.join(name);
+        let mut out = File::create(target).map_err(|e| err(&e))?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| err(&e))?;
+    }
+    let mut opts = bedrock_db_options();
+    opts.create_if_missing = false;
+    let mut db = DB::open(db_dir.into_boxed_path(), opts).map_err(|e| err(&e))?;
+    Ok(columns
+        .iter()
+        .map(|&(x, z)| {
+            (-64i32..128).rev().find_map(|section| {
+                let key = build_chunk_key_bytes(
+                    (x >> 4, z >> 4),
+                    KeyTypeTag::SubChunkPrefix,
+                    Some(section as i8),
+                );
+                let data = db.get(&key)?;
+                top_of_subchunk(&data, (x & 15) as usize, (z & 15) as usize)
+                    .map(|y| f64::from(section * 16) + y)
+            })
+        })
+        .collect())
+}
+
+/// Where the feet stand on one column of a stored subchunk: above its highest block with a body.
+fn top_of_subchunk(data: &[u8], x: usize, z: usize) -> Option<f64> {
+    // Version 9: version, layers, y. Version 8 has no y.
+    let header = match data.first()? {
+        9 => 3,
+        8 => 2,
+        _ => return None,
+    };
+    let mut at = data.get(header..)?;
+    let bits = usize::from(at.first()? >> 1);
+    if bits == 0 || bits > 16 {
+        return None;
+    }
+    let per = 32 / bits;
+    let words = 4096usize.div_ceil(per);
+    let indices = at.get(1..1 + words * 4)?;
+    at = &at[1 + words * 4..];
+    let count = u32::from_le_bytes(at.get(..4)?.try_into().ok()?);
+    let mut rest = &at[4..];
+    // For each palette entry, how high in its block the feet stand; none passes.
+    let mut tops = Vec::new();
+    for _ in 0..count {
+        let state: StdHashMap<String, nbtx::Value> = nbtx::from_le_bytes(&mut rest).ok()?;
+        let Some(nbtx::Value::String(name)) = state.get("name") else {
+            return None;
+        };
+        let lower_slab = name.ends_with("_slab")
+            && !name.contains("double")
+            && matches!(state.get("states"), Some(nbtx::Value::Compound(s))
+                if matches!(s.get("minecraft:vertical_half"), Some(nbtx::Value::String(h)) if h == "bottom"));
+        tops.push((!crate::points::open_block(name)).then_some(if lower_slab { 0.5 } else { 1.0 }));
+    }
+    (0..16usize).rev().find_map(|y| {
+        let i = x * 256 + z * 16 + y;
+        let word = u32::from_le_bytes(indices.get(i / per * 4..i / per * 4 + 4)?.try_into().ok()?);
+        let block = (word >> (i % per * bits)) as usize & ((1 << bits) - 1);
+        tops.get(block)?.map(|feet| y as f64 + feet)
+    })
 }
 
 /// Tries at a file that a virus scanner or sync client holds for a moment, about 1.5 s in all.
@@ -558,7 +643,7 @@ impl BedrockWriter {
     ) -> Result<PathBuf, BedrockSaveError> {
         self.ground_origin
             .get_or_insert((xzbbox.min_x(), xzbbox.min_z()));
-        self.center_lat = (llbbox.min().lat() + llbbox.max().lat()) * 0.5;
+        self.center_lat = crate::mini_earth::centre(llbbox).0;
         self.remove_legacy_staging();
         let staging = self.stage_world(world, xzbbox, llbbox)?;
 
@@ -1346,6 +1431,8 @@ impl BedrockWriter {
                 projection: self.projection.clone(),
                 scale: self.scale,
                 rotation: self.rotation,
+                credit: crate::open_heights::credit(dir),
+                arnis: None,
             },
             format: "bedrock-mcworld",
             chunk_count,
@@ -1389,9 +1476,8 @@ impl BedrockWriter {
         }
 
         // Add world_icon.jpeg from embedded assets
-        const WORLD_ICON: &[u8] = include_bytes!("../../assets/minecraft/world_icon.jpeg");
         writer.start_file("world_icon.jpeg", options)?;
-        writer.write_all(WORLD_ICON)?;
+        writer.write_all(crate::world_utils::world_icon(true, &self.level_name))?;
 
         let mut behavior_packs: Vec<&str> = Vec::new();
         if self.extend_build_height {

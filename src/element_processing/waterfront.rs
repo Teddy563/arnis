@@ -682,7 +682,9 @@ pub fn drop_paths_on_piers(
 
 /// Rubble block for one column, so a breakwater doesn't read as one smooth wall.
 fn rubble(x: i32, z: i32) -> Block {
-    let h = (x as u32).wrapping_mul(73_856_093) ^ (z as u32).wrapping_mul(19_349_663);
+    let h = (x as u32).wrapping_mul(73_856_093)
+        ^ (z as u32).wrapping_mul(19_349_663)
+        ^ crate::deterministic_rng::seeded_v2(0) as u32;
     match h % 10 {
         0..=3 => STONE,
         4..=6 => COBBLESTONE,

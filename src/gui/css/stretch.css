@@ -1,0 +1,64 @@
+/* The square tool buttons and their bubbles (js/stretch.js): the world toggle and the planet. */
+.stretch { position: relative; display: block; }
+.stretch svg { display: block; width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.stretch .stretch-trigger { display: flex; align-items: center; justify-content: center; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 8px; box-shadow: none; text-indent: 0; cursor: pointer; }
+.stretch .stretch-trigger:focus-visible, .stretch .stretch-menu button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+
+.stretch-menu { position: absolute; z-index: 2000; top: -1px; left: calc(100% + 9px); box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 132px; padding: 3px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 9px; background: #2e2e2e; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); color: #ececec; font: 13px/17px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; text-align: left; text-indent: 0; white-space: normal; visibility: hidden; opacity: 0; transform: translateX(-6px); transition: opacity 0.14s ease, transform 0.14s ease, visibility 0s 0.14s; }
+.stretch.is-open .stretch-menu { visibility: visible; opacity: 1; transform: none; transition: opacity 0.14s ease, transform 0.14s ease; }
+.stretch .stretch-menu button { display: flex; flex: none; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; height: auto; min-height: 40px; margin: 0; padding: 0 12px; border: 0; border-radius: 6px; box-shadow: none; background: transparent; color: #ececec; font: inherit; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
+html.phone .stretch .stretch-menu button { min-height: 44px; }
+.phone.phone-columns :is(.row, #mini-title, #infinite-title, .bbox-hint-overlay) { visibility: hidden; }
+.phone.phone-columns #mode-toggle, html.in-app.phone.phone-columns .leaflet-draw .leaflet-draw-toolbar:has(#body-toggle-btn) { border-color: rgba(255, 255, 255, 0.14); }
+.stretch .stretch-menu button:hover { background: rgba(255, 255, 255, 0.08); }
+/* The current one in its colour; dark text keeps the contrast on yellow and amethyst. */
+.stretch .stretch-menu button[aria-checked="true"] { background: rgba(255, 255, 255, 0.2); color: #fff; }
+.stretch .stretch-menu button[data-id="mini"][aria-checked="true"], .stretch .stretch-trigger[data-choice="mini"] { background: var(--primary-accent, #fecc44); color: #1c1c1c; }
+.stretch .stretch-menu button[data-id="infinite"][aria-checked="true"], .stretch .stretch-trigger[data-choice="infinite"] { background: #a587e0; color: #17121f; }
+.stretch .stretch-menu button.stretch-more { background: rgba(255, 255, 255, 0.04); color: #b5b5b5; font-weight: 400; cursor: default; }
+.stretch-menu button .stretch-ring { flex: none; display: block; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid rgba(255, 255, 255, 0.22); border-top-color: #b5b5b5; border-radius: 50%; animation: stretch-turn 2.4s linear infinite; }
+@keyframes stretch-turn { to { transform: rotate(360deg); } }
+
+/* The world toggle (window page), top left in every world; the planet button right under it. */
+/* The head of the column: the world toggle and, on Real Earth, the planet button. */
+html { --group-top: 10px; }
+/* 80 or 40 px of buttons and the 8 px gap (on phones the first box brings its own gap). */
+html.in-app:not(.phone) .map-first .leaflet-top.leaflet-left { top: 88px; }
+html.in-app:not(.phone) body.mini.map-first .leaflet-top.leaflet-left, html.in-app:not(.phone) body.mini .map-first .leaflet-top.leaflet-left { top: 48px; }
+#mode-toggle { position: fixed; z-index: 900; top: var(--group-top); left: 10px; box-sizing: border-box; width: 40px; height: 40px; border: 1px solid rgba(255, 255, 255, 0.14); border-bottom-color: rgba(255, 255, 255, 0.45); border-radius: 9px 9px 0 0; background: rgba(46, 46, 46, 0.94); }
+body.mini-on #mode-toggle, body.infinite-on #mode-toggle { border-bottom-color: rgba(255, 255, 255, 0.14); border-radius: 9px; }
+#mode-toggle .stretch, #mode-toggle .stretch-trigger { width: 100%; height: 100%; min-height: 0; }
+#mode-toggle .stretch-trigger { background: transparent; color: #cfcfcf; }
+#mode-toggle .stretch-trigger[data-choice="mini"] { background: var(--primary-accent, #fecc44); color: #1c1c1c; }
+#mode-toggle .stretch-trigger[data-choice="infinite"] { background: #a587e0; color: #17121f; }
+#mode-toggle .stretch-trigger:disabled { opacity: 0.6; cursor: not-allowed; }
+.phone #mode-toggle { --safe-top: env(safe-area-inset-top, 0px); left: calc(8px + env(safe-area-inset-left)); width: 46px; height: 46px; }
+/* Its label, as the tools have theirs: on hover, and on a phone until it has been used. */
+#mode-toggle::after { content: attr(data-label); position: absolute; top: 50%; left: calc(100% + 11px); transform: translateY(-50%); padding: 4px 9px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 9px; background: #2e2e2e; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); color: #f2f2f2; font: 13px/18px Inter, Avenir, Helvetica, Arial, sans-serif; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.16s ease; }
+html:not(.bubble-open) #mode-toggle:has(:focus-visible)::after { opacity: 1; }
+/* Only where there is a pointer: a finger's tap would leave it standing. */
+@media (hover: hover) { html:not(.bubble-open) #mode-toggle:hover::after { opacity: 1; } }
+/* 3D belongs to the Real Earth. */
+body.mini .leaflet-draw-draw-preview3d, body.infinite .leaflet-draw-draw-preview3d { display: none !important; }
+
+/* ---- in the map page ---- */
+/* Every button in the column a square; the planet button stands under the world toggle. */
+html.in-app .leaflet-draw .leaflet-draw-toolbar:has(#body-toggle-btn) { position: fixed; top: calc(var(--group-top) + 40px); left: 10px; margin: 0; border-top: 0; border-radius: 0 0 9px 9px; }
+html.in-app.phone .leaflet-draw .leaflet-draw-toolbar:has(#body-toggle-btn) { top: calc(var(--group-top) + 46px); left: var(--phone-left, 8px); }
+html.in-app:not(.phone) .leaflet-draw .leaflet-bar { padding: 0; }
+html.in-app:not(.phone) .leaflet-draw .leaflet-bar a { width: 38px; height: 38px; line-height: 38px; border-radius: 8px; }
+.leaflet-draw-toolbar:has(.stretch), .leaflet-draw .leaflet-bar:has(.stretch) { overflow: visible; }
+.leaflet-draw .stretch a.stretch-trigger::before { display: none; }
+/* One "Point" tool in place of the start point and "Around a place" (bbox.js). */
+body.has-point-tool .leaflet-draw-toolbar a.leaflet-draw-draw-marker, body.has-point-tool .leaflet-draw-toolbar a.leaflet-draw-draw-around { display: none !important; }
+.leaflet-draw-toolbar a.leaflet-draw-draw-point { --tool-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 10c0 4.99-5.54 10.19-7.4 11.8a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3C/g%3E%3C/svg%3E"); }
+/* Every tool's name in the same look as the bubble: surface, radius, timing; none beside an open bubble. */
+.map-tool-tip.map-tool-tip { border-color: rgba(255, 255, 255, 0.14); border-radius: 9px; background: #2e2e2e; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); transition: opacity 0.16s ease, visibility 0.16s ease; }
+body.mini .leaflet-draw-toolbar a[data-label]::after, body.infinite .leaflet-draw-toolbar a[data-label]::after { border-radius: 9px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); transition: opacity 0.16s ease; }
+html.bubble-open .map-tool-tip.map-tool-tip, html.bubble-open .leaflet-draw-toolbar a[data-label]::after { visibility: hidden !important; opacity: 0 !important; }
+html.bubble-open .bbox-hint-overlay { visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stretch-menu button .stretch-ring { animation: none; }
+  .stretch-menu, .stretch.is-open .stretch-menu, #mode-toggle::after, .map-tool-tip.map-tool-tip, body.mini .leaflet-draw-toolbar a[data-label]::after { transition: none; }
+}

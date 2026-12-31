@@ -11,7 +11,7 @@ use crate::block_definitions::*;
 use crate::deterministic_rng::element_rng;
 use crate::element_processing::structure_kit::rotate;
 use crate::osm_parser::{ProcessedNode, ProcessedWay};
-use crate::world_editor::{WorldEditor, WorldFormat};
+use crate::world_editor::WorldEditor;
 use fastnbt::Value;
 use rand::RngExt;
 use std::collections::HashMap;
@@ -277,7 +277,7 @@ pub fn place(editor: &mut WorldEditor, node: &ProcessedNode, form: Form) {
     let mut rng = element_rng(node.id);
     let roll: u32 = rng.random();
     let material = Material::of(&node.tags, roll);
-    let java = editor.format() == WorldFormat::JavaAnvil;
+    let java = editor.display_props();
     let mut figure = Figure {
         seed: (node.id as i64).wrapping_mul(64),
         block: material.block_id(),
@@ -592,7 +592,7 @@ pub fn column(editor: &mut WorldEditor, node: &ProcessedNode, height: f64, figur
     );
     // A figure about three blocks tall takes the top of the column's height, down to a
     // capital right on the base.
-    let crowned = figure && editor.format() == WorldFormat::JavaAnvil;
+    let crowned = figure && editor.display_props();
     let capital = ground + if crowned { (height - 3).max(5) } else { height };
     for y in ground + 5..capital {
         put(editor, QUARTZ_PILLAR, x, y, z);
@@ -1240,6 +1240,22 @@ mod tests {
             Some(CHISELED_QUARTZ_BLOCK)
         );
         assert!(!editor.entities_of("minecraft:block_display").is_empty());
+    }
+
+    #[test]
+    fn vanilla_props_builds_the_statue_from_blocks() {
+        let mut editor = sloped_editor();
+        editor.set_vanilla_props(true);
+        let statue = node(
+            11,
+            &[
+                ("historic", "memorial"),
+                ("memorial", "statue"),
+                ("height", "7"),
+            ],
+        );
+        place(&mut editor, &statue, Form::Statue);
+        assert!(editor.entities_of("minecraft:block_display").is_empty());
     }
 
     #[test]

@@ -17,8 +17,8 @@ pub type Progress<'a> = &'a (dyn Fn(&str, Option<f64>) -> bool + Sync);
 
 const CANCELLED: &str = "Cancelled";
 
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+pub(super) fn client() -> Result<reqwest::blocking::Client, String> {
+    crate::phone::http()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(900))
         .user_agent(concat!("arnis/", env!("CARGO_PKG_VERSION")))
@@ -330,7 +330,7 @@ pub fn download_java(
         return Err(CANCELLED.to_string());
     }
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(8)
+        .num_threads(crate::phone::cap(8))
         .build()
         .map_err(|e| e.to_string())?;
     let results: Vec<Result<(), String>> = pool.install(|| {
@@ -461,7 +461,7 @@ pub fn player_head(name: &str) -> Option<String> {
     if !valid {
         return None;
     }
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::phone::http()
         .timeout(Duration::from_secs(15))
         .user_agent(concat!("arnis/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -529,7 +529,7 @@ fn skin_head(png: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn get_text(client: &reqwest::blocking::Client, url: &str) -> Result<String, String> {
+pub(super) fn get_text(client: &reqwest::blocking::Client, url: &str) -> Result<String, String> {
     client
         .get(url)
         .send()
@@ -538,7 +538,7 @@ fn get_text(client: &reqwest::blocking::Client, url: &str) -> Result<String, Str
         .map_err(|e| e.to_string())
 }
 
-fn download(
+pub(super) fn download(
     client: &reqwest::blocking::Client,
     url: &str,
     size_hint: u64,

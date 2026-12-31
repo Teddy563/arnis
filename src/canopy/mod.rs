@@ -44,7 +44,7 @@ pub const CANOPY_MIN_M: u8 = 3;
 pub const COLUMNS_PER_TREE_LEGACY: f64 = 25.0;
 
 /// A slot never becomes a certainty, so even solid canopy keeps some variation.
-const SLOT_P_MAX: f64 = 0.85;
+pub const SLOT_P_MAX: f64 = 0.85;
 
 /// Leaf columns a slot assumed per tree before crowns were measured per height,
 /// kept for micro trees, whose few-block crowns hardly overlap.
@@ -488,16 +488,62 @@ fn fill_from_tile(
     };
 
     let index = cached_strip_index(client, &url, &key)?;
+    let window = TileWindow {
+        gx0,
+        cols,
+        gz0,
+        rows,
+        unique,
+        blocks,
+    };
+    let fetch = |blocks: &[usize]| fetch_row_blocks(client, &url, &key, &index, blocks);
+    fill_rows(&key, &index, &window, grid_width, grid, &fetch)
+}
+
+/// Requests of one tile that may fail before its missing blocks are no longer asked for.
+const FETCHES_FAILED_MAX: usize = 3;
+
+/// Fills the window's rows from the cache and from `fetch`. A block neither has leaves only its own
+/// rows without a reading; the error then names every such block, and the next run asks again.
+#[allow(clippy::type_complexity)]
+fn fill_rows(
+    key: &str,
+    index: &StripIndex,
+    window: &TileWindow,
+    grid_width: usize,
+    grid: &mut [u8],
+    fetch: &dyn Fn(&[usize]) -> Result<(u64, Vec<u8>, usize), String>,
+) -> Result<usize, String> {
+    let TileWindow {
+        gx0,
+        cols,
+        gz0,
+        rows,
+        unique,
+        blocks,
+    } = window;
+    let mut lost: Vec<(usize, String)> = Vec::new();
+    let mut failed = 0;
+    let mut ask = |blocks: &[usize]| {
+        if failed >= FETCHES_FAILED_MAX {
+            return Err("not asked for after failures".to_string());
+        }
+        fetch(blocks).inspect_err(|_| failed += 1)
+    };
     let w = cols.len();
     let (mut first, mut out_i, mut bi) = (0usize, 0usize, 0usize);
     while bi < blocks.len() {
         // A cached block is read back; missing blocks that follow each other share one
         // range request, as the whole window did before there was a cache.
-        let cached = read_row_block(&key, blocks[bi], &index);
+        let cached = read_row_block(key, blocks[bi], index);
         let from_cache = cached.is_some();
-        let (lo, mut blob, nb) = match cached {
-            Some((lo, blob)) => (lo, blob, 1),
-            None => fetch_row_blocks(client, &url, &key, &index, &blocks[bi..])?,
+        let got = match cached {
+            Some((lo, blob)) => Ok((lo, blob, 1)),
+            None => ask(&blocks[bi..]),
+        };
+        let (lo, mut blob, nb, mut why) = match got {
+            Ok((lo, blob, nb)) => (lo, blob, nb, None),
+            Err(e) => (0, Vec::new(), 1, Some(e)),
         };
         let last = block_rows(blocks[bi + nb - 1]).1;
         let end = first + unique[first..].partition_point(|&r| r <= last);
@@ -514,32 +560,52 @@ fn fill_from_tile(
                     if start + len > blob.len() {
                         return Err("strip past the fetched range".to_string());
                     }
-                    inflate_sampled(&blob[start..start + len], &cols, scratch, out)
+                    inflate_sampled(&blob[start..start + len], cols, scratch, out)
                 },
             )?;
             Ok(batch)
         };
-        let batch = match inflate(&blob) {
-            Ok(batch) => batch,
+        let mut batch = None;
+        if why.is_none() {
+            let mut read = inflate(&blob);
             // A damaged cache file is replaced from the source, not trusted again.
-            Err(_) if from_cache => {
-                let _ = std::fs::remove_file(row_block_path(&key, blocks[bi]));
-                blob = fetch_row_blocks(client, &url, &key, &index, &blocks[bi..bi + 1])?.1;
-                inflate(&blob)?
+            if read.is_err() && from_cache {
+                let _ = std::fs::remove_file(row_block_path(key, blocks[bi]));
+                read = ask(&blocks[bi..bi + 1]).and_then(|got| {
+                    blob = got.1;
+                    inflate(&blob)
+                });
             }
-            Err(e) => return Err(e),
-        };
+            match read {
+                Ok(b) => batch = Some(b),
+                Err(e) => why = Some(e),
+            }
+        }
 
         while out_i < rows.len() && rows[out_i] <= last {
-            let src = (unique.partition_point(|&u| u < rows[out_i]) - first) * w;
-            let dst = (gz0 + out_i) * grid_width + gx0;
-            grid[dst..dst + w].copy_from_slice(&batch[src..src + w]);
+            if let Some(batch) = &batch {
+                let src = (unique.partition_point(|&u| u < rows[out_i]) - first) * w;
+                let dst = (gz0 + out_i) * grid_width + gx0;
+                grid[dst..dst + w].copy_from_slice(&batch[src..src + w]);
+            }
             out_i += 1;
+        }
+        if let Some(e) = why {
+            lost.extend(blocks[bi..bi + nb].iter().map(|&b| (b, e.clone())));
         }
         first = end;
         bi += nb;
     }
-    Ok(out_i * w)
+    let Some((_, why)) = lost.first() else {
+        return Ok(out_i * w);
+    };
+    let names: Vec<String> = lost.iter().map(|l| l.0.to_string()).collect();
+    Err(format!(
+        "{} of {} row blocks missing ({}): {why}",
+        lost.len(),
+        blocks.len(),
+        names.join(" ")
+    ))
 }
 
 /// Where a tile meets the grid, in grid and source columns and rows, and the row blocks read.
@@ -580,7 +646,12 @@ fn tile_window(
     let mut gz0 = None;
     let mut rows: Vec<usize> = Vec::new();
     for gz in 0..grid_height {
-        let p = (max_y - merc_y(lat_hi + lat_step * gz as f64)) / res;
+        let lat = if crate::elevation::providers::mercator_rows() {
+            crate::elevation::providers::row_lat(lat_hi, lat_lo, gz, grid_height)
+        } else {
+            lat_hi + lat_step * gz as f64
+        };
+        let p = (max_y - merc_y(lat)) / res;
         if p < 0.0 || p >= TILE_PX as f64 {
             if gz0.is_some() {
                 break;
@@ -797,7 +868,7 @@ pub fn fetch_canopy_data(
         prune_row_cache();
     }
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::phone::http()
         .timeout(std::time::Duration::from_secs(90))
         .build()
         .ok()?;
@@ -845,9 +916,12 @@ pub fn fetch_canopy_data(
     );
     if !failures.is_empty() {
         eprintln!(
-            "Warning: {} canopy tile(s) unavailable; those areas fall back to land cover.",
+            "Warning: {} canopy tile(s) incomplete; the missing rows fall back to land cover, and the next run asks for them again.",
             failures.len()
         );
+        for f in &failures {
+            eprintln!("  {}", f.chars().take(300).collect::<String>());
+        }
     }
     Some(data)
 }
@@ -887,6 +961,48 @@ mod tests {
             );
         }
         assert!(cached_in(root, &bbox, gw, gh));
+    }
+
+    // Every block but one is there: only the rows of that one stay without a reading.
+    #[test]
+    fn a_missing_row_block_costs_only_its_own_rows() {
+        use std::io::Write;
+        let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        e.write_all(&[7, 0, 0]).unwrap();
+        let row = e.finish().unwrap();
+        let (n, len) = (TILE_PX as usize, row.len() as u64);
+        let index = StripIndex {
+            offsets: (0..n as u64).map(|r| r * len).collect(),
+            counts: vec![len; n],
+        };
+        let rows: Vec<usize> = (0..4 * ROW_BLOCK).collect();
+        let window = TileWindow {
+            gx0: 0,
+            cols: vec![0, 1, 2],
+            gz0: 0,
+            unique: rows.clone(),
+            rows,
+            blocks: vec![0, 1, 2, 3],
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let fetch = |b: &[usize]| {
+            asked.borrow_mut().push(b[0]);
+            match b[0] {
+                1 => Err("cut out".to_string()),
+                b => Ok(((b * ROW_BLOCK) as u64 * len, row.repeat(ROW_BLOCK), 1)),
+            }
+        };
+        for _ in 0..2 {
+            let mut grid = vec![CANOPY_NODATA; 3 * 4 * ROW_BLOCK];
+            let said = fill_rows("no-such-tile", &index, &window, 3, &mut grid, &fetch);
+            assert!(said.unwrap_err().contains("1 of 4 row blocks missing (1)"));
+            for (i, row) in grid.chunks(3).enumerate() {
+                let want = if i / ROW_BLOCK == 1 { CANOPY_NODATA } else { 7 };
+                assert_eq!(row, [want; 3], "row {i}");
+            }
+        }
+        // The second run asked for the lost block again.
+        assert_eq!(*asked.borrow(), [0, 1, 2, 3, 0, 1, 2, 3]);
     }
 
     fn quadkey(lat: f64, lon: f64) -> String {

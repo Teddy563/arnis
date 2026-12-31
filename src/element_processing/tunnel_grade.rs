@@ -222,9 +222,11 @@ const BESIDE_FROM_PORTAL: usize = 16;
 const BESIDE_SPREAD: f64 = 6.0;
 
 /// The levels of the runs planned so far, so the next one in the same bore keeps to them.
+#[allow(clippy::type_complexity)]
 #[derive(Default)]
 pub(crate) struct Beside {
-    cells: FnvHashMap<(i32, i32), (f64, (i32, i32))>,
+    /// Per cell: the level, the heading and the map's `layer`.
+    cells: FnvHashMap<(i32, i32), (f64, (i32, i32), i32)>,
     /// The `BESIDE_BLOCK` squares holding any cell, to skip the search far from them.
     blocks: FnvHashSet<(i32, i32)>,
 }
@@ -237,9 +239,12 @@ fn block_of(x: i32, z: i32) -> (i32, i32) {
 }
 
 impl Beside {
-    pub(crate) fn add(&mut self, path: &[(i32, i32)], levels: &[f64]) {
+    pub(crate) fn add(&mut self, path: &[(i32, i32)], levels: &[f64], layers: &[i32]) {
         for (i, &c) in path.iter().enumerate() {
-            self.cells.entry(c).or_insert((levels[i], heading(path, i)));
+            let layer = layers.get(i).copied().unwrap_or(0);
+            self.cells
+                .entry(c)
+                .or_insert((levels[i], heading(path, i), layer));
             self.blocks.insert(block_of(c.0, c.1));
         }
     }
@@ -249,6 +254,65 @@ impl Beside {
         let (x0, z0) = block_of(x - reach, z - reach);
         let (x1, z1) = block_of(x + reach, z + reach);
         (x0..=x1).any(|bx| (z0..=z1).any(|bz| self.blocks.contains(&(bx, bz))))
+    }
+
+    /// Per cell of `path`, the lowest level of the runs that cross it there on a higher layer.
+    pub(crate) fn over(&self, path: &[(i32, i32)], layers: &[i32], reach: i32) -> Vec<Option<f64>> {
+        (0..path.len())
+            .map(|i| {
+                let (x, z) = path[i];
+                if self.cells.is_empty() || !self.near(x, z, reach) {
+                    return None;
+                }
+                let own = heading(path, i);
+                (-reach..=reach)
+                    .flat_map(|dx| (-reach..=reach).map(move |dz| (x + dx, z + dz)))
+                    .filter_map(|c| self.cells.get(&c))
+                    .filter(|&&(_, other, layer)| layer > layers[i] && !parallel(own, other))
+                    .map(|c| c.0)
+                    .reduce(f64::min)
+            })
+            .collect()
+    }
+
+    /// Whether a run of `layer` at level `y` over cell `c` would cut into the bore of another
+    /// layer: neither on its level, where the two open into each other, nor `room` from it.
+    pub(crate) fn cuts(&self, c: (i32, i32), layer: i32, y: f64, room: f64) -> bool {
+        self.near(c.0, c.1, TRACK_REACH)
+            && (-TRACK_REACH..=TRACK_REACH)
+                .flat_map(|dx| (-TRACK_REACH..=TRACK_REACH).map(move |dz| (c.0 + dx, c.1 + dz)))
+                .filter_map(|c| self.cells.get(&c))
+                .any(|&(o, _, l)| l != layer && (y - o).abs() > 0.75 && (y - o).abs() < room - 0.5)
+    }
+
+    /// The level of the nearest run beside cell `i` of `path` within `reach`, running the same
+    /// way and near `level`.
+    pub(crate) fn level_beside(
+        &self,
+        path: &[(i32, i32)],
+        i: usize,
+        reach: i32,
+        level: f64,
+    ) -> Option<f64> {
+        let (x, z) = path[i];
+        if self.cells.is_empty() || !self.near(x, z, reach) {
+            return None;
+        }
+        let own = heading(path, i);
+        let mut best: Option<(i32, f64)> = None;
+        for dx in -reach..=reach {
+            for dz in -reach..=reach {
+                let Some(&(y, other, _)) = self.cells.get(&(x + dx, z + dz)) else {
+                    continue;
+                };
+                let d = dx * dx + dz * dz;
+                if parallel(own, other) && best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, y));
+                }
+            }
+        }
+        best.map(|(_, y)| y)
+            .filter(|y| (y - level).abs() <= BESIDE_SPREAD)
     }
 
     /// Pins for a run along `path` from the runs beside it within `reach`, running the same way
@@ -265,27 +329,7 @@ impl Beside {
             return vec![None; n];
         }
         let mut out: Vec<Option<f64>> = (0..n)
-            .map(|i| {
-                let (x, z) = path[i];
-                if !self.near(x, z, reach) {
-                    return None;
-                }
-                let own = heading(path, i);
-                let mut best: Option<(i32, f64)> = None;
-                for dx in -reach..=reach {
-                    for dz in -reach..=reach {
-                        let Some(&(y, other)) = self.cells.get(&(x + dx, z + dz)) else {
-                            continue;
-                        };
-                        let d = dx * dx + dz * dz;
-                        if parallel(own, other) && best.is_none_or(|(bd, _)| d < bd) {
-                            best = Some((d, y));
-                        }
-                    }
-                }
-                best.map(|(_, y)| y)
-                    .filter(|y| (y - line[i]).abs() <= BESIDE_SPREAD)
-            })
+            .map(|i| self.level_beside(path, i, reach, line[i]))
             .collect();
         let mut i = 0;
         while i < n {
@@ -307,6 +351,69 @@ impl Beside {
         }
         out
     }
+}
+
+/// Cells of the ramp down to a crossing per block it dives, and the steepest one.
+pub(crate) const DIP_RUN: [f64; 2] = [8.0, 4.0];
+/// Cells either side of a track whose bed another track must not cut into.
+const TRACK_REACH: i32 = 2;
+
+/// Dives `line` under the runs that cross it: to `room` below each level in `over`, up again
+/// at a fixed ramp, so where the crossing lies decides the dip and not how much of the run
+/// an area sees. Returns the highest level each cell may take. A crossing the pins leave no
+/// room to dive under stays as it was, and so does one whose ramp would cut into a track that
+/// `cuts` knows of (cell, level).
+#[allow(clippy::needless_range_loop)]
+pub(crate) fn dive(
+    line: &mut [f64],
+    over: &[Option<f64>],
+    pins: &[Option<i32>],
+    room: f64,
+    lowest: f64,
+    cuts: impl Fn(usize, f64) -> bool,
+) -> Vec<f64> {
+    let n = line.len();
+    let mut cap = vec![f64::INFINITY; n];
+    let mut i = 0;
+    while i < n {
+        let a = i;
+        while i < n && over[i].is_some() {
+            i += 1;
+        }
+        if i == a {
+            i += 1;
+            continue;
+        }
+        let b = i - 1;
+        let to = over[a..=b]
+            .iter()
+            .flatten()
+            .fold(f64::MAX, |m, y| m.min(*y))
+            - room;
+        let off = |j: usize| a.saturating_sub(j).max(j.saturating_sub(b)) as f64;
+        let fits = |run: f64| {
+            let far = (64.0 * run) as usize; // no pin lies 64 blocks higher
+            (a.saturating_sub(far)..(b + far + 1).min(n)).all(|j| {
+                let y = to + off(j) / run;
+                pins[j].is_none_or(|p| f64::from(p) <= y)
+                    && (y >= line[j] || !cuts(j, y) || cuts(j, line[j]))
+            })
+        };
+        let Some(run) = DIP_RUN
+            .into_iter()
+            .find(|&r| fits(r))
+            .filter(|_| to >= lowest)
+        else {
+            continue;
+        };
+        for j in 0..n {
+            line[j] = line[j].min(to + off(j) / run);
+        }
+        for c in &mut cap[a..=b] {
+            *c = c.min(to);
+        }
+    }
+    cap
 }
 
 fn heading(path: &[(i32, i32)], i: usize) -> (i32, i32) {
@@ -425,18 +532,24 @@ pub(crate) fn portal_cuttings(bare: &[bool], portal: [bool; 2], gap: usize) -> V
 }
 
 /// Holds both cells across One World's area edge at the level of the lower one, which the
-/// area on the other side reads alike, so the two meet there.
+/// area on the other side reads alike, so the two meet there. With `regions` it does so at
+/// every region's edge, so an area of several builds each as one of that region alone would.
 pub(crate) fn pin_area_edges(
     pins: &mut [Option<i32>],
     cells: &[(i32, i32)],
     area: Option<&XZBBox>,
+    regions: bool,
     level: impl Fn(usize) -> i32,
 ) {
     let Some(area) = area else {
         return;
     };
-    let inside = |i: usize| area.contains(&XZPoint::new(cells[i].0, cells[i].1));
-    for i in (1..cells.len()).filter(|&i| inside(i - 1) != inside(i)) {
+    let part = |i: usize| {
+        let (x, z) = cells[i];
+        let region = regions.then_some((x >> 9, z >> 9));
+        (area.contains(&XZPoint::new(x, z)), region)
+    };
+    for i in (1..cells.len()).filter(|&i| part(i - 1) != part(i)) {
         let y = level(if cells[i - 1] < cells[i] { i - 1 } else { i });
         pins[i - 1].get_or_insert(y);
         pins[i].get_or_insert(y);
@@ -684,10 +797,35 @@ mod tests {
     }
 
     #[test]
+    fn a_dive_whose_ramp_would_cut_into_another_track_is_left_out() {
+        let mut over = vec![None; 200];
+        over[100] = Some(10.0);
+        let free = vec![None; 200];
+        // a track of another layer at level 10 from the given cell on
+        let dived = |from: i32| {
+            let mut beside = Beside::default();
+            let track: Vec<(i32, i32)> = (from..200).map(|x| (x, 1)).collect();
+            beside.add(&track, &vec![10.0; track.len()], &vec![-1; track.len()]);
+            let mut line = vec![10.0; 200];
+            dive(&mut line, &over, &free, 6.0, -60.0, |i, y| {
+                beside.cuts((i as i32, 0), -2, y, 6.0)
+            });
+            line
+        };
+        let far = dived(180);
+        assert_eq!((far[100], far[140], far[148]), (4.0, 9.0, 10.0));
+        // only the steep ramp is up again before the track
+        let near = dived(130);
+        assert_eq!((near[100], near[124]), (4.0, 10.0));
+        // no ramp is: the crossing stays level
+        assert_eq!(dived(110), vec![10.0; 200]);
+    }
+
+    #[test]
     fn a_run_beside_another_keeps_to_it_and_a_crossing_does_not() {
         let mut beside = Beside::default();
         let first: Vec<(i32, i32)> = (0..100).map(|x| (x, 50)).collect();
-        beside.add(&first, &[10.0; 100]);
+        beside.add(&first, &[10.0; 100], &[]);
         let next: Vec<(i32, i32)> = (0..100).map(|x| (x, 53)).collect();
         let pins = beside.pins(&next, &[12.0; 100], 4, [true, false]);
         assert!(pins[..BESIDE_FROM_PORTAL].iter().all(Option::is_none));
@@ -782,10 +920,10 @@ mod tests {
         let area = XZBBox::rect_from_xz_lengths(10.0, 10.0).unwrap();
         let cells: Vec<(i32, i32)> = (8..13).map(|x| (x, 5)).collect();
         let mut pins = vec![None; cells.len()];
-        pin_area_edges(&mut pins, &cells, Some(&area), |i| i as i32 * 10);
+        pin_area_edges(&mut pins, &cells, Some(&area), false, |i| i as i32 * 10);
         assert_eq!(pins, [None, None, Some(20), Some(20), None]);
         let mut none = vec![None; cells.len()];
-        pin_area_edges(&mut none, &cells, None, |_| 0);
+        pin_area_edges(&mut none, &cells, None, false, |_| 0);
         assert!(none.iter().all(Option::is_none));
     }
 }

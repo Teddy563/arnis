@@ -77,6 +77,10 @@ impl<'a> WorldEditor<'a> {
             // Continue with world saving even if metadata fails
         }
 
+        // The edge first: halo regions are still in memory here, even when the own ones were
+        // already streamed to disk.
+        self.save_edge()?;
+
         if self.world.regions.is_empty() {
             return Ok(());
         }
@@ -168,6 +172,52 @@ impl<'a> WorldEditor<'a> {
         Ok(())
     }
 
+    /// A halo run of a storey also writes its edge: the chunks of the neighbouring pieces inside
+    /// the halo (home or strip of this storey, the same set the neighbour's own run writes), as
+    /// region files of their own in `<job>/edge/storey_<k>/r.X.Z.b_linear`. Nothing else of the
+    /// halo is written. Chunks are built from the same data the neighbour uses, so they are the
+    /// neighbour's own chunks wherever the halo reaches whole features.
+    fn save_edge(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let Some(edge) = crate::storeys::edge() else {
+            return Ok(());
+        };
+        for ((rx, rz), region) in self.world.regions.iter() {
+            write_edge_region(
+                &self.llbbox,
+                self.ground.as_deref(),
+                self.bake_lighting,
+                self.void_world,
+                *rx,
+                *rz,
+                region,
+                (self.ground_origin_x, self.ground_origin_z),
+                self.blinear_level,
+            )?;
+        }
+        // Flat in edge/storey_<k>/ (the regions streamed earlier were written there as well).
+        let mut n = 0;
+        if let Ok(rd) = std::fs::read_dir(edge.dir.join("region")) {
+            for f in rd.flatten() {
+                let name = f.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("r.") && (name.ends_with(".b_linear") || name.ends_with(".mca"))
+                {
+                    std::fs::rename(f.path(), edge.dir.join(&*name))?;
+                    n += 1;
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(edge.dir.join("region"));
+        for extra in ["arnis_land_regions", "arnis_land", "land_mask"] {
+            let _ = std::fs::remove_dir_all(edge.dir.join(extra));
+        }
+        println!(
+            "Edge: {n} region file(s) of neighbour chunks in {}",
+            edge.dir.display()
+        );
+        Ok(())
+    }
+
     /// Saves a single region to disk.
     ///
     /// Optimized for new world creation, writes chunks directly without reading existing data.
@@ -201,6 +251,14 @@ impl<'a> WorldEditor<'a> {
 pub(crate) enum RegionWriteMode {
     /// New region file, every chunk written (content or filler).
     Fresh,
+    /// A halo run's edge: only the edge chunks (`storeys::edge_writes_chunk`) inside the
+    /// inclusive block bounds, into `<world_dir>/region`.
+    Edge {
+        min_x: i32,
+        min_z: i32,
+        max_x: i32,
+        max_z: i32,
+    },
     /// Only the chunks inside the inclusive block bounds, written into the
     /// existing region file. Every other chunk stays as it was.
     Merge {
@@ -218,6 +276,18 @@ impl RegionWriteMode {
     fn touches_region(&self, rx: i32, rz: i32) -> bool {
         match *self {
             RegionWriteMode::Fresh => true,
+            RegionWriteMode::Edge {
+                min_x,
+                min_z,
+                max_x,
+                max_z,
+            } => {
+                rx * 512 + 511 >= min_x
+                    && rx * 512 <= max_x
+                    && rz * 512 + 511 >= min_z
+                    && rz * 512 <= max_z
+                    && crate::storeys::edge_touches_region(rx, rz)
+            }
             RegionWriteMode::Merge {
                 min_x,
                 min_z,
@@ -229,17 +299,34 @@ impl RegionWriteMode {
                     && rx * 512 <= max_x
                     && rz * 512 + 511 >= min_z
                     && rz * 512 <= max_z
+                    && crate::storeys::touches_region(rx, rz)
             }
         }
     }
 
     fn is_merge(&self) -> bool {
-        matches!(self, RegionWriteMode::Merge { .. })
+        matches!(
+            self,
+            RegionWriteMode::Merge { .. } | RegionWriteMode::Edge { .. }
+        )
     }
 
     fn writes_chunk(&self, abs_chunk_x: i32, abs_chunk_z: i32) -> bool {
         match *self {
             RegionWriteMode::Fresh => true,
+            RegionWriteMode::Edge {
+                min_x,
+                min_z,
+                max_x,
+                max_z,
+            } => {
+                let (bx0, bz0) = (abs_chunk_x * 16, abs_chunk_z * 16);
+                bx0 + 15 >= min_x
+                    && bx0 <= max_x
+                    && bz0 + 15 >= min_z
+                    && bz0 <= max_z
+                    && crate::storeys::edge_writes_chunk(abs_chunk_x, abs_chunk_z)
+            }
             RegionWriteMode::Merge {
                 min_x,
                 min_z,
@@ -249,7 +336,11 @@ impl RegionWriteMode {
             } => {
                 let bx0 = abs_chunk_x * 16;
                 let bz0 = abs_chunk_z * 16;
-                bx0 + 15 >= min_x && bx0 <= max_x && bz0 + 15 >= min_z && bz0 <= max_z
+                bx0 + 15 >= min_x
+                    && bx0 <= max_x
+                    && bz0 + 15 >= min_z
+                    && bz0 <= max_z
+                    && crate::storeys::writes_chunk(abs_chunk_x, abs_chunk_z)
             }
         }
     }
@@ -626,6 +717,50 @@ fn compress_chunk_to_fit(
 /// it allocates sectors as chunks land - but the LOD builders do: each finishes
 /// a coarser section every few chunk columns, which is what keeps their
 /// working sets at a handful of megabytes instead of a whole region's worth.
+/// The edge chunks of one region (`storeys::edge`), if it holds any, into `<edge dir>/region`.
+#[allow(clippy::too_many_arguments)]
+fn write_edge_region(
+    llbbox: &crate::coordinate_system::geographic::LLBBox,
+    ground: Option<&crate::ground::Ground>,
+    bake_lighting: bool,
+    void_world: bool,
+    region_x: i32,
+    region_z: i32,
+    region_to_modify: &super::common::RegionToModify,
+    ground_origin: (i32, i32),
+    blinear_level: Option<i32>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(edge) = crate::storeys::edge() else {
+        return Ok(());
+    };
+    if !crate::storeys::edge_touches_region(region_x, region_z) {
+        return Ok(());
+    }
+    let mode = RegionWriteMode::Edge {
+        min_x: edge.rect[0],
+        min_z: edge.rect[1],
+        max_x: edge.rect[2],
+        max_z: edge.rect[3],
+    };
+    std::fs::create_dir_all(edge.dir.join("region"))?;
+    write_region_to_disk(
+        &edge.dir,
+        llbbox,
+        ground,
+        bake_lighting,
+        void_world,
+        None,
+        None,
+        None,
+        region_x,
+        region_z,
+        region_to_modify,
+        &mode,
+        ground_origin,
+        blinear_level,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_region_to_disk(
     world_dir: &std::path::Path,
@@ -652,15 +787,47 @@ fn write_region_to_disk(
     // A merge goes where the world keeps its overworld, which 26.1 moves.
     let merge_dir = match *mode {
         RegionWriteMode::Merge { layout, .. } => Some(layout.overworld_dir(world_dir)),
+        RegionWriteMode::Edge { .. } => Some(world_dir.to_path_buf()),
         RegionWriteMode::Fresh => None,
     };
     let merge = mode.is_merge();
-    if merge && blinear_level.is_some() {
-        return Err("--region-format blinear cannot merge into a world".into());
+    let slots = region_slots(region_to_modify, (region_x, region_z), mode, void_world);
+    // One World: note which chunks hold land, and never create a region file for water.
+    if let (Some(dir), true) = (&merge_dir, void_world) {
+        let mut mask = crate::land_mask::RegionMask::default();
+        for cx in 0..32 {
+            for cz in 0..32 {
+                match slots[slot_index(cx, cz)] {
+                    SlotWrite::Skip => {}
+                    SlotWrite::Filler => mask.set(cx as usize, cz as usize, false),
+                    SlotWrite::Chunk(c) => mask.set(cx as usize, cz as usize, c.has_land()),
+                }
+            }
+        }
+        let file_there = std::fs::metadata(dir.join("region").join(match blinear_level {
+            Some(_) => format!("r.{region_x}.{region_z}.b_linear"),
+            None => format!("r.{region_x}.{region_z}.mca"),
+        }))
+        .is_ok_and(|m| blinear_level.is_some() || m.len() >= REGION_HEADER_BYTES);
+        let water_only = mask.land.iter().all(|&r| r == 0);
+        // Server Earth: a river or sea piece is still a piece; it needs its file to open.
+        // Mini Earth too: the server would fill a missing region with its own sea level.
+        let keep = file_there || !water_only || crate::storeys::is_run() || crate::mini_earth::on();
+        if let Err(e) = crate::land_mask::record(world_dir, region_x, region_z, &mask, keep) {
+            eprintln!("Warning: land mask of region {region_x},{region_z}: {e}");
+        }
+        if !keep {
+            return Ok(());
+        }
     }
-    let mut region = match &merge_dir {
-        Some(dir) => RegionSink::Merge(open_region_file_for_merge(dir, region_x, region_z)?),
-        None => RegionSink::create(world_dir, region_x, region_z, blinear_level)?,
+    let mut region = match (&merge_dir, blinear_level) {
+        (Some(dir), Some(level)) => RegionSink::Blinear(Box::new(
+            super::blinear::BlinearRegionWriter::open_for_merge(dir, region_x, region_z, level)?,
+        )),
+        (Some(dir), None) => {
+            RegionSink::Merge(open_region_file_for_merge(dir, region_x, region_z)?)
+        }
+        (None, _) => RegionSink::create(world_dir, region_x, region_z, blinear_level)?,
     };
     let mut ser_buffer = Vec::with_capacity(8192);
     let mut compressor = flate2::Compress::new(flate2::Compression::fast(), true);
@@ -670,7 +837,7 @@ fn write_region_to_disk(
     // World-center latitude drives temperature-based biome variants (taiga
     // vs forest vs jungle) at chunk-build time. Cheap to recompute.
     let at = ground.and_then(|g| g.anchor()).unwrap_or(llbbox);
-    let center_lat = (at.min().lat() + at.max().lat()) * 0.5;
+    let center_lat = crate::mini_earth::centre(at).0;
 
     // Filler chunks all share one set of sections, so they share their light too.
     let base_sections = filler_sections(void_world);
@@ -678,7 +845,6 @@ fn write_region_to_disk(
     let base_lighting = (bake_lighting && !void_world)
         .then(|| compute_chunk_lighting(&base_sections, (base_min_y, base_max_y)));
 
-    let slots = region_slots(region_to_modify, (region_x, region_z), mode, void_world);
     let mut lod = voxy.map(|writer| {
         let (min_y, max_y) = region_content_span(region_to_modify);
         let tall_world = crate::world_editor::world_max_y() > crate::world_editor::DEFAULT_MAX_Y;
@@ -699,6 +865,11 @@ fn write_region_to_disk(
         )
     });
     let mut dh_lod = dh.map(|writer| writer.region_lod());
+    let mut dhs_lod = crate::distant_horizons::dhs::RegionDhs::start(
+        &merge_dir.as_deref().unwrap_or(world_dir).join("region"),
+        region_x,
+        region_z,
+    );
 
     let mut write_chunks = || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         for column in 0..256usize {
@@ -709,6 +880,7 @@ fn write_region_to_disk(
                     let chunk_z = sz * 2 + dz;
                     let abs_chunk_x = chunk_x + (region_x * 32);
                     let abs_chunk_z = chunk_z + (region_z * 32);
+                    let t = crate::caves::prof::now();
                     let (sections, other, lighting, span) = match slots
                         [slot_index(chunk_x, chunk_z)]
                     {
@@ -754,6 +926,31 @@ fn write_region_to_disk(
                         ground_origin,
                     );
                     let biome_value = crate::biome::biome_nbt_from_names(&biome_names);
+                    let mut deep = if crate::biome::vanilla_water() {
+                        let seas = ground.is_some_and(|g| g.water_biomes().is_some());
+                        crate::biome::deep_water_biomes(&biome_names, &sections, seas, |cell| {
+                            let chunk = (abs_chunk_x, abs_chunk_z);
+                            crate::biome::sea_under(ground, chunk, cell, center_lat, ground_origin)
+                        })
+                    } else {
+                        Vec::new()
+                    };
+
+                    if let Some(g) = ground.filter(|_| crate::adventure::on()) {
+                        let surf: [i32; 16] = std::array::from_fn(|i| {
+                            g.level(crate::coordinate_system::cartesian::XZPoint::new(
+                                abs_chunk_x * 16 + (i % 4) as i32 * 4 + 2 - ground_origin.0,
+                                abs_chunk_z * 16 + (i / 4) as i32 * 4 + 2 - ground_origin.1,
+                            ))
+                        });
+                        crate::adventure::sections(
+                            (abs_chunk_x, abs_chunk_z),
+                            &biome_names,
+                            &surf,
+                            &mut deep,
+                            crate::world_editor::min_y(),
+                        );
+                    }
 
                     if let Some(lod) = lod.as_mut() {
                         lod.ingest_chunk(
@@ -776,6 +973,11 @@ fn write_region_to_disk(
                         );
                     }
 
+                    let t = crate::caves::prof::lap("sv_chunk", t);
+                    if let Some(d) = dhs_lod.as_mut() {
+                        d.chunk(abs_chunk_x, abs_chunk_z, &sections, &biome_names);
+                    }
+                    let t = crate::caves::prof::lap("sv_dhs_chunk", t);
                     crate::datapack::disasters::record_chunk(
                         abs_chunk_x,
                         abs_chunk_z,
@@ -790,11 +992,15 @@ fn write_region_to_disk(
                         is_light_on: 0,
                         other,
                     };
-                    let nbt = chunk_nbt(chunk, lighting, &biome_value);
+                    let nbt = chunk_nbt(chunk, lighting, &biome_value, &deep);
                     ser_buffer.clear();
                     fastnbt::to_writer(&mut ser_buffer, &nbt)?;
+                    crate::caves::prof::lap("sv_nbt", t);
                     if let RegionSink::Blinear(w) = &mut region {
                         w.write_chunk(chunk_x as usize, chunk_z as usize, &ser_buffer);
+                        if merge {
+                            written_chunks.push((chunk_x, chunk_z));
+                        }
                         crate::progress_json::CHUNKS_WRITTEN
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         continue;
@@ -836,12 +1042,29 @@ fn write_region_to_disk(
         if let Some(mut lod) = dh_lod {
             lod.finish();
         }
+        if let Some(d) = dhs_lod {
+            d.finish();
+        }
     }
 
     // A merge rewrites its chunks in place as it goes, so the earlier run's entities for
     // the ones it reached go even when a later chunk fails the save.
     if let Some(dir) = merge_dir.filter(|_| !written_chunks.is_empty()) {
-        strip_stale_side_chunks(&dir, region_x, region_z, &written_chunks);
+        match blinear_level {
+            None => strip_stale_side_chunks(&dir, region_x, region_z, &written_chunks),
+            // B_Linear is published at the end, so a failed save changed nothing.
+            Some(level) if written.is_ok() => {
+                for folder in ["entities", "poi"] {
+                    let path = dir
+                        .join(folder)
+                        .join(format!("r.{region_x}.{region_z}.b_linear"));
+                    if let Err(e) = super::blinear::drop_chunks(&path, &written_chunks, level) {
+                        eprintln!("Warning: stale chunks stay in {}: {e}", path.display());
+                    }
+                }
+            }
+            Some(_) => {}
+        }
     }
 
     written
@@ -1009,6 +1232,17 @@ impl RegionWriteCtx {
         region_z: i32,
         region_to_modify: &super::common::RegionToModify,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        write_edge_region(
+            &self.llbbox,
+            self.ground.as_deref(),
+            self.bake_lighting,
+            self.void_world,
+            region_x,
+            region_z,
+            region_to_modify,
+            self.ground_origin,
+            self.blinear_level,
+        )?;
         write_region_to_disk(
             &self.world_dir,
             &self.llbbox,
@@ -1539,10 +1773,24 @@ const VANILLA_MAX_SECTION_Y: i8 = 19;
 /// Section Ys a chunk writes: the vanilla span, plus any section outside it holding content.
 /// Lighting and the emitted NBT list both come from here so the two cannot drift apart.
 fn emitted_section_ys(sections: &[Section], span: (i8, i8)) -> Vec<i8> {
-    let content: std::collections::HashSet<i8> = sections.iter().map(|s| s.y).collect();
+    // In a tall world (floor under -64) neither the vanilla span nor all-air sections are
+    // written: the game reads a missing section as air, and a shell world would otherwise store
+    // dozens of empty sections per chunk between its land and the old vanilla span.
+    let tall = crate::world_editor::min_y() < -64;
+    let all_air = |s: &Section| {
+        s.block_states.data.is_none()
+            && s.block_states.palette.len() == 1
+            && s.block_states.palette[0].name == "minecraft:air"
+    };
+    let content: std::collections::HashSet<i8> = sections
+        .iter()
+        .filter(|s| !(tall && all_air(s)))
+        .map(|s| s.y)
+        .collect();
     (span.0..=span.1)
         .filter(|y| {
-            (VANILLA_MIN_SECTION_Y..=VANILLA_MAX_SECTION_Y).contains(y) || content.contains(y)
+            (!tall && (VANILLA_MIN_SECTION_Y..=VANILLA_MAX_SECTION_Y).contains(y))
+                || content.contains(y)
         })
         .collect()
 }
@@ -1580,8 +1828,8 @@ fn create_chunk_nbt(
         is_light_on: chunk.is_light_on,
         other: chunk.other.clone(),
     };
-    let bytes =
-        fastnbt::to_bytes(&chunk_nbt(chunk, lighting, biome_value)).expect("a chunk serializes");
+    let bytes = fastnbt::to_bytes(&chunk_nbt(chunk, lighting, biome_value, &[]))
+        .expect("a chunk serializes");
     fastnbt::from_bytes(&bytes).expect("a chunk reads back")
 }
 
@@ -1723,7 +1971,13 @@ impl Serialize for PaletteItemNbt<'_> {
 }
 
 /// Lays out one chunk for writing, moving its sections and data in, with light the caller already has.
-fn chunk_nbt(chunk: Chunk, lighting: Option<SectionLight>, biome_value: &Value) -> ChunkNbt<'_> {
+/// `deep` holds the biomes of the sections that differ from `biome_value`.
+fn chunk_nbt<'a>(
+    chunk: Chunk,
+    lighting: Option<SectionLight>,
+    biome_value: &'a Value,
+    deep: &'a [(i8, Value)],
+) -> ChunkNbt<'a> {
     let Chunk {
         sections: chunk_sections,
         x_pos,
@@ -1768,7 +2022,7 @@ fn chunk_nbt(chunk: Chunk, lighting: Option<SectionLight>, biome_value: &Value) 
             SectionNbt {
                 y,
                 states: states.remove(&y),
-                biomes: biome_value,
+                biomes: deep.iter().find(|d| d.0 == y).map_or(biome_value, |d| &d.1),
                 light,
             }
         })
@@ -2070,6 +2324,10 @@ mod tests {
 
     #[test]
     fn bake_lighting_writes_valid_light_arrays() {
+        // The world bounds are global: wait for the tall-world tests that set them.
+        let _g = super::super::common::FLOOR_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let nbt = create_chunk_nbt(&grass_chunk(), true, &plains_biome());
         assert_eq!(nbt["isLightOn"], Value::Byte(1));
         assert!(nbt.contains_key("Heightmaps"));
@@ -2273,12 +2531,8 @@ mod dimension_bounds_tests {
         let Value::List(sections) = &nbt["sections"] else {
             panic!("chunk has no sections")
         };
-        assert_eq!(
-            sections.len(),
-            24,
-            "expected just the vanilla span, got {}",
-            sections.len()
-        );
+        // This fork writes only the sections that hold blocks (A7): the shallow chunk's one.
+        assert_eq!(sections.len(), 1, "got {}", sections.len());
         set_world_bounds(DEFAULT_MIN_Y, DEFAULT_MAX_Y);
     }
 
@@ -2308,8 +2562,8 @@ mod dimension_bounds_tests {
         let Value::List(sections) = &nbt["sections"] else {
             panic!("chunk has no sections")
         };
-        // Vanilla span plus the one deep section, not the 145 the span covers.
-        assert_eq!(sections.len(), 25);
+        // Only the two sections that hold blocks (this fork leaves empty ones out, A7).
+        assert_eq!(sections.len(), 2);
 
         let ys: Vec<i8> = sections
             .iter()
@@ -2321,8 +2575,9 @@ mod dimension_bounds_tests {
                 _ => panic!("section is not a compound"),
             })
             .collect();
+        // The deep section and the one that holds the plane; empty sections are left out (A7).
         assert_eq!(ys[0], -125);
-        assert_eq!(&ys[1..], (-4..=19).collect::<Vec<i8>>());
+        assert_eq!(&ys[1..], [-4]);
 
         // Light must follow the section's own Y, not its position in the list: everything
         // above the -62 plane is open sky, everything under it is buried. Section -4 straddles
@@ -2406,9 +2661,8 @@ mod dimension_bounds_tests {
         };
 
         let nbt = create_chunk_nbt(&chunk, true, &Value::Compound(HashMap::new()));
-        let mut expected: Vec<i8> = (-4..=19).collect();
-        expected.push(31);
-        assert_eq!(section_ys(&nbt), expected);
+        // Only the sections that hold blocks (this fork leaves empty ones out, A7).
+        assert_eq!(section_ys(&nbt), vec![-4, 31]);
 
         set_world_bounds(DEFAULT_MIN_Y, DEFAULT_MAX_Y);
     }
@@ -2464,6 +2718,84 @@ mod dimension_bounds_tests {
             get_entity_coords(&be),
             Some((7, 8, 9, EntityIdentity::Facing(-1)))
         );
+    }
+}
+
+#[cfg(test)]
+mod water_skip_tests {
+    use super::*;
+    use crate::block_definitions::{OAK_PLANKS, STONE, WATER};
+    use crate::land_mask::{load, Kind};
+    use crate::world_editor::common::RegionToModify;
+
+    fn water_region(extra: Option<(u8, i32, u8)>) -> RegionToModify {
+        let mut region = RegionToModify::default();
+        let chunk = region.get_or_create_chunk(2, 3);
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.set_block(x, 40, z, STONE);
+                chunk.set_block(x, 41, z, WATER);
+            }
+        }
+        if let Some((x, y, z)) = extra {
+            chunk.set_block(x, y, z, OAK_PLANKS);
+        }
+        region
+    }
+
+    fn write(dir: &std::path::Path, region: &RegionToModify) {
+        let layout = crate::world_utils::WorldLayout::Legacy;
+        let mode = RegionWriteMode::Merge {
+            min_x: 0,
+            min_z: 0,
+            max_x: 511,
+            max_z: 511,
+            layout,
+        };
+        let bbox =
+            crate::coordinate_system::geographic::LLBBox::new(48.0, 11.0, 48.1, 11.1).unwrap();
+        write_region_to_disk(
+            dir,
+            &bbox,
+            None,
+            false,
+            true,
+            None,
+            None,
+            None,
+            0,
+            0,
+            region,
+            &mode,
+            (0, 0),
+            None,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_water_only_region_writes_no_file_but_a_mask() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &water_region(None));
+        assert!(!dir.path().join("region").join("r.0.0.mca").exists());
+        let m = load(dir.path(), 0, 0).unwrap();
+        assert_eq!(m.kind(), Kind::Water);
+        // Chunks the area covers but nothing touched are known, no land.
+        assert_eq!(m.known[3] & (1 << 2), 1 << 2);
+    }
+
+    #[test]
+    fn a_pier_makes_the_region_land_and_keeps_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &water_region(Some((1, 43, 1))));
+        assert!(dir.path().join("region").join("r.0.0.mca").exists());
+        let m = load(dir.path(), 0, 0).unwrap();
+        assert_eq!(m.kind(), Kind::Mixed);
+        assert_eq!(m.land[3], 1 << 2);
+        // A later water-only rerun still writes: the file is already there.
+        write(dir.path(), &water_region(None));
+        assert_eq!(load(dir.path(), 0, 0).unwrap().kind(), Kind::Water);
+        assert!(dir.path().join("region").join("r.0.0.mca").exists());
     }
 }
 
@@ -2671,7 +3003,7 @@ mod merge_tests {
                 assert_eq!(nbt(slot), nbt(&anvil), "chunk ({cx}, {cz})");
             }
         }
-        // A merge has no B_Linear reader to merge with.
+        // A merge rewrites its own chunks and keeps the rest.
         let merge = RegionWriteMode::Merge {
             min_x: 0,
             min_z: 0,
@@ -2679,7 +3011,12 @@ mod merge_tests {
             max_z: 15,
             layout: crate::world_utils::WorldLayout::Legacy,
         };
-        assert!(blinear(false, merge).is_err());
+        blinear(false, merge).unwrap();
+        let after = crate::world_editor::blinear::decode(
+            &std::fs::read(region_dir.join("r.0.0.b_linear")).unwrap(),
+        );
+        assert!(after[0].is_some());
+        assert_eq!(after[1..], slots[1..]);
     }
 
     fn present_chunks(dir: &std::path::Path) -> Vec<(usize, usize)> {

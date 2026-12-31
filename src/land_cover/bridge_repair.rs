@@ -275,7 +275,11 @@ pub fn apply_bridge_land_cover_repair(
 }
 
 /// Marks each of `cells` (flat grid indices) inland once it touches marked water.
-fn join_inland(inland: &mut InlandWater, mut cells: Vec<usize>, width: usize) {
+pub(crate) fn join_inland(inland: &mut InlandWater, mut cells: Vec<usize>, width: usize) {
+    // The near mark, which the water's kind is read from, follows the same rule.
+    if let Some(near) = inland.near_mut() {
+        join_inland(near, cells.clone(), width);
+    }
     loop {
         let before = cells.len();
         cells.retain(|&i| {
@@ -299,7 +303,7 @@ fn join_inland(inland: &mut InlandWater, mut cells: Vec<usize>, width: usize) {
     }
 }
 
-fn bridge_block_range_world(way: &ProcessedWay, scale: f64) -> i32 {
+pub(crate) fn bridge_block_range_world(way: &ProcessedWay, scale: f64) -> i32 {
     if let Some(highway_type) = way.tags.get("highway") {
         return highway_block_range(highway_type, &way.tags, scale);
     }
@@ -387,5 +391,13 @@ mod tests {
         join_inland(&mut inland, vec![2 * 8 + 2, 2 * 8 + 1, 6 * 8 + 6], 8);
         assert!(inland.get(1, 2) && inland.get(2, 2));
         assert!(!inland.get(6, 6));
+        // Water laid under a deck takes the near mark too, which the water's kind is read from.
+        let mut near = InlandWater::new(8, 8);
+        near.set(0, 2);
+        let mut both = InlandWater::new(8, 8);
+        both.set(0, 2);
+        both.set_near(near);
+        join_inland(&mut both, vec![2 * 8 + 2, 2 * 8 + 1], 8);
+        assert!(both.near(2, 2) && !both.near(6, 6));
     }
 }

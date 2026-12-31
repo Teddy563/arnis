@@ -12,7 +12,7 @@ use rayon::prelude::*;
 
 use crate::args::Args;
 use crate::block_definitions::{
-    Block, BlockWithProperties, AIR, LIGHT, LIGHT_GRAY_CONCRETE, POLISHED_BASALT, STONE,
+    Block, BlockWithProperties, AIR, LIGHT, LIGHT_GRAY_CONCRETE, POLISHED_BASALT, STONE, WATER,
 };
 use crate::coordinate_system::cartesian::XZBBox;
 use crate::coordinate_system::geographic::{LLBBox, LLPoint};
@@ -25,7 +25,11 @@ use crate::structures::schematic::{
 };
 use crate::world_editor::WorldEditor;
 
+mod own;
+pub use own::{choose as choose_own_models, leave_out_replaced_tunnels};
+
 /// Where a landmark's blocks come from.
+#[derive(Clone, Copy)]
 enum Source {
     /// A gzipped Sponge `.schem`.
     Schem(&'static [u8]),
@@ -37,18 +41,25 @@ enum Source {
     OnTerrain(fn() -> PalettizedSchematic),
     /// A gzipped Sponge `.schem` placed as `OnTerrain` is.
     SchemOnTerrain(&'static [u8]),
-    /// A `.schem` of terrain itself, placed as `Schem` only where the ground keeps its real height.
+    /// A gzipped Sponge `.schem` of terrain itself (lidar rock at one block per metre). It replaces
+    /// the ground under it, standing at full height in its middle and easing to the world's
+    /// blocks per metre at its rim, so it meets compressed terrain without a step.
     Terrain(&'static [u8]),
     /// A building's gzipped Sponge `.schem` known only at run time: placed as `Schem` in its own
     /// box, at any quarter turn from its `turn`, on the ground under its `footing` columns.
     Drawing {
-        run: &'static RunDrawing,
+        run: &'static Run,
         /// Said after the line that places it.
         credits: &'static str,
         /// It stands level on a slope, on the ground of its upper side.
         levelled: bool,
+        /// One of our own finished models: it stands at the map's ground scale, as our models do.
+        own: bool,
     },
 }
+
+/// A drawing, read when it is first asked for.
+type Run = std::sync::LazyLock<RunDrawing, Box<dyn FnOnce() -> RunDrawing + Send>>;
 
 /// A drawing's file as a run reads it.
 struct RunDrawing {
@@ -93,6 +104,7 @@ pub(crate) struct GroupFile {
 }
 
 /// One bundled landmark model.
+#[derive(Clone, Copy)]
 struct Landmark {
     /// Shown in the placement log line.
     name: &'static str,
@@ -134,6 +146,48 @@ struct Landmark {
     /// `TURN_TOLERANCE_DEG` of it, unresampled. `None` turns with any world.
     turn: Option<f64>,
 }
+
+/// A procedural landmark from `structures::lm::<module>`, which holds its placement constants.
+macro_rules! lm {
+    // `lm!(on_terrain "Name", "Q...", module)`: the model sits in sloping ground (Source::OnTerrain).
+    (on_terrain $name:expr, $qid:expr, $m:ident) => {
+        Landmark {
+            model: Source::OnTerrain(crate::structures::lm::$m::build),
+            ..lm!($name, $qid, $m)
+        }
+    };
+    ($name:expr, $qid:expr, $m:ident) => {
+        Landmark {
+            name: $name,
+            qid: $qid,
+            osm_ids: crate::structures::lm::$m::OSM_IDS,
+            model: Source::Built(crate::structures::lm::$m::build),
+            lat: crate::structures::lm::$m::LAT,
+            lon: crate::structures::lm::$m::LON,
+            anchor_x: crate::structures::lm::$m::ANCHOR_X,
+            anchor_z: crate::structures::lm::$m::ANCHOR_Z,
+            ground_y: crate::structures::lm::$m::GROUND_Y,
+            ground_offset: crate::structures::lm::$m::GROUND_OFFSET,
+            interior_marker: crate::structures::lm::$m::INTERIOR_MARKER,
+            ground_overlap: crate::structures::lm::$m::GROUND_OVERLAP,
+            suppress_half_x: crate::structures::lm::$m::SUPPRESS_HALF_X,
+            suppress_half_z: crate::structures::lm::$m::SUPPRESS_HALF_Z,
+            ground_ring_m: 0.0,
+            reach_m: crate::structures::lm::$m::REACH_M,
+            height: crate::structures::lm::$m::HEIGHT,
+            shared_walls: None,
+            turn: None,
+        }
+    };
+}
+
+/// Ground kept free of planted trees before a front they would hide: item and box in model cells
+/// (x, z, x, z).
+#[allow(clippy::type_complexity)]
+const OPEN_VIEWS: &[(&str, (f64, f64, f64, f64))] = &[
+    // Sturdza Castle's south front, as the photographs show it from the park.
+    ("Q6430845", (8.0, 34.0, 23.0, 48.0)),
+];
 
 /// How far a world may be turned from a model's `turn` and still get it.
 const TURN_TOLERANCE_DEG: f64 = 3.0;
@@ -482,14 +536,26 @@ const LANDMARKS: &[Landmark] = &[
     Landmark {
         name: "Sydney Opera House",
         qid: "Q45178",
-        osm_ids: &[("relation", 9_596_872)],
+        // The building and the Monumental Steps, and the pedestrian areas the model paves itself:
+        // the Western and Northern Broadwalks, the east broadwalk, the Upper and Lower Podium and
+        // the podium steps (all inside the model's outline of Bennelong Point).
+        osm_ids: &[
+            ("relation", 9_596_872),
+            ("relation", 4_645_750),
+            ("relation", 9_599_724),
+            ("relation", 9_599_723),
+            ("relation", 19_933_113),
+            ("relation", 9_596_870),
+            ("relation", 9_596_871),
+            ("relation", 9_443_810),
+        ],
         model: Source::Built(crate::structures::sydney_opera_house::build),
-        // Built on the mapped outline, shell parts and harbour edge; anchored mid-podium.
+        // Built on the mapped point out to its shore, plan metres from OSM; anchored mid-podium.
         lat: -33.857_024_6,
         lon: 151.215_191_8,
-        anchor_x: 90.0,
-        anchor_z: 105.0,
-        // The broadwalk sits on the ground, the seawall below it.
+        anchor_x: crate::structures::sydney_opera_house::ANCHOR_X,
+        anchor_z: crate::structures::sydney_opera_house::ANCHOR_Z,
+        // Layer 0 is the harbour's top water layer, level with the generated quays.
         ground_y: crate::structures::sydney_opera_house::GROUND,
         ground_offset: -1,
         interior_marker: &[],
@@ -498,8 +564,8 @@ const LANDMARKS: &[Landmark] = &[
         suppress_half_x: 72.0,
         suppress_half_z: 102.0,
         ground_ring_m: 0.0,
-        reach_m: 155,
-        height: 64,
+        reach_m: 132,
+        height: 67,
         shared_walls: None,
         turn: None,
     },
@@ -685,33 +751,6 @@ const LANDMARKS: &[Landmark] = &[
         turn: None,
     },
     Landmark {
-        name: "Taj Mahal",
-        qid: "Q9141",
-        // The complex way and relation; its 54 mapped parts fall inside the suppress box.
-        osm_ids: &[("way", 375_257_537), ("relation", 11_089_173)],
-        model: Source::Schem(include_bytes!(
-            "../assets/structures/landmarks/taj_mahal.schem"
-        )),
-        // Mid-complex on its axis, 163 m south of the dome, so the box stays off the river.
-        lat: 27.173_538_0,
-        lon: 78.042_100_0,
-        anchor_x: 154.5,
-        anchor_z: 223.5,
-        // Garden turf; the terrace is a metre above it, the river wall 7 layers below.
-        ground_y: 7,
-        ground_offset: -1,
-        interior_marker: &[],
-        ground_overlap: 0,
-        // River wall to great gate, wall to wall; not the forecourt south of the gate.
-        suppress_half_x: 155.0,
-        suppress_half_z: 224.0,
-        ground_ring_m: 0.0,
-        reach_m: 275,
-        height: 76,
-        shared_walls: None,
-        turn: None,
-    },
-    Landmark {
         name: "Parthenon",
         qid: "Q10288",
         // Temple, Acropolis relation and corner parts; the box spares the site sheds 8 m south.
@@ -780,31 +819,6 @@ const LANDMARKS: &[Landmark] = &[
         ground_ring_m: 0.0,
         reach_m: 50,
         height: 18,
-        shared_walls: None,
-        turn: None,
-    },
-    Landmark {
-        name: "Arc de Triomphe",
-        qid: "Q64436",
-        osm_ids: &[("way", 226_413_508)],
-        model: Source::Schem(include_bytes!(
-            "../assets/structures/landmarks/arc_de_triomphe.schem"
-        )),
-        // Middle of the body from IGN LiDAR HD; the model is built at its 25.6 degree turn.
-        lat: 48.873_778_8,
-        lon: 2.295_038_7,
-        anchor_x: 23.784,
-        anchor_z: 29.451,
-        // The paving under the vault is dug in.
-        ground_y: 2,
-        ground_offset: 0,
-        interior_marker: &[],
-        ground_overlap: 0,
-        suppress_half_x: 26.0,
-        suppress_half_z: 28.0,
-        ground_ring_m: 0.0,
-        reach_m: 40,
-        height: 50,
         shared_walls: None,
         turn: None,
     },
@@ -1455,14 +1469,533 @@ const LANDMARKS: &[Landmark] = &[
         shared_walls: None,
         turn: Some(0.0),
     },
+    lm!("Arcul de Triumf", "Q638278", arcul_de_triumf),
+    lm!("Arc de Triomphe", "Q64436", arc_de_triomphe),
+    lm!("Ateneul Român", "Q755457", ateneul_roman),
+    lm!("St. Peter's Basilica", "Q12512", st_peters),
+    lm!("Sultan Ahmed Mosque", "Q80541", blue_mosque),
+    lm!("Galata Tower", "Q91274", galata_tower),
+    lm!("Burj Al Arab", "Q62939", burj_al_arab),
+    lm!("Tokyo Tower", "Q183536", tokyo_tower),
+    lm!("Tokyo Skytree", "Q57965", tokyo_skytree),
+    lm!("Oriental Pearl Tower", "Q223207", oriental_pearl),
+    lm!("Notre-Dame de Paris", "Q2981", notre_dame),
+    lm!("Atomium", "Q180901", atomium),
+    lm!("Taj Mahal", "Q9141", taj_mahal),
+    lm!("Leaning Tower of Pisa", "Q39054", pisa_tower),
+    lm!("CN Tower", "Q134883", cn_tower),
+    lm!("Sydney Harbour Bridge", "Q54495", sydney_harbour_bridge),
+    lm!("Golden Gate Bridge", "Q44440", golden_gate),
+    lm!("Washington Monument", "Q178114", washington_monument),
+    lm!("United States Capitol", "Q54109", us_capitol),
+    lm!(
+        "Palace of the Parliament (Casa Poporului)",
+        "Q164150",
+        palace_parliament
+    ),
+    lm!(
+        "People's Salvation Cathedral",
+        "Q1428093",
+        salvation_cathedral
+    ),
+    lm!("Palatul CEC", "Q5010221", palatul_cec),
+    lm!("Palatul Victoria", "Q1677897", palatul_victoria),
+    lm!("Palatul Regal / MNAR", "Q3361220", palatul_regal),
+    lm!("Casa Presei Libere", "Q2642991", casa_presei_libere),
+    lm!(
+        "Biblioteca Centrală Universitară (Carol I)",
+        "Q622015",
+        bcu_carol_i
+    ),
+    lm!("Palatul Cotroceni", "Q733838", palatul_cotroceni),
+    lm!(
+        "University of Bucharest main building (Palatul Universitatii)",
+        "Q608338",
+        univ_bucuresti
+    ),
+    lm!("Hanul lui Manuc", "Q1159652", hanul_lui_manuc),
+    lm!("Stavropoleos Monastery / Church", "Q3119683", stavropoleos),
+    lm!("Biserica Neagra (Black Church)", "Q910124", biserica_neagra),
+    lm!(
+        "Catedrala Evanghelica Sf. Maria",
+        "Q1760429",
+        catedrala_evanghelica_sibiu
+    ),
+    lm!(
+        "Podul Minciunilor (Bridge of Lies)",
+        "Q12738249",
+        podul_minciunilor
+    ),
+    lm!(
+        "Catedrala Mitropolitana Timisoara",
+        "Q1261597",
+        catedrala_timisoara
+    ),
+    lm!("Palatul Culturii", "Q2522104", palatul_culturii_iasi),
+    lm!(
+        "Mitropolia Moldovei (Metropolitan Cathedral)",
+        "Q8273856",
+        mitropolia_iasi
+    ),
+    lm!("Biserica Trei Ierarhi", "Q668463", trei_ierarhi),
+    lm!("St Michael's Church", "Q923595", sf_mihail_cluj),
+    lm!(
+        "Lucian Blaga National Theatre",
+        "Q1414007",
+        teatrul_national_cluj
+    ),
+    lm!("Cazinoul din Constanta", "Q12723726", cazinoul_constanta),
+    lm!("Castelul Peles", "Q917702", peles),
+    lm!("Castelul Bran", "Q390275", bran),
+    lm!("Castelul Corvinilor (Hunedoara)", "Q126576", corvin),
+    lm!(
+        "Catedrala Reintregirii (Coronation Cathedral)",
+        "Q1257623",
+        catedrala_reintregirii_alba_iulia
+    ),
+    lm!(
+        "Turnul cu Ceas Sighisoara",
+        "Q1557132",
+        turnul_ceasornic_sighisoara
+    ),
+    lm!("Charles Bridge", "Q204871", charles_bridge),
+    lm!("St Vitus Cathedral", "Q5949", st_vitus),
+    lm!(
+        "Old Town Hall + Astronomical Clock tower",
+        "Q2332231",
+        old_town_hall_prague
+    ),
+    lm!("Church of Our Lady before Tyn", "Q1453427", tyn_church),
+    lm!("Tower Bridge", "Q83125", tower_bridge),
+    lm!("Ponte Vecchio", "Q208633", ponte_vecchio),
+    lm!(
+        "Hungarian Parliament Building",
+        "Q11819",
+        hungarian_parliament
+    ),
+    lm!("Berliner Fernsehturm", "Q151356", fernsehturm_berlin),
+    lm!("Frauenkirche Dresden", "Q157229", frauenkirche_dresden),
+    lm!("London Eye", "Q160659", london_eye),
+    lm!("Saint Basil's Cathedral", "Q129846", st_basil),
+    lm!("St Stephen's Cathedral (Stephansdom)", "Q5943", stephansdom),
+    lm!("Trevi Fountain", "Q185382", trevi_fountain),
+    lm!("Pantheon", "Q99309", pantheon),
+    lm!("Milan Cathedral (Duomo di Milano)", "Q18068", milan_duomo),
+    lm!(
+        "Florence Cathedral (Santa Maria del Fiore)",
+        "Q191739",
+        florence_duomo
+    ),
+    lm!("Giotto's Campanile", "Q1140023", giotto_campanile),
+    lm!("St Mark's Basilica", "Q172988", st_marks),
+    lm!("St Mark's Campanile", "Q754194", st_marks_campanile),
+    lm!("Rialto Bridge", "Q52505", rialto_bridge),
+    lm!("Altare della Patria (Vittoriano)", "Q506234", vittoriano),
+    lm!("Castel Sant'Angelo", "Q486382", castel_santangelo),
+    // Rushmore, Gateway Arch and the Space Needle come in as built-in ports.
+    lm!(on_terrain "Crucea Eroilor Neamului (Heroes' Cross, Caraiman)", "Q3656151", crucea_caraiman),
+    lm!("Sphere (Las Vegas)", "Q60749353", the_sphere),
+    lm!("Barajul Vidraru (Vidraru Dam)", "Q1545678", vidraru_dam),
+    lm!("Széchenyi Chain Bridge", "Q465534", chain_bridge_budapest),
+    lm!("Wiener Riesenrad", "Q697578", wiener_riesenrad),
+    lm!(
+        "Catedrala Episcopală Curtea de Argeș",
+        "Q1151535",
+        curtea_de_arges
+    ),
+    lm!("Tropaeum Traiani (Adamclisi)", "Q932599", tropaeum_traiani),
+    lm!("Moscheea Carol I (Constanța)", "Q1044149", moscheea_carol),
+    lm!(on_terrain "Chipul regelui Decebal (Decebalus rock sculpture)", "Q80374", decebal),
+    lm!("Brooklyn Bridge", "Q125006", brooklyn_bridge),
+    lm!(
+        "Luxor Las Vegas pyramid and sphinx",
+        "Q637389",
+        luxor_las_vegas
+    ),
+    lm!("Lincoln Memorial", "Q213559", lincoln_memorial),
+    lm!("Chrysler Building", "Q11274", chrysler_building),
+    lm!("Empire State Building", "Q9188", empire_state),
+    lm!("Statue of Liberty", "Q9202", statue_of_liberty),
+    lm!("One World Trade Center", "Q11245", one_world_trade),
+    lm!(on_terrain "Cetatea Râșnov", "Q3656045", rasnov_fortress),
+    lm!(on_terrain "Sfinxul și Babele (Bucegi)", "Q3623938", sfinx_babele),
+    lm!("Turnul Chindiei (Târgoviște)", "Q3312702", turnul_chindiei),
+    lm!(
+        "Turnul Sfatului (Sibiu Council Tower)",
+        "Q30675330",
+        turnul_sfatului_sibiu
+    ),
+    lm!(on_terrain "Halászbástya (Fisherman's Bastion)", "Q493117", fishermans_bastion),
+    lm!("Great Pyramid of Giza (Khufu)", "Q37200", giza_khufu),
+    lm!(
+        "Pyramids of Khafre and Menkaure",
+        "Q208358",
+        giza_khafre_menkaure
+    ),
+    lm!("Farul Genovez (Constanța)", "Q12728147", farul_genovez),
+    lm!(
+        "Casa Sfatului + Turnul Trompetului (Brașov)",
+        "Q439345",
+        casa_sfatului_brasov
+    ),
+    lm!("Casa Băniei (Craiova)", "Q18538708", palatul_baniei),
+    lm!(
+        "Palatul Jean Mihail (Muzeul de Artă Craiova)",
+        "Q18545117",
+        palatul_jean_mihail
+    ),
+    lm!(on_terrain "Castelul Pelișor (Sinaia)", "Q2561653", pelisor),
+    lm!("Kölner Dom (Cologne Cathedral)", "Q4176", cologne_cathedral),
+    lm!("Westminster Abbey", "Q5933", westminster_abbey),
+    lm!(on_terrain "Mátyás-templom (Matthias Church)", "Q493133", matthias_church),
+    lm!("Schloss Schönbrunn", "Q131330", schonbrunn),
+    lm!("Gloriette", "Q873139", gloriette),
+    lm!("Karlskirche", "Q408847", karlskirche),
+    lm!(
+        "Hidrocentrala Porțile de Fier I (Iron Gates I)",
+        "Q1289417",
+        iron_gates_1
+    ),
+    lm!(on_terrain "Times Square (screens, One Times Square, TKTS steps)", "Q1139633", times_square),
+    lm!(
+        "Mănăstirea Săpânța-Peri (tallest wooden church)",
+        "Q18549623",
+        sapanta_peri
+    ),
+    lm!(
+        "Podul Anghel Saligny (King Carol I Bridge, Danube spans and viaduct)",
+        "Q3657086",
+        anghel_saligny_bridge
+    ),
+    lm!(
+        "Cetatea Oradea (Oradea Fortress, star fortress and Princely Palace)",
+        "Q12723866",
+        cetatea_oradea
+    ),
+    lm!(
+        "Palatul Culturii (Kultúrpalota), Târgu Mureș",
+        "Q1121823",
+        palatul_culturii_targu_mures
+    ),
+    lm!(on_terrain "Piața Mare (Great Square, Sibiu: Brukenthal Palace, Jesuit church and Primăria)", "Q6675722", piata_mare_sibiu),
+    lm!(
+        "Church of Saint Sava (Belgrade)",
+        "Q330385",
+        church_of_saint_sava
+    ),
+    lm!(
+        "Temple of Heaven, Hall of Prayer for Good Harvests (Beijing)",
+        "Q125445",
+        temple_of_heaven
+    ),
+    lm!("Wat Arun (Bangkok)", "Q724970", wat_arun),
+    lm!(
+        "Pyramid of the Sun (Teotihuacan)",
+        "Q29238",
+        pyramid_of_the_sun
+    ),
+    lm!(
+        "El Castillo (Chichén Itzá, Mexico)",
+        "Q1128327",
+        el_castillo_chichen_itza
+    ),
+    lm!("Cetatea Neamț (Romania)", "Q2388225", neamt_citadel),
+    lm!(
+        "Biertan fortified church (Romania)",
+        "Q16743875",
+        biertan_fortified_church
+    ),
+    lm!(
+        "Prejmer fortified church (Romania)",
+        "Q16745669",
+        prejmer_fortified_church
+    ),
+    lm!(on_terrain "Aqueduct of Segovia (Spain)", "Q244947", segovia_aqueduct),
+    lm!(
+        "Church of the Savior on Blood (Saint Petersburg)",
+        "Q215208",
+        church_savior_on_blood
+    ),
+    lm!(
+        "Supertree Grove (Gardens by the Bay, Singapore)",
+        "Q120450702",
+        supertree_grove
+    ),
+    lm!(
+        "Petrin Lookout Tower (Prague)",
+        "Q12256",
+        petrin_lookout_tower
+    ),
+    lm!(
+        "Mănăstirea Voroneț (blue-fresco church of St George, Suceava)",
+        "Q384463",
+        voronet_monastery
+    ),
+    lm!(
+        "Bârsana Monastery wooden church (Maramureș)",
+        "Q12736183",
+        barsana_wooden_church
+    ),
+    lm!(
+        "Alba Carolina Fortress Third Gate (Alba Iulia, triumphal-arch gate)",
+        "Q999000301",
+        alba_carolina_third_gate
+    ),
+    lm!("Louvre Pyramid (Paris)", "Q13397", louvre_pyramid),
+    lm!("Sagrada Família (Barcelona)", "Q48435", sagrada_familia),
+    lm!(
+        "Suceava Citadel, Cetatea de Scaun a Sucevei (ruined princely fortress)",
+        "Q4463736",
+        suceava_citadel
+    ),
+    lm!(
+        "Viscri fortified church (Saxon church and oval defence wall)",
+        "Q16749640",
+        viscri_fortified_church
+    ),
+    lm!(
+        "Patriarchal Cathedral, Bucharest (Catedrala Patriarhala)",
+        "Q1514860",
+        patriarchal_cathedral_bucharest
+    ),
+    lm!(
+        "Welcome to Fabulous Las Vegas sign",
+        "Q175665",
+        las_vegas_sign
+    ),
+    lm!(
+        "St Mary's Basilica, Krakow",
+        "Q1143171",
+        st_marys_basilica_krakow
+    ),
+    lm!(
+        "Maiden's Tower (Kiz Kulesi), Istanbul",
+        "Q848397",
+        maidens_tower
+    ),
+    lm!(
+        "Itsukushima floating torii (Great Torii)",
+        "Q97940130",
+        itsukushima_torii
+    ),
+    lm!(on_terrain "Poenari Citadel (cliff fortress)", "Q1013551", poenari_citadel),
+    lm!(on_terrain "Merry Cemetery, Sapanta (painted wooden crosses)", "Q965491", merry_cemetery_sapanta),
+    lm!(on_terrain "Neuschwanstein Castle", "Q4152", neuschwanstein),
+    lm!(on_terrain "Mont-Saint-Michel Abbey (tidal island, Normandy)", "Q651388", mont_saint_michel),
+    lm!(
+        "Motherland Monument (Mother Ukraine, Kyiv)",
+        "Q142917",
+        motherland_monument_kyiv
+    ),
+    // Washington, D.C. set.
+    lm!("White House", "Q35525", white_house),
+    lm!("Jefferson Memorial", "Q326183", jefferson_memorial),
+    lm!("Casa Mița Biciclista", "Q26257200", casa_mita_biciclista),
+    lm!("Wiener Rathaus (Vienna City Hall)", "Q686468", rathaus_wien),
+    lm!("30 Rockefeller Plaza", "Q680614", rockefeller_30),
+    lm!(
+        "Rockefeller Center Christmas",
+        "Q61210",
+        rockefeller_christmas
+    ),
+    lm!(
+        "Palatul Vulturul Negru (Black Eagle Palace, Oradea)",
+        "Q12737440",
+        palatul_vulturul_negru
+    ),
+    lm!(on_terrain "BRASOV letters on Tâmpa (Brașov)", "Q999000401", brasov_sign),
+    lm!(
+        "Castelul Sturdza (Miclăușeni, Iași county)",
+        "Q6430845",
+        sturdza_castle
+    ),
+    lm!(
+        "Palatul Administrativ (Satu Mare)",
+        "Q4683475",
+        palatul_administrativ_satu_mare
+    ),
+    lm!("Gara Fetești (Fetești-Gară)", "Q999000402", gara_fetesti),
+    lm!("Reök Palace (Szeged)", "Q1248789", reok_palace),
+    lm!("Cifrapalota (Kecskemét)", "Q735822", cifrapalota),
+    lm!(on_terrain "Castillo Monumento Colomares", "Q4141464", colomares),
 ];
 
+/// Upstream v3.6.0's schematics of two landmarks we model in code. Built only where
+/// `ARNIS_LANDMARK_PLAIN` names the QID, in place of our model (see `chosen`).
+const UPSTREAM: &[Landmark] = &[
+    Landmark {
+        name: "Taj Mahal",
+        qid: "Q9141",
+        // The complex way and relation; its 54 mapped parts fall inside the suppress box.
+        osm_ids: &[("way", 375_257_537), ("relation", 11_089_173)],
+        model: Source::Schem(include_bytes!(
+            "../assets/structures/landmarks/taj_mahal.schem"
+        )),
+        // Mid-complex on its axis, 163 m south of the dome, so the box stays off the river.
+        lat: 27.173_538_0,
+        lon: 78.042_100_0,
+        anchor_x: 154.5,
+        anchor_z: 223.5,
+        // Garden turf; the terrace is a metre above it, the river wall 7 layers below.
+        ground_y: 7,
+        ground_offset: -1,
+        interior_marker: &[],
+        ground_overlap: 0,
+        // River wall to great gate, wall to wall; not the forecourt south of the gate.
+        suppress_half_x: 155.0,
+        suppress_half_z: 224.0,
+        ground_ring_m: 0.0,
+        reach_m: 275,
+        height: 76,
+        shared_walls: None,
+        turn: None,
+    },
+    Landmark {
+        name: "Arc de Triomphe",
+        qid: "Q64436",
+        osm_ids: &[("way", 226_413_508)],
+        model: Source::Schem(include_bytes!(
+            "../assets/structures/landmarks/arc_de_triomphe.schem"
+        )),
+        // Middle of the body from IGN LiDAR HD; the model is built at its 25.6 degree turn.
+        lat: 48.873_778_8,
+        lon: 2.295_038_7,
+        anchor_x: 23.784,
+        anchor_z: 29.451,
+        // The paving under the vault is dug in.
+        ground_y: 2,
+        ground_offset: 0,
+        interior_marker: &[],
+        ground_overlap: 0,
+        suppress_half_x: 26.0,
+        suppress_half_z: 28.0,
+        ground_ring_m: 0.0,
+        reach_m: 40,
+        height: 50,
+        shared_walls: None,
+        turn: None,
+    },
+];
+
+/// QIDs from the comma separated variable `name`.
+fn qids_of(name: &str) -> Vec<String> {
+    let list = std::env::var(name).unwrap_or_default();
+    list.split(',')
+        .map(|q| q.trim().to_owned())
+        .filter(|q| !q.is_empty())
+        .collect()
+}
+
+/// QIDs from `ARNIS_LANDMARK_PLAIN`: built without our model. Where upstream ships a
+/// schematic (`UPSTREAM`) that stands instead, else the OSM building the generator builds
+/// on its own.
+fn plain_qids() -> &'static [String] {
+    static PLAIN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    PLAIN.get_or_init(|| qids_of("ARNIS_LANDMARK_PLAIN"))
+}
+
+/// Built without our model unless `ARNIS_LANDMARK_ON` names them, as upstream's is in the code:
+/// the Taj Mahal and the Arc de Triomphe stand as upstream's schematics. Upstream's Tokyo Tower
+/// and white Palace of the Parliament are published building entries under the project's own
+/// terms, not a free licence, so ours stay.
+const PLAIN_BY_DEFAULT: &[&str] = &["Q9141", "Q64436"];
+
+/// Models of ours that are off until `ARNIS_LANDMARK_ON` names them: they are not reviewed
+/// yet. Times Square hangs a large slab over the street.
+const OFF_BY_DEFAULT: &[&str] = &["Q1139633"];
+
+fn switched_on() -> &'static [String] {
+    static ON: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ON.get_or_init(|| qids_of("ARNIS_LANDMARK_ON"))
+}
+
+/// The landmarks a run may place, given the QIDs taken off our model and those switched on.
+fn chosen<'a>(
+    plain: &'a [String],
+    on: &'a [String],
+) -> impl Iterator<Item = &'static Landmark> + 'a {
+    let named = |l: &Landmark| {
+        plain.iter().any(|q| q == l.qid)
+            || (PLAIN_BY_DEFAULT.contains(&l.qid) && !on.iter().any(|q| q == l.qid))
+    };
+    let off = |l: &Landmark| OFF_BY_DEFAULT.contains(&l.qid) && !on.iter().any(|q| q == l.qid);
+    LANDMARKS
+        .iter()
+        .filter(move |l| !named(l) && !off(l))
+        .chain(UPSTREAM.iter().filter(move |l| named(l)))
+}
+
+/// `chosen` by this run's `ARNIS_LANDMARK_PLAIN`.
+/// With `--mini-earth`, those `models.json` names, where it puts them.
+fn active() -> impl Iterator<Item = &'static Landmark> {
+    static MOVED: std::sync::OnceLock<Vec<&'static Landmark>> = std::sync::OnceLock::new();
+    let all = || with_own(own::rows(), plain_qids(), switched_on());
+    let moved = crate::mini_earth::get()
+        .map(|mini| MOVED.get_or_init(|| moved(all(), |qid| mini.model_at(qid))));
+    let plain = moved.is_none().then(all);
+    plain
+        .into_iter()
+        .flatten()
+        .chain(moved.into_iter().flatten().copied())
+}
+
+/// The landmarks `at` has a place for, standing there. Rows of one object keep their metres
+/// from its first one. Their OSM ids are dropped: a made-up map numbers its elements itself.
+fn moved(
+    rows: impl Iterator<Item = &'static Landmark>,
+    at: impl Fn(&str) -> Option<(f64, f64)>,
+) -> Vec<&'static Landmark> {
+    const DEG_M: f64 = 111_320.0;
+    let mut first: FnvHashMap<&str, (f64, f64)> = FnvHashMap::default();
+    rows.filter_map(|l| {
+        let (lat, lon) = at(l.qid)?;
+        let (lat1, lon1) = *first.entry(l.qid).or_insert((l.lat, l.lon));
+        let east = (l.lon - lon1) * DEG_M * lat1.to_radians().cos();
+        let out: &'static Landmark = Box::leak(Box::new(Landmark {
+            osm_ids: &[],
+            lat: lat + (l.lat - lat1),
+            lon: lon + east / (DEG_M * lat.to_radians().cos().max(0.01)),
+            ..*l
+        }));
+        Some(out)
+    })
+    .collect()
+}
+
+/// `chosen` with our finished models, each in place of any other model of its building.
+fn with_own<'a>(
+    own: &'static [&'static Landmark],
+    plain: &'a [String],
+    on: &'a [String],
+) -> impl Iterator<Item = &'static Landmark> + 'a {
+    let finished = |l: &Landmark| own.iter().any(|o| o.is_qid(l.qid));
+    let own_rows = own
+        .iter()
+        .copied()
+        .filter(|l| !plain.iter().any(|q| l.is_qid(q)));
+    chosen(plain, on)
+        .filter(move |l| !finished(l))
+        .chain(own_rows)
+}
+
 /// A landmark resolved to a spot in this world.
+#[derive(Clone)]
 pub struct LandmarkPlacement {
     landmark: &'static Landmark,
     /// World XZ the model anchor is pinned to.
     world_x: i32,
     world_z: i32,
+    /// The terrain's world layers per metre here (`--scale` when elevation is off): what a
+    /// `Source::Terrain` model eases to at its rim.
+    relief: f64,
+    /// World blocks per model block across the ground at the anchor. Models are one block per
+    /// metre; a One World map is `cos(origin lat) / cos(lat)` blocks per metre (times `--scale`),
+    /// so a model drawn at `--scale` alone would be 1.2x too wide in Bucharest and 1.4x in Sydney.
+    /// Heights stay at `--scale`, as the generator's buildings do.
+    hscale: f64,
+    /// World layers per model layer: `--scale`, or less when the model must shrink to fit the
+    /// world's height (`fit_height`).
+    vscale: f64,
     /// The layer it stands on where its job settled one, else read from the ground here.
     base_y: Option<i32>,
 }
@@ -1471,6 +2004,13 @@ pub struct LandmarkPlacement {
 pub struct LandmarkPrescan {
     placements: Vec<LandmarkPlacement>,
     suppressed: HashSet<(&'static str, u64)>,
+    /// The models the scan built, by `key_of`, so no later step builds one again. Placing one
+    /// lets it go.
+    models: std::sync::Mutex<HashMap<usize, Arc<Model>>>,
+}
+
+fn key_of(landmark: &'static Landmark) -> usize {
+    std::ptr::from_ref(landmark) as usize
 }
 
 impl LandmarkPrescan {
@@ -1479,15 +2019,29 @@ impl LandmarkPrescan {
         &self.suppressed
     }
 
+    fn models(&self) -> std::sync::MutexGuard<'_, HashMap<usize, Arc<Model>>> {
+        self.models.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn model(&self, p: &LandmarkPlacement) -> Option<Arc<Model>> {
+        self.models().get(&key_of(p.landmark)).cloned()
+    }
+
     /// Regions each landmark reads or writes, so stream-to-disk keeps them resident until it is in.
     pub fn placement_regions(&self, args: &Args) -> Vec<Vec<(i32, i32)>> {
         self.placements
             .par_iter()
-            .map(|p| match Model::extent(p.landmark) {
-                Ok(extent) => held_regions(p, args, extent),
-                Err(_) => {
-                    let r = (p.landmark.reach_m as f64 * args.scale).ceil() as i32;
-                    crate::models_3d::region_keys_around(p.world_x, p.world_z, r)
+            .map(|p| {
+                match self.model(p).map_or_else(
+                    || Model::extent(p.landmark),
+                    |m| Ok([m.min_x, m.max_x, m.min_z, m.max_z]),
+                ) {
+                    Ok(extent) => held_regions(p, args, extent),
+                    Err(_) => {
+                        let r =
+                            (p.landmark.reach_m as f64 * p.hscale.max(args.scale)).ceil() as i32;
+                        crate::models_3d::region_keys_around(p.world_x, p.world_z, r)
+                    }
                 }
             })
             .collect()
@@ -1514,8 +2068,7 @@ pub fn tall_models_in(
                 && landmark.lon - reach / lon_m <= b.max().lng()
         })
     };
-    let rows: Vec<&Landmark> = LANDMARKS
-        .iter()
+    let rows: Vec<&Landmark> = active()
         .filter(|l| rotation.is_none_or(|r| l.fits(r)))
         .collect();
     let mut found: Vec<bool> = rows.iter().map(|l| in_reach(l)).collect();
@@ -1550,15 +2103,17 @@ pub fn tall_models_in(
 /// Whether this run places a bundled landmark that builds this OSM element itself: landmarks
 /// are placed and one of its drawings suits the world's rotation.
 pub fn builds(args: &Args, kind: &str, id: u64) -> bool {
-    placed(args)
-        && LANDMARKS
-            .iter()
-            .any(|l| l.fits(args.rotation) && l.lists(kind, id))
+    placed(args) && active().any(|l| l.fits(args.rotation) && l.lists(kind, id))
 }
 
 /// Whether a bundled landmark model stands for this Wikidata QID.
 pub fn has_landmark(qid: &str) -> bool {
-    LANDMARKS.iter().any(|l| l.is_qid(qid))
+    active().any(|l| l.is_qid(qid))
+}
+
+/// Whether a bundled landmark model lists this element among those it replaces.
+pub(crate) fn lists(kind: &str, id: u64) -> bool {
+    active().any(|l| l.lists(kind, id))
 }
 
 impl Landmark {
@@ -1595,7 +2150,7 @@ impl Landmark {
                 90.0 * f64::from(quarter_turns(turn, args.rotation).unwrap_or(0))
             }
             (_, Some(_)) => 0.0,
-            (_, None) => args.rotation,
+            (_, None) => args.rotation + crate::mini_earth::fit(self.qid).turn,
         }
     }
 }
@@ -1614,6 +2169,69 @@ pub fn placed(args: &Args) -> bool {
     args.props().has(crate::structures::Prop::Landmark) && !args.skip_objects() && args.buildings
 }
 
+/// Where the landmarks of this world stand, as (x, z, reach in blocks, at most 48): water
+/// beside one stays shallow.
+pub fn standing(xzbbox: &XZBBox, llbbox: LLBBox, args: &Args) -> Vec<(i32, i32, i32, bool)> {
+    if !placed(args) {
+        return Vec::new();
+    }
+    active()
+        .filter_map(|l| {
+            let (x, z) = world_anchor(l.lat, l.lon, llbbox, args)?;
+            let reach =
+                ((f64::from(l.reach_m) * ground_scale(l, llbbox, args, (x, z))) as i32).min(48);
+            let near = (xzbbox.min_x() - 80..=xzbbox.max_x() + 80).contains(&x)
+                && (xzbbox.min_z() - 80..=xzbbox.max_z() + 80).contains(&z);
+            near.then_some((x, z, reach, is_bridge_model(l.name)))
+        })
+        .collect()
+}
+
+/// A model of a bridge: the water runs under it, and what of it stands in the water is a pier.
+fn is_bridge_model(name: &str) -> bool {
+    ["Bridge", "Ponte", "Podul"]
+        .iter()
+        .any(|k| name.contains(k))
+}
+
+/// The landmarks whose reach overlaps the world, with their anchors and scales.
+fn near(xzbbox: &XZBBox, llbbox: LLBBox, args: &Args) -> Vec<(&'static Landmark, i32, i32, f64)> {
+    // The Rockefeller tree and rink stand only in the season (`--christmas`).
+    let season = crate::element_processing::christmas::active(args);
+    crate::structures::lm::empire_state::SEASON.store(season, std::sync::atomic::Ordering::Relaxed);
+    active()
+        .filter(|l| l.fits(args.rotation) && (season || l.qid != "Q61210"))
+        .filter_map(|landmark| {
+            let (world_x, world_z) = world_anchor(landmark.lat, landmark.lon, llbbox, args)?;
+            let hscale = ground_scale(landmark, llbbox, args, (world_x, world_z));
+            // The model only matters if its reach overlaps the world.
+            let reach = (landmark.reach_m as f64 * hscale).ceil() as i32;
+            let out = world_x + reach < xzbbox.min_x()
+                || world_x - reach > xzbbox.max_x()
+                || world_z + reach < xzbbox.min_z()
+                || world_z - reach > xzbbox.max_z();
+            (!out).then_some((landmark, world_x, world_z, hscale))
+        })
+        .collect()
+}
+
+/// The models `warm` is building, by `key_of`.
+pub struct Warm(std::thread::JoinHandle<HashMap<usize, Result<Model, String>>>);
+
+/// Starts building the models `prescan` will ask for, while the map is still being read.
+pub fn warm(xzbbox: &XZBBox, llbbox: LLBBox, args: &Args) -> Option<Warm> {
+    if !placed(args) {
+        return None;
+    }
+    let near = near(xzbbox, llbbox, args);
+    let build = move || {
+        near.par_iter()
+            .map(|&(l, ..)| (key_of(l), load_checked(l)))
+            .collect()
+    };
+    Some(Warm(std::thread::spawn(build)))
+}
+
 /// Resolve the landmarks inside this world and collect what they replace.
 /// `relief` is the terrain's blocks per metre, `None` without elevation.
 pub fn prescan(
@@ -1622,33 +2240,53 @@ pub fn prescan(
     llbbox: LLBBox,
     args: &Args,
     relief: Option<f64>,
+    warm: Option<Warm>,
 ) -> LandmarkPrescan {
     let mut placements: Vec<LandmarkPlacement> = Vec::new();
+    let mut models = HashMap::new();
+    let mut suppressed = HashSet::new();
 
     if !placed(args) {
         return LandmarkPrescan::default();
     }
 
-    for landmark in LANDMARKS.iter().filter(|l| l.fits(args.rotation)) {
-        let Some((world_x, world_z)) = world_anchor(landmark.lat, landmark.lon, llbbox, args)
-        else {
-            continue;
+    let near = near(xzbbox, llbbox, args);
+    // Those `warm` has built are taken from it, the rest built side by side; what follows
+    // takes them in the table's order.
+    let mut early = warm.and_then(|w| w.0.join().ok()).unwrap_or_default();
+    let early: Vec<_> = near
+        .iter()
+        .map(|&(l, ..)| early.remove(&key_of(l)))
+        .collect();
+    let built: Vec<_> = near
+        .par_iter()
+        .zip(early)
+        .map(|(&(l, ..), early)| early.unwrap_or_else(|| load_checked(l)))
+        .collect();
+    for ((landmark, world_x, world_z, hscale), model) in near.into_iter().zip(built) {
+        // A model that does not build keeps the OSM buildings it would have replaced.
+        let model = match model {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!(
+                    "{} {} model unusable, keeping the OSM building: {e}",
+                    "Warning:".yellow().bold(),
+                    landmark.name
+                );
+                continue;
+            }
         };
-        // The model only matters if its reach overlaps the world.
-        let reach = (landmark.reach_m as f64 * args.scale).ceil() as i32;
-        if world_x + reach < xzbbox.min_x()
-            || world_x - reach > xzbbox.max_x()
-            || world_z + reach < xzbbox.min_z()
-            || world_z - reach > xzbbox.max_z()
-        {
-            continue;
+
+        if let Source::Drawing { run, .. } = &landmark.model {
+            if run.required > drawing_palette(args) {
+                println!("  Left out {}: {BEYOND_TABLE}", landmark.name);
+                continue;
+            }
         }
-        let true_relief = relief.is_some_and(|bpm| (bpm / args.scale - 1.0).abs() <= 0.02);
-        if matches!(landmark.model, Source::Terrain(_)) && !true_relief {
-            println!(
-                "  Left out {}: it needs the terrain at its real height",
-                landmark.name
-            );
+
+        // A terrain model replaces the ground, so it needs a ground to meet.
+        if matches!(landmark.model, Source::Terrain(_)) && relief.is_none() {
+            println!("  Left out {}: it needs elevation data", landmark.name);
             continue;
         }
 
@@ -1656,14 +2294,103 @@ pub fn prescan(
             landmark,
             world_x,
             world_z,
+            relief: relief
+                .filter(|r| r.is_finite() && *r > 0.0)
+                .unwrap_or(args.scale),
+            hscale,
+            vscale: match crate::mini_earth::fit(landmark.qid).vscale {
+                Some(v) => v * args.scale,
+                None if UNIFORM_SCALE.contains(&landmark.qid) => hscale,
+                None => args.scale,
+            },
             base_y: None,
         };
+        suppressed.extend(match &landmark.model {
+            Source::Drawing { run, .. } => own::suppressed_by(&placement, run, elements, args),
+            _ => {
+                let footprint = Footprint::of(&model, landmark, suppress_margin(landmark) / hscale);
+                suppressed_by(&placement, &footprint, elements, args)
+            }
+        });
+        models.insert(key_of(landmark), Arc::new(model));
         placements.push(placement);
     }
 
     LandmarkPrescan {
-        suppressed: suppressed_by(&placements, elements, args),
+        suppressed,
         placements,
+        models: std::sync::Mutex::new(models),
+    }
+}
+
+/// Landmarks drawn at the ground scale on all three axes, so their silhouette keeps the real
+/// proportions. Elsewhere heights stay at `--scale` (true metres, like the generator's buildings)
+/// while the ground is compressed, which in a One World far south of its origin makes low, wide
+/// buildings read up to 1.5x too tall (Sydney 0.70, Agra 0.65). Towers keep their true height.
+const UNIFORM_SCALE: &[&str] = &[
+    "Q45178", // Sydney Opera House
+    "Q9141",  // Taj Mahal
+    "Q54109", // United States Capitol
+    "Q12512", // St. Peter's Basilica
+    "Q80541", // Sultan Ahmed Mosque
+];
+
+/// Smallest uniform shrink a landmark takes to fit under the world's ceiling. Below it the model
+/// keeps this size and its top is cut at the ceiling, so a 634 m tower in a vanilla-height world
+/// stays a recognisable tower rather than a stub.
+const MIN_HEIGHT_FIT: f64 = 0.4;
+
+/// The placement shrunk evenly on all three axes when the model at full size would pass the
+/// world's top (a vanilla-height world, Y 319): proportions are kept, never only the height.
+fn fit_height(placement: &LandmarkPlacement, model: &Model, base_y: i32) -> LandmarkPlacement {
+    if matches!(placement.landmark.model, Source::Terrain(_)) {
+        // A mountain that must meet the real ground is never shrunk as a whole.
+        return placement.clone();
+    }
+    let height = f64::from(model.max_y - placement.landmark.ground_y + 1) * placement.vscale;
+    let room = f64::from(crate::world_editor::world_max_y() - base_y);
+    let mut out = placement.clone();
+    if height > room && height > 0.0 {
+        let f = (room / height).clamp(MIN_HEIGHT_FIT, 1.0);
+        out.vscale *= f;
+        out.hscale *= f;
+    }
+    out
+}
+
+/// World blocks per metre across the ground at the landmark: the projected length of 1 km east
+/// of its anchor, so it follows the map's projection and `--scale` wherever the landmark stands.
+fn ground_scale(landmark: &Landmark, llbbox: LLBBox, args: &Args, anchor: (i32, i32)) -> f64 {
+    if let Some(fitted) = crate::mini_earth::fit(landmark.qid).scale {
+        return fitted * args.scale;
+    }
+    // Drawn block by block at the scale of the One World map, not in metres: here they keep it.
+    if crate::mini_earth::on() {
+        let drawn = match landmark.qid {
+            "Q164150" => 0.81,  // Palace of the Parliament
+            "Q183536" => 0.712, // Tokyo Tower
+            "Q9188" => 0.763,   // Empire State Building
+            "Q4152" => 0.857,   // Neuschwanstein
+            "Q686468" => 0.868, // Rathaus, Vienna
+            _ => 0.0,
+        };
+        if drawn > 0.0 {
+            return drawn * args.scale;
+        }
+    }
+    const PROBE_M: f64 = 1000.0;
+    let dlon = PROBE_M / (111_320.0 * landmark.lat.to_radians().cos().max(0.01));
+    world_anchor(landmark.lat, landmark.lon + dlon, llbbox, args)
+        .map(|(x, z)| f64::from(x - anchor.0).hypot(f64::from(z - anchor.1)) / PROBE_M)
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(args.scale)
+}
+
+/// The landmark's model if it builds and holds blocks; a panicking builder counts as failed.
+fn load_checked(landmark: &Landmark) -> Result<Model, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Model::load(landmark))) {
+        Ok(r) => r,
+        Err(_) => Err("model builder panicked".to_string()),
     }
 }
 
@@ -1753,41 +2480,795 @@ pub(crate) fn world_point(
 
 /// The landmarks' own elements plus what stands where their models go.
 fn suppressed_by(
-    placements: &[LandmarkPlacement],
+    placement: &LandmarkPlacement,
+    footprint: &Footprint,
     elements: &[ProcessedElement],
     args: &Args,
 ) -> HashSet<(&'static str, u64)> {
+    let landmark = placement.landmark;
+    let by_outline = takes_by_outline(landmark);
     let mut out: HashSet<(&'static str, u64)> = HashSet::new();
-    if placements.is_empty() {
-        return out;
-    }
-
     for element in elements {
-        let (kind, id) = (element.kind(), element.id());
-        let qid = element.tags().get("wikidata");
-        let mut centre = None;
-        let replaced = placements.iter().any(|placement| {
-            let landmark = placement.landmark;
-            if qid.is_some_and(|q| landmark.is_qid(q)) || landmark.lists(kind, id) {
-                return true;
-            }
-            let centre = *centre.get_or_insert_with(|| {
-                is_replaceable(element)
-                    .then(|| centroid_xz(element))
-                    .flatten()
-            });
-            centre.is_some_and(|(x, z)| {
+        let key = (element.kind(), element.id());
+        let tags = element.tags();
+        let is_landmark = (tags.get("wikidata").is_some_and(|q| landmark.is_qid(q))
+            && !is_open_ground(tags))
+            || landmark.osm_ids.contains(&key);
+        if is_landmark {
+            out.insert(key);
+            continue;
+        }
+        if is_replaceable(element) {
+            if let Some((x, z)) = centroid_xz(element) {
                 let (mx, mz) = to_model_xz(placement, args, x as f64, z as f64);
-                (mx - landmark.anchor_x).abs() <= landmark.suppress_half_x
+                if (mx - landmark.anchor_x).abs() <= landmark.suppress_half_x
                     && (mz - landmark.anchor_z).abs() <= landmark.suppress_half_z
-            })
-        });
-        if replaced {
-            out.insert((kind, id));
+                {
+                    out.insert(key);
+                    continue;
+                }
+            }
+        }
+        // The Christmas plaza plants its own firs: no mapped tree or garden grows through it.
+        // The painted street fronts of the Cifrapalota keep no mapped tree right before them.
+        let trees = matches!(
+            tags.get("natural").map(String::as_str),
+            Some("tree" | "tree_row")
+        );
+        if landmark.qid == "Q735822" && trees
+            || landmark.qid == "Q61210"
+                && (trees
+                    || matches!(
+                        tags.get("leisure").map(String::as_str),
+                        Some("park" | "garden")
+                    )
+                    || matches!(tags.get("landuse").map(String::as_str), Some("grass")))
+        {
+            let inside = match element {
+                ProcessedElement::Node(n) => Some((n.x, n.z)),
+                _ => centroid_xz(element),
+            }
+            .is_some_and(|(x, z)| {
+                let (mx, mz) = to_model_xz(placement, args, f64::from(x), f64::from(z));
+                // The beds beside the rink lie just past its walls.
+                (-3..=3).any(|i| {
+                    (-3..=3).any(|k| {
+                        footprint.contains(mx + f64::from(i) * 3.0, mz + f64::from(k) * 3.0)
+                    })
+                })
+            });
+            if inside {
+                out.insert(key);
+                continue;
+            }
+        }
+        if by_outline
+            && is_footprint_element(element)
+            && overlaps_footprint(
+                footprint,
+                &|x, z| to_model_xz(placement, args, x, z),
+                element,
+            )
+        {
+            out.insert(key);
         }
     }
 
+    if by_outline {
+        take_relations_of(elements, &mut out);
+    }
     out
+}
+
+/// QIDs of upstream's registry that were already in ours before v3.6.0.
+const OLDER_SCHEMS: &[&str] = &[
+    "Q10285", "Q131610", "Q151897", "Q180376", "Q2027162", "Q3882013", "Q39671", "Q41225",
+    "Q45178", "Q48849", "Q5317", "Q599148", "Q673223", "Q82425", "Q83497",
+];
+
+/// Whether a neighbour whose outline reaches the model's footprint goes with it. It does for
+/// our models, drawn in code or from a schematic that was live before v3.6.0. Upstream's
+/// newer schematics (Grand Central, the Row, Neues Rathaus ...) stand wall to wall with
+/// buildings that stay, and take a building by its centre alone, as upstream does.
+fn takes_by_outline(landmark: &Landmark) -> bool {
+    // The memorial pools are upstream's too (built in code, but not in our registry before).
+    (!matches!(landmark.model, Source::Schem(_) | Source::Drawing { .. }) && !landmark.name.starts_with("9/11 Memorial")
+        // The houses of Sibiu stand wall to wall with these two.
+        && !matches!(landmark.qid, "Q6675722" | "Q30675330"))
+        || OLDER_SCHEMS.contains(&landmark.qid)
+}
+
+/// A `type=building` relation draws its member parts itself, so taking the parts alone leaves
+/// the whole building standing: take every relation that has a taken way among its members.
+fn take_relations_of(elements: &[ProcessedElement], out: &mut HashSet<(&'static str, u64)>) {
+    for element in elements {
+        if let ProcessedElement::Relation(rel) = element {
+            if rel.members.iter().any(|m| out.contains(&("way", m.way.id))) {
+                out.insert((element.kind(), element.id()));
+            }
+        }
+    }
+}
+
+/// Parks, gardens, land use and roads that OSM tags with their landmark's QID (a palace park
+/// carries the palace's): they are not the building, so the QID match must not remove them.
+fn is_open_ground(tags: &std::collections::HashMap<String, String>) -> bool {
+    !tags.contains_key("building")
+        && !tags.contains_key("building:part")
+        && [
+            "leisure", "landuse", "natural", "highway", "barrier", "waterway", "boundary",
+        ]
+        .iter()
+        .any(|k| tags.contains_key(*k))
+}
+
+/// How far past the model's ground footprint an element is still taken as replaced, in blocks.
+const SUPPRESS_MARGIN_BLOCKS: f64 = 2.0;
+
+/// Margin past the footprint for `landmark`: none for the Rialto Bridge, whose neighbours (Fondaco, Camerlenghi) abut it.
+fn suppress_margin(landmark: &Landmark) -> f64 {
+    if landmark.qid == "Q52505" {
+        0.0
+    } else {
+        SUPPRESS_MARGIN_BLOCKS
+    }
+}
+
+/// The model's ground-level columns (those with a block at most two layers above the ground
+/// layer: what stands on the ground, not roofs or overhangs), grown by a margin. Model cells.
+struct Footprint {
+    min_x: i32,
+    min_z: i32,
+    span_x: usize,
+    span_z: usize,
+    mask: Vec<bool>,
+}
+
+impl Footprint {
+    fn of(model: &Model, landmark: &Landmark, margin_cells: f64) -> Self {
+        let bury_below = landmark.ground_y + 2;
+        let cells = (model.min_z..=model.max_z)
+            .flat_map(|z| (model.min_x..=model.max_x).map(move |x| (x, z)))
+            .filter(|&(x, z)| {
+                model
+                    .column(x, z)
+                    .is_some_and(|c| i32::from(c[0].1) <= bury_below)
+            });
+        Self::from_cells(cells, margin_cells.ceil().clamp(0.0, 16.0) as usize)
+    }
+
+    fn from_cells(cells: impl Iterator<Item = (i32, i32)>, margin: usize) -> Self {
+        let cells: Vec<(i32, i32)> = cells.collect();
+        let m = margin as i32;
+        let min_x = cells.iter().map(|c| c.0).min().unwrap_or(0) - m;
+        let min_z = cells.iter().map(|c| c.1).min().unwrap_or(0) - m;
+        let max_x = cells.iter().map(|c| c.0).max().unwrap_or(0) + m;
+        let max_z = cells.iter().map(|c| c.1).max().unwrap_or(0) + m;
+        let span_x = (max_x - min_x + 1) as usize;
+        let span_z = (max_z - min_z + 1) as usize;
+        let mut mask = vec![false; span_x * span_z];
+        for &(x, z) in &cells {
+            mask[(x - min_x) as usize + (z - min_z) as usize * span_x] = true;
+        }
+        let grown = |mask: &[bool], along_x: bool| -> Vec<bool> {
+            let mut out = vec![false; mask.len()];
+            for z in 0..span_z {
+                for x in 0..span_x {
+                    if !mask[x + z * span_x] {
+                        continue;
+                    }
+                    for d in -m..=m {
+                        let (nx, nz) = if along_x {
+                            (x as i32 + d, z as i32)
+                        } else {
+                            (x as i32, z as i32 + d)
+                        };
+                        if nx >= 0 && nz >= 0 && (nx as usize) < span_x && (nz as usize) < span_z {
+                            out[nx as usize + nz as usize * span_x] = true;
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let mask = grown(&grown(&mask, true), false);
+        Footprint {
+            min_x,
+            min_z,
+            span_x,
+            span_z,
+            mask,
+        }
+    }
+
+    fn contains(&self, mx: f64, mz: f64) -> bool {
+        let (x, z) = (
+            mx.floor() as i64 - i64::from(self.min_x),
+            mz.floor() as i64 - i64::from(self.min_z),
+        );
+        x >= 0
+            && z >= 0
+            && (x as usize) < self.span_x
+            && (z as usize) < self.span_z
+            && self.mask[x as usize + z as usize * self.span_x]
+    }
+
+    /// (min x, min z, max x, max z) in model cells, edges inclusive.
+    fn bounds(&self) -> (f64, f64, f64, f64) {
+        (
+            f64::from(self.min_x),
+            f64::from(self.min_z),
+            f64::from(self.min_x) + self.span_x as f64,
+            f64::from(self.min_z) + self.span_z as f64,
+        )
+    }
+}
+
+/// Whether an element is the sort of thing that stands in the model's place: buildings and
+/// their parts and roofs, walls and fences, man-made structures, ruins and historic areas.
+/// Roads, rails, waterways, water, natural areas, landuse and bridges are never taken.
+fn is_footprint_element(element: &ProcessedElement) -> bool {
+    let tags = element.tags();
+    const NEVER: &[&str] = &[
+        "highway", "railway", "waterway", "landuse", "natural", "water", "aeroway", "route",
+    ];
+    if NEVER.iter().any(|k| tags.contains_key(*k)) {
+        return false;
+    }
+    if tags.get("bridge").is_some_and(|v| v != "no") {
+        return false;
+    }
+    let has = |k: &str| tags.get(k).is_some_and(|v| v != "no");
+    if has("building") || has("building:part") || has("roof") || has("ruins") || has("historic") {
+        return true;
+    }
+    if matches!(
+        tags.get("barrier").map(String::as_str),
+        Some("wall" | "fence" | "city_wall" | "retaining_wall")
+    ) {
+        return true;
+    }
+    if let Some(m) = tags.get("man_made") {
+        return !matches!(
+            m.as_str(),
+            "bridge"
+                | "pier"
+                | "breakwater"
+                | "groyne"
+                | "pipeline"
+                | "cutline"
+                | "dyke"
+                | "embankment"
+                | "quay"
+                | "tunnel"
+                | "survey_point"
+                | "storage_tank"
+        );
+    }
+    is_replaceable(element)
+}
+
+/// Whether the element's geometry meets the footprint: a node or a sampled edge falls on it,
+/// or (buildings, parts, roofs) a closed outline holds part of it. `to_model` maps world XZ to
+/// model XZ.
+fn overlaps_footprint(
+    footprint: &Footprint,
+    to_model: &dyn Fn(f64, f64) -> (f64, f64),
+    element: &ProcessedElement,
+) -> bool {
+    let tags = element.tags();
+    let area = tags.contains_key("building")
+        || tags.contains_key("building:part")
+        || tags.contains_key("roof");
+    let rings: Vec<&[crate::osm_parser::ProcessedNode]> = match element {
+        ProcessedElement::Node(n) => {
+            let (mx, mz) = to_model(n.x as f64, n.z as f64);
+            return footprint.contains(mx, mz);
+        }
+        ProcessedElement::Way(w) => vec![w.nodes.as_slice()],
+        ProcessedElement::Relation(r) => r.members.iter().map(|m| m.way.nodes.as_slice()).collect(),
+    };
+    let (fx0, fz0, fx1, fz1) = footprint.bounds();
+    for nodes in rings {
+        let pts: Vec<(f64, f64)> = nodes
+            .iter()
+            .map(|n| to_model(n.x as f64, n.z as f64))
+            .collect();
+        if pts.is_empty() {
+            continue;
+        }
+        let lo = |f: fn(&(f64, f64)) -> f64| pts.iter().map(f).fold(f64::INFINITY, f64::min);
+        let hi = |f: fn(&(f64, f64)) -> f64| pts.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
+        let (x0, z0, x1, z1) = (lo(|p| p.0), lo(|p| p.1), hi(|p| p.0), hi(|p| p.1));
+        if x1 < fx0 || x0 > fx1 || z1 < fz0 || z0 > fz1 {
+            continue;
+        }
+        for pair in pts.windows(2) {
+            let ((ax, az), (bx, bz)) = (pair[0], pair[1]);
+            let steps = (((bx - ax).hypot(bz - az)) * 2.0).ceil().clamp(1.0, 4000.0) as i32;
+            if (0..=steps).any(|i| {
+                let t = f64::from(i) / f64::from(steps);
+                footprint.contains(ax + (bx - ax) * t, az + (bz - az) * t)
+            }) {
+                return true;
+            }
+        }
+        if pts.len() == 1 && footprint.contains(pts[0].0, pts[0].1) {
+            return true;
+        }
+        // An outline around the footprint has no edge on it: test the footprint inside it.
+        if area && pts.len() > 3 && pts.first() == pts.last() {
+            let (sx0, sz0) = (x0.max(fx0).floor() as i32, z0.max(fz0).floor() as i32);
+            let (sx1, sz1) = (x1.min(fx1).ceil() as i32, z1.min(fz1).ceil() as i32);
+            for z in (sz0..=sz1).step_by(2) {
+                for x in (sx0..=sx1).step_by(2) {
+                    let (px, pz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
+                    if footprint.contains(px, pz) && point_in_ring(&pts, px, pz) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Even-odd point-in-polygon test.
+fn point_in_ring(ring: &[(f64, f64)], px: f64, pz: f64) -> bool {
+    let mut inside = false;
+    for w in ring.windows(2) {
+        let ((ax, az), (bx, bz)) = (w[0], w[1]);
+        if (az > pz) != (bz > pz) && px < (bx - ax) * (pz - az) / (bz - az) + ax {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// A world cell: x, absolute y, z.
+type Cell = (i32, i32, i32);
+
+/// Largest leftover cluster the cleanup pass removes, in blocks. Bigger ones are structures.
+const MAX_FLOATING_CLUSTER: usize = 1500;
+
+/// How far past the model's bounding box the cleanup pass looks, in blocks (renders show about 90 m of context).
+const CLEANUP_MARGIN: i32 = 160;
+
+/// Most cells (columns times height) the cleanup pass reads for one landmark. A turned 1.1 km
+/// bridge such as the Sydney Harbour Bridge has a 0.9 million column box and needs about 130 million.
+const CLEANUP_BUDGET: i64 = 200_000_000;
+
+/// The cells of `candidates` that float: 6-connected clusters, none of whose cells is
+/// `anchored` (touches ground, the model or something natural), of at most `max_cluster` cells.
+fn floating_clusters(
+    candidates: &HashSet<Cell>,
+    anchored: &dyn Fn(Cell) -> bool,
+    max_cluster: usize,
+) -> Vec<Cell> {
+    const DIRS: [Cell; 6] = [
+        (1, 0, 0),
+        (-1, 0, 0),
+        (0, 1, 0),
+        (0, -1, 0),
+        (0, 0, 1),
+        (0, 0, -1),
+    ];
+    let mut safe: HashSet<Cell> = HashSet::new();
+    let mut queue: Vec<Cell> = candidates
+        .iter()
+        .copied()
+        .filter(|&c| anchored(c))
+        .collect();
+    safe.extend(queue.iter().copied());
+    while let Some((x, y, z)) = queue.pop() {
+        for (dx, dy, dz) in DIRS {
+            let n = (x + dx, y + dy, z + dz);
+            if candidates.contains(&n) && safe.insert(n) {
+                queue.push(n);
+            }
+        }
+    }
+    let mut seen: HashSet<Cell> = HashSet::new();
+    let mut out = Vec::new();
+    for &start in candidates.iter().filter(|c| !safe.contains(*c)) {
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut cluster = vec![start];
+        let mut i = 0;
+        while i < cluster.len() {
+            let (x, y, z) = cluster[i];
+            i += 1;
+            for (dx, dy, dz) in DIRS {
+                let n = (x + dx, y + dy, z + dz);
+                if candidates.contains(&n) && !safe.contains(&n) && seen.insert(n) {
+                    cluster.push(n);
+                }
+            }
+        }
+        if cluster.len() <= max_cluster {
+            out.extend(cluster);
+        }
+    }
+    out
+}
+
+/// Plants, water and ground-like blocks the cleanup pass leaves alone.
+fn is_natural(block: Block) -> bool {
+    // One answer per block id: the pass asks about millions of cells, and the name search is slow.
+    static TABLE: std::sync::LazyLock<Vec<bool>> = std::sync::LazyLock::new(|| {
+        (0..1024u16)
+            .map(|id| name_is_natural(Block::from_raw_id(id)))
+            .collect()
+    });
+    TABLE
+        .get(block.id() as usize)
+        .copied()
+        .unwrap_or_else(|| name_is_natural(block))
+}
+
+fn name_is_natural(block: Block) -> bool {
+    let Some(name) = block.try_name() else {
+        return true;
+    };
+    const PARTS: &[&str] = &[
+        "leaves",
+        "_log",
+        "_wood",
+        "water",
+        "lava",
+        "ice",
+        "snow",
+        "vine",
+        "grass",
+        "fern",
+        "flower",
+        "bush",
+        "moss",
+        "cactus",
+        "sapling",
+        "mushroom",
+        "kelp",
+        "coral",
+        "dripstone",
+        "dirt",
+        "sand",
+        "gravel",
+        "mud",
+        "podzol",
+        "tulip",
+        "rose",
+        "dandelion",
+        "poppy",
+        "azalea",
+        "lily",
+        "bamboo",
+        "cobweb",
+        "berries",
+    ];
+    PARTS.iter().any(|p| name.contains(p)) && !name.contains("sandstone")
+}
+
+/// A step of a stair inside a building, which may touch the next ones by its edges alone: free
+/// to walk on, a block beside its foot and a ceiling over it.
+fn is_indoor_step(editor: &WorldEditor, block: Block, (x, y, z): Cell) -> bool {
+    let taken = |x, y, z| editor.get_block_absolute(x, y, z).is_some_and(|b| b != AIR);
+    block.try_name().is_some_and(|n| n.ends_with("_stairs"))
+        && !taken(x, y + 1, z)
+        && !taken(x, y + 2, z)
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .iter()
+            .any(|d| taken(x + d.0, y - 1, z + d.1))
+        && (3..=9).any(|k| taken(x, y + k, z))
+}
+
+/// Removes small man-made block clusters around a placed model that touch neither the ground,
+/// the model nor anything natural: what is left of replaced OSM elements. `bounds` is the
+/// model's world box, `model_cells` what it wrote.
+fn clean_floating(
+    editor: &mut WorldEditor,
+    bounds: (i32, i32, i32, i32),
+    model_cells: &HashSet<Cell>,
+) -> usize {
+    // The wide look (the renders show about 90 m of context) only where it fits the budget.
+    clean_floating_within(editor, bounds, model_cells, CLEANUP_MARGIN)
+        .or_else(|| clean_floating_within(editor, bounds, model_cells, 4))
+        .unwrap_or(0)
+}
+
+/// `clean_floating` looking `margin` blocks past the box; `None` when that is over the budget.
+fn clean_floating_within(
+    editor: &mut WorldEditor,
+    bounds: (i32, i32, i32, i32),
+    model_cells: &HashSet<Cell>,
+    margin: i32,
+) -> Option<usize> {
+    let Some(top) = model_cells.iter().map(|c| c.1).max() else {
+        return Some(0);
+    };
+    let (wmin_x, wmin_z) = editor.get_min_coords();
+    let (wmax_x, wmax_z) = editor.get_max_coords();
+    let min_x = (bounds.0 - margin).max(wmin_x);
+    let max_x = (bounds.1 + margin).min(wmax_x);
+    let min_z = (bounds.2 - margin).max(wmin_z);
+    let max_z = (bounds.3 + margin).min(wmax_z);
+    if max_x < min_x || max_z < min_z {
+        return Some(0);
+    }
+    let top = top + 2;
+    let span_x = (max_x - min_x + 1) as usize;
+    let ground: Vec<i32> = (min_z..=max_z)
+        .flat_map(|z| (min_x..=max_x).map(move |x| (x, z)))
+        .map(|(x, z)| editor.get_ground_level(x, z))
+        .collect();
+    let volume: i64 = ground.iter().map(|&g| i64::from((top - g).max(0))).sum();
+    if volume > CLEANUP_BUDGET {
+        return None;
+    }
+    let ground_at = |x: i32, z: i32| ground[(x - min_x) as usize + (z - min_z) as usize * span_x];
+
+    // One byte per cell between the ground and `top`, column after column (a hash set of every
+    // building cell in a dense city cost seconds): 0 empty, 1 man-made, 2 model or natural,
+    // 3 resting on something, 4 seen in a floating cluster.
+    let mut start = Vec::with_capacity(ground.len() + 1);
+    let mut total = 0usize;
+    for &g in &ground {
+        start.push(total);
+        total += (top - g).max(0) as usize;
+    }
+    let mut state = vec![0u8; total];
+    // Only air lies above a column's last section, so no walk goes further up.
+    let high: Vec<i32> = (min_z..=max_z)
+        .flat_map(|z| (min_x..=max_x).map(move |x| (x, z)))
+        .map(|(x, z)| editor.top_of_column(x, z).min(top))
+        .collect();
+    let high_at = |x: i32, z: i32| high[(x - min_x) as usize + (z - min_z) as usize * span_x];
+    // None: ground, above `top` or outside the box, all of which hold a cluster up.
+    let cell = |x: i32, y: i32, z: i32| -> Option<usize> {
+        let g = if (min_x..=max_x).contains(&x) && (min_z..=max_z).contains(&z) {
+            ground_at(x, z)
+        } else {
+            return None;
+        };
+        (y > g && y <= top).then(|| {
+            start[(x - min_x) as usize + (z - min_z) as usize * span_x] + (y - g - 1) as usize
+        })
+    };
+    for &(x, y, z) in model_cells {
+        if let Some(i) = cell(x, y, z) {
+            state[i] = 2;
+        }
+    }
+    let styled = editor.streets().is_some();
+    // The box column by column, as `state` is laid out.
+    let columns = || (min_z..=max_z).flat_map(move |z| (min_x..=max_x).map(move |x| (x, z)));
+    // Only reads, so the columns are looked at side by side.
+    let mut parts = Vec::with_capacity(ground.len());
+    let mut rest = &mut state[..];
+    for (&g, (x, z)) in ground.iter().zip(columns()) {
+        let (part, after) = rest.split_at_mut((top - g).max(0) as usize);
+        parts.push((part, g, x, z));
+        rest = after;
+    }
+    let view: &WorldEditor = editor;
+    let candidates: usize = parts
+        .into_par_iter()
+        .zip(&high)
+        .with_min_len(256)
+        .map(|((part, g, x, z), &high)| {
+            let block_at = view.column_at(x, z);
+            let mut found = 0;
+            for (y, state) in (g + 1..=high).zip(part) {
+                if *state == 2 {
+                    continue;
+                }
+                if let Some(b) = block_at(y).filter(|&b| b != AIR) {
+                    let held = is_natural(b) || (styled && is_indoor_step(view, b, (x, y, z)));
+                    *state = if held { 2 } else { 1 };
+                    found += usize::from(!held);
+                }
+            }
+            found
+        })
+        .sum();
+    if candidates == 0 {
+        return Some(0);
+    }
+    const DIRS: [Cell; 6] = [
+        (1, 0, 0),
+        (-1, 0, 0),
+        (0, 1, 0),
+        (0, -1, 0),
+        (0, 0, 1),
+        (0, 0, -1),
+    ];
+    let around = |(x, y, z): Cell| DIRS.map(|(dx, dy, dz)| (x + dx, y + dy, z + dz));
+    let mut queue: Vec<Cell> = Vec::new();
+    for ((x, z), (&g, &base)) in columns().zip(ground.iter().zip(&start)) {
+        for (i, y) in (base..).zip(g + 1..=high_at(x, z)) {
+            if state[i] == 1
+                && around((x, y, z))
+                    .iter()
+                    .any(|&(nx, ny, nz)| cell(nx, ny, nz).is_none_or(|n| state[n] == 2))
+            {
+                state[i] = 3;
+                queue.push((x, y, z));
+            }
+        }
+    }
+    while let Some(c) = queue.pop() {
+        for (nx, ny, nz) in around(c) {
+            if let Some(n) = cell(nx, ny, nz).filter(|&n| state[n] == 1) {
+                state[n] = 3;
+                queue.push((nx, ny, nz));
+            }
+        }
+    }
+    let mut floating: Vec<Cell> = Vec::new();
+    for ((x, z), (&g, &base)) in columns().zip(ground.iter().zip(&start)) {
+        for (at, y) in (base..).zip(g + 1..=high_at(x, z)) {
+            if state[at] != 1 {
+                continue;
+            }
+            let mut cluster = vec![(x, y, z)];
+            state[at] = 4;
+            let mut i = 0;
+            while i < cluster.len() {
+                for (nx, ny, nz) in around(cluster[i]) {
+                    if let Some(n) = cell(nx, ny, nz).filter(|&n| state[n] == 1) {
+                        state[n] = 4;
+                        cluster.push((nx, ny, nz));
+                    }
+                }
+                i += 1;
+            }
+            if cluster.len() <= MAX_FLOATING_CLUSTER {
+                floating.extend(cluster);
+            }
+        }
+    }
+    for &(x, y, z) in &floating {
+        editor.set_block_absolute(AIR, x, y, z, None, Some(&[]));
+    }
+    Some(floating.len())
+}
+
+fn leaf_kind(block: Block) -> u8 {
+    let name = block.try_name().unwrap_or("");
+    if name.contains("leaves") {
+        1
+    } else if name.ends_with("_log") || name.ends_with("_wood") {
+        2
+    } else {
+        0
+    }
+}
+
+/// How far past the model's box the leaf pass looks, in blocks, and the tallest tree it reads.
+const LEAF_MARGIN: i32 = 160;
+const LEAF_HEIGHT: i32 = 45;
+
+/// Removes tree canopies without a trunk (leaf-only clusters of at most 40 blocks that rest on
+/// nothing) around a placed model: what is left when a trunk was cut for a wall or a bridge.
+fn clean_floating_leaves(editor: &mut WorldEditor, bounds: (i32, i32, i32, i32)) -> usize {
+    let (wmin_x, wmin_z) = editor.get_min_coords();
+    let (wmax_x, wmax_z) = editor.get_max_coords();
+    let (min_x, max_x) = (
+        (bounds.0 - LEAF_MARGIN).max(wmin_x),
+        (bounds.1 + LEAF_MARGIN).min(wmax_x),
+    );
+    let (min_z, max_z) = (
+        (bounds.2 - LEAF_MARGIN).max(wmin_z),
+        (bounds.3 + LEAF_MARGIN).min(wmax_z),
+    );
+    if i64::from(max_x - min_x + 1) * i64::from(max_z - min_z + 1) > 2_000_000 {
+        return 0;
+    }
+    // One answer per block id, as in `is_natural`: 1 leaves, 2 wood.
+    static KINDS: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+        (0..1024u16)
+            .map(|id| leaf_kind(Block::from_raw_id(id)))
+            .collect()
+    });
+    let kind = |b: Block| {
+        let known = KINDS.get(b.id() as usize).copied();
+        known.unwrap_or_else(|| leaf_kind(b))
+    };
+    // Only reads, so the rows are looked at side by side.
+    let view: &WorldEditor = editor;
+    let found: Vec<(Cell, u8)> = (min_z..=max_z)
+        .into_par_iter()
+        .flat_map_iter(|z| {
+            (min_x..=max_x).flat_map(move |x| {
+                let ground = view.get_ground_level(x, z);
+                let top = view.top_of_column(x, z).min(ground + LEAF_HEIGHT);
+                let block_at = view.column_at(x, z);
+                (ground + 1..=top)
+                    .filter_map(move |y| Some(((x, y, z), kind(block_at(y)?))))
+                    .filter(|&(_, k)| k != 0)
+            })
+        })
+        .collect();
+    let tree: HashSet<Cell> = found.iter().map(|f| f.0).collect();
+    let logs: HashSet<Cell> = found.iter().filter(|f| f.1 == 2).map(|f| f.0).collect();
+    let anchored = |(x, y, z): Cell| {
+        logs.contains(&(x, y, z))
+            || [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 1, 0),
+                (0, -1, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ]
+            .iter()
+            .any(|&(dx, dy, dz)| {
+                let n = (x + dx, y + dy, z + dz);
+                !tree.contains(&n)
+                    && editor
+                        .get_block_absolute(n.0, n.1, n.2)
+                        .is_some_and(|b| b != AIR)
+            })
+            || x <= min_x
+            || x >= max_x
+            || z <= min_z
+            || z >= max_z
+    };
+    let floating = floating_clusters(&tree, &anchored, 40);
+    for &(x, y, z) in &floating {
+        editor.set_block_absolute(AIR, x, y, z, None, Some(&[]));
+    }
+    floating.len()
+}
+
+/// Landmarks whose painted street fronts no generated tree may hide.
+const FREE_FRONTS: &[&str] = &["Q735822"];
+
+/// Takes whole every tree whose trunk stands within 16 blocks of the model, its own side of the street and the kerb across.
+fn clear_trees_before(editor: &mut WorldEditor, model: &HashSet<Cell>) {
+    const NEAR: i32 = 16;
+    /// Farthest a crown is followed from its trunk.
+    const CROWN: i32 = 12;
+    let near: std::collections::BTreeSet<(i32, i32)> = model
+        .iter()
+        .flat_map(|&(x, _, z)| {
+            (-NEAR..=NEAR)
+                .step_by(2)
+                .flat_map(move |dx| (-NEAR..=NEAR).step_by(2).map(move |dz| (x + dx, z + dz)))
+        })
+        .collect();
+    let wood = |editor: &WorldEditor, (x, y, z): Cell| {
+        editor
+            .get_block_absolute(x, y, z)
+            .map_or((false, false), |b| {
+                let name = b.try_name().unwrap_or("");
+                (
+                    name.ends_with("_log") || name.ends_with("_wood"),
+                    name.contains("leaves"),
+                )
+            })
+    };
+    for (x, z) in near {
+        let foot = editor.get_ground_level(x, z) + 2;
+        if !wood(editor, (x, foot, z)).0 || model.contains(&(x, foot, z)) {
+            continue;
+        }
+        let mut stack = vec![(x, foot, z)];
+        while let Some((cx, cy, cz)) = stack.pop() {
+            for (dx, dy, dz) in (-1..=1)
+                .flat_map(|dx| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| (dx, dy, dz))))
+            {
+                let n = (cx + dx, cy + dy, cz + dz);
+                let far = (n.0 - x).abs().max((n.2 - z).abs()) > CROWN;
+                let (log, leaves) = wood(editor, n);
+                if far || model.contains(&n) || !(log || leaves) {
+                    continue;
+                }
+                editor.set_block_absolute(AIR, n.0, n.1, n.2, None, Some(&[]));
+                stack.push(n);
+            }
+        }
+    }
 }
 
 /// Features the model renders itself. Roads and greenery are left alone.
@@ -1853,8 +3334,8 @@ fn rotation_sin_cos(landmark: &Landmark, args: &Args) -> (f64, f64) {
 fn to_model_xz(placement: &LandmarkPlacement, args: &Args, wx: f64, wz: f64) -> (f64, f64) {
     let (sin_t, cos_t) = rotation_sin_cos(placement.landmark, args);
     let inset = placement.landmark.anchor_inset();
-    let dx = (wx - placement.world_x as f64 - inset) / args.scale;
-    let dz = (wz - placement.world_z as f64 - inset) / args.scale;
+    let dx = (wx - placement.world_x as f64 - inset) / placement.hscale;
+    let dz = (wz - placement.world_z as f64 - inset) / placement.hscale;
     (
         placement.landmark.anchor_x + inset + dx * cos_t + dz * sin_t,
         placement.landmark.anchor_z + inset - dx * sin_t + dz * cos_t,
@@ -1866,8 +3347,8 @@ fn to_model_xz(placement: &LandmarkPlacement, args: &Args, wx: f64, wz: f64) -> 
 fn to_world_xz(placement: &LandmarkPlacement, args: &Args, mx: f64, mz: f64) -> (f64, f64) {
     let (sin_t, cos_t) = rotation_sin_cos(placement.landmark, args);
     let inset = placement.landmark.anchor_inset();
-    let dx = (mx - placement.landmark.anchor_x - inset) * args.scale;
-    let dz = (mz - placement.landmark.anchor_z - inset) * args.scale;
+    let dx = (mx - placement.landmark.anchor_x - inset) * placement.hscale;
+    let dz = (mz - placement.landmark.anchor_z - inset) * placement.hscale;
     (
         placement.world_x as f64 + inset + dx * cos_t - dz * sin_t,
         placement.world_z as f64 + inset + dx * sin_t + dz * cos_t,
@@ -1890,6 +3371,8 @@ struct Model {
     /// For a model on terrain, each column's standing part, or `DRAPED`, indexed by `slot`,
     /// and how many parts there are.
     parts: Option<(Vec<u32>, usize)>,
+    /// For a terrain model, each column's distance in cells to the nearest empty one, by `slot`.
+    rim: Option<Vec<f32>>,
     min_x: i32,
     max_x: i32,
     min_z: i32,
@@ -2017,6 +3500,11 @@ impl Model {
             standing_parts(&standing, span_x, span_z)
         });
 
+        let rim = matches!(landmark.model, Source::Terrain(_)).then(|| {
+            let occupied: Vec<bool> = columns.iter().map(|&(_, len)| len > 0).collect();
+            edge_distance(&occupied, span_x, span_z)
+        });
+
         Ok(Model {
             palette: parsed.palette,
             voxels,
@@ -2025,6 +3513,7 @@ impl Model {
             shared_columns,
             excavated,
             parts,
+            rim,
             min_x,
             max_x,
             min_z,
@@ -2347,6 +3836,52 @@ impl LandmarkPrescan {
         self.placements.iter().map(|p| p.base_y).collect()
     }
 
+    /// World columns where a placed model has a block above its ground layer: what it really
+    /// fills, not its outline.
+    pub fn filled_cells(&self, args: &Args) -> Vec<(i32, i32)> {
+        let mut cells = Vec::new();
+        for p in &self.placements {
+            let Some(model) = self
+                .model(p)
+                .or_else(|| load_checked(p.landmark).ok().map(Arc::new))
+            else {
+                continue;
+            };
+            let above = model.voxels.iter().chain(&model.shared);
+            let mut last = None;
+            for &(x, _, z, _) in above.filter(|v| i32::from(v.1) > p.landmark.ground_y) {
+                if last == Some((x, z)) {
+                    continue;
+                }
+                last = Some((x, z));
+                let (wx, wz) = to_world_xz(p, args, f64::from(x) + 0.5, f64::from(z) + 0.5);
+                cells.push((wx.floor() as i32, wz.floor() as i32));
+            }
+        }
+        cells
+    }
+
+    /// World boxes (min x, min z, max x, max z) in front of a landmark no tree is planted in, so
+    /// its main front can be seen from the ground.
+    pub fn open_views(&self, args: &Args) -> Vec<(i32, i32, i32, i32)> {
+        let views = self.placements.iter().flat_map(|p| {
+            let own = OPEN_VIEWS.iter().filter(|v| v.0 == p.landmark.qid);
+            own.map(move |&(_, (x0, z0, x1, z1))| {
+                (to_world_xz(p, args, x0, z0), to_world_xz(p, args, x1, z1))
+            })
+        });
+        views
+            .map(|((ax, az), (bx, bz))| {
+                (
+                    ax.min(bx).floor() as i32,
+                    az.min(bz).floor() as i32,
+                    ax.max(bx).ceil() as i32,
+                    az.max(bz).ceil() as i32,
+                )
+            })
+            .collect()
+    }
+
     /// Per placed drawing, every column holding a block of it and the block round them.
     pub fn drawn_masks(&self, args: &Args) -> Vec<CoordinateBitmap> {
         self.placements
@@ -2371,6 +3906,7 @@ impl LandmarkPrescan {
         let laid_of = |p: &LandmarkPlacement| match p.landmark.model {
             Source::Drawing { run, .. } => {
                 let laid = Laid::of(p, args);
+                let run: &RunDrawing = run;
                 Some((laid.bounds(run), laid, run))
             }
             _ => None,
@@ -2424,7 +3960,9 @@ impl LandmarkPrescan {
             return;
         }
         for &i in indices {
-            place_beside(editor, args, &self.placements[i], kept.get(i));
+            let p = &self.placements[i];
+            let model = self.models().remove(&key_of(p.landmark));
+            place_beside(editor, args, p, model.as_deref(), kept.get(i));
         }
     }
 }
@@ -2505,6 +4043,8 @@ pub(crate) struct ReadyDrawing {
     /// Elements whose downloaded 3D model is this building too.
     models: HashSet<(&'static str, u64)>,
     levelled: bool,
+    /// The run's `--scale`: a drawing is stood at it on all axes.
+    scale: f64,
     /// Its top layers the world's ceiling cuts off.
     pub cut: i32,
     /// The layer it stands on, where its job settled one.
@@ -2512,7 +4052,7 @@ pub(crate) struct ReadyDrawing {
 }
 
 pub(crate) fn drawing_palette(args: &Args) -> DrawingPalette {
-    if args.java() && args.mc_version == crate::java_version::JavaVersion::default() {
+    if args.java() && args.mc_version.is_current() {
         DrawingPalette::Java
     } else if args.bedrock {
         DrawingPalette::Bedrock
@@ -2984,7 +4524,7 @@ impl Laid {
 /// The placed drawings a process keeps, files by their checksum and origin.
 #[derive(Default)]
 struct Kept {
-    files: Vec<(String, &'static RunDrawing)>,
+    files: Vec<(String, &'static Run)>,
     landmarks: Vec<(String, &'static Landmark)>,
     bytes: usize,
 }
@@ -3066,13 +4606,17 @@ impl Kept {
                 world_x,
                 world_z,
                 base_y,
+                relief: r.scale,
+                hscale: r.scale,
+                vscale: r.scale,
             };
         }
         let run = match self.files.iter().find(|(k, _)| *k == file_key) {
             Some((_, run)) => *run,
             None => {
                 self.bytes += r.run.bytes();
-                let run: &'static RunDrawing = Box::leak(Box::new(r.run));
+                let read = r.run;
+                let run: &'static Run = Box::leak(Box::new(Run::new(Box::new(move || read))));
                 self.files.push((file_key, run));
                 run
             }
@@ -3091,6 +4635,7 @@ impl Kept {
                 run,
                 credits: Box::leak(r.credits.into_boxed_str()),
                 levelled: r.levelled,
+                own: false,
             },
             lat: r.place.0,
             lon: r.place.1,
@@ -3114,6 +4659,9 @@ impl Kept {
             world_x,
             world_z,
             base_y,
+            relief: r.scale,
+            hscale: r.scale,
+            vscale: r.scale,
         }
     }
 }
@@ -3277,6 +4825,7 @@ impl LandmarkPrescan {
             suppressed,
             models,
             levelled: d.levelled,
+            scale: args.scale,
             cut,
             base: None,
         };
@@ -3379,31 +4928,42 @@ fn door_ways(model: &Model) -> HashMap<(i32, i32), Vec<(i32, i32)>> {
 /// `place_beside` with no neighbour to keep.
 #[cfg(test)]
 fn place_one(editor: &mut WorldEditor, args: &Args, placement: &LandmarkPlacement) {
-    place_beside(editor, args, placement, None);
+    place_beside(editor, args, placement, None, None);
 }
 
 fn place_beside(
     editor: &mut WorldEditor,
     args: &Args,
     placement: &LandmarkPlacement,
+    model: Option<&Model>,
     kept: Option<&HashSet<(i32, i32)>>,
 ) {
     let landmark = placement.landmark;
-    let model = match Model::load(landmark) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!(
-                "{} {} model failed to load: {e}",
-                "Warning:".yellow().bold(),
-                landmark.name
-            );
-            return;
-        }
+    let built;
+    let model = match model {
+        Some(m) => m,
+        None => match Model::load(landmark) {
+            Ok(m) => {
+                built = m;
+                &built
+            }
+            Err(e) => {
+                eprintln!(
+                    "{} {} model failed to load: {e}",
+                    "Warning:".yellow().bold(),
+                    landmark.name
+                );
+                return;
+            }
+        },
     };
 
     let base_y = placement
         .base_y
         .unwrap_or_else(|| base_ground_y(editor, args, placement));
+    let placement_vscale = placement.vscale;
+    let fitted = fit_height(placement, model, base_y);
+    let placement = &fitted;
     let rotate_props: fn(&Value, u8) -> Value = match landmark.model {
         Source::Drawing { .. } => rotate_drawing_props,
         _ => rotate_props,
@@ -3437,7 +4997,7 @@ fn place_beside(
         .map(|b| sources_only && is_flowing_water(b))
         .collect();
     // A model layer covers `scale` world layers, so nothing gaps at scale > 1.
-    let layer = |dy: i32| base_y + (dy as f64 * args.scale).round() as i32;
+    let layer = |dy: i32| base_y + (dy as f64 * placement.vscale).round() as i32;
     // Columns reaching the ground layer carry load; roof spans do not. A drawing is a whole
     // building, so what starts above its ground layer hangs: an awning gets no stilts.
     let bury_below = match landmark.model {
@@ -3454,10 +5014,27 @@ fn place_beside(
     min_z = min_z.max(world_min_z);
     max_z = max_z.min(world_max_z);
 
+    if matches!(landmark.model, Source::Terrain(_)) {
+        place_terrain(
+            editor,
+            args,
+            placement,
+            model,
+            &palette,
+            base_y,
+            (min_x, max_x, min_z, max_z),
+        );
+        return;
+    }
+
+    let mut wrote: HashSet<Cell> = HashSet::new();
     if let Some((parts, part_count)) = &model.parts {
         let bounds = (min_x, max_x, min_z, max_z);
         let parts = (parts.as_slice(), *part_count);
-        stand_on_terrain(editor, args, placement, &model, parts, &palette, bounds);
+        stand_on_terrain(
+            editor, args, placement, model, parts, &palette, bounds, &mut wrote,
+        );
+        report_cleanup(landmark, clean_floating(editor, bounds, &wrote));
         return;
     }
 
@@ -3469,32 +5046,59 @@ fn place_beside(
     // dug-in model would smear its buried courses across bedrock. Skip them.
     let world_floor = crate::world_editor::min_y() + 1;
     let mut placed = 0usize;
+    let pier_feet = is_bridge_model(landmark.name);
     // Below full scale a world column merges several model columns; walls win over what's behind.
-    let outside = (args.scale < 1.0).then(|| model.outside()).flatten();
+    let outside = (placement.hscale < 1.0).then(|| model.outside()).flatten();
     let lay = |columns: &[Column]| {
         let (low, layers) = layers_with_doors(
             columns,
             landmark.ground_y,
-            args.scale,
+            placement.vscale,
             &palette,
             outside.as_ref(),
         );
         (base_y + low, layers)
     };
 
+    // An own model's outer steps that end under the ground here stay under it: no trench is dug.
+    let buried = match landmark.model {
+        Source::Drawing { own: true, .. } => own::buried_edge(
+            (min_x, max_x, min_z, max_z),
+            &|x, z| {
+                let spots = model_spots(placement, args, x, z);
+                let tops = spots
+                    .iter()
+                    .filter_map(|&(x, z)| Some(model.column(x, z)?.last()?.1));
+                tops.max()
+                    .map(|top| layer(i32::from(top) - landmark.ground_y))
+            },
+            &|x, z| editor.get_ground_level(x, z),
+        ),
+        _ => HashSet::new(),
+    };
     let ways = match kept {
-        Some(k) if !k.is_empty() => door_ways(&model),
+        Some(k) if !k.is_empty() => door_ways(model),
         _ => HashMap::new(),
     };
 
     // Sampling the destination grid keeps it hole-free at any rotation or scale.
     for wz in min_z..=max_z {
         for wx in min_x..=max_x {
+            if buried.contains(&(wx, wz)) {
+                continue;
+            }
             let spots = model_spots(placement, args, wx, wz);
-            let own: Vec<Column> = spots
+            let mut own: Vec<Column> = spots
                 .iter()
                 .filter_map(|&(x, z)| model.column(x, z))
                 .collect();
+            if matches!(landmark.model, Source::Drawing { own: true, .. }) {
+                // The last one wins, so a pitch keeps its lines whole.
+                own.sort_by_key(|c| {
+                    let top = palette[c[c.len() - 1].3 as usize].block;
+                    !["grass_block", "moss_block", "green_concrete_powder"].contains(&top.name())
+                });
+            }
             let shared: Vec<Column> = spots
                 .iter()
                 .filter_map(|&(x, z)| model.shared_column(x, z))
@@ -3582,14 +5186,13 @@ fn place_beside(
                     else {
                         continue;
                     };
-                    editor.set_block_with_properties_absolute(
-                        palette[slot as usize].clone(),
-                        wx,
-                        y,
-                        wz,
-                        None,
-                        Some(&[]),
-                    );
+                    let Some(block) =
+                        editor.prop_block(palette[slot as usize].clone(), (wx, y, wz), true)
+                    else {
+                        continue;
+                    };
+                    wrote.insert((wx, y, wz));
+                    editor.set_block_with_properties_absolute(block, wx, y, wz, None, Some(&[]));
                     placed += 1;
                 }
             }
@@ -3618,8 +5221,14 @@ fn place_beside(
                         None => editor.get_block_absolute(wx, y, wz).is_none(),
                     };
                     if free {
+                        let Some(block) =
+                            editor.prop_block(palette[slot as usize].clone(), (wx, y, wz), true)
+                        else {
+                            continue;
+                        };
+                        wrote.insert((wx, y, wz));
                         editor.set_block_with_properties_absolute(
-                            palette[slot as usize].clone(),
+                            block,
                             wx,
                             y,
                             wz,
@@ -3631,6 +5240,17 @@ fn place_beside(
                 }
                 if shared.iter().any(|c| i32::from(c[0].1) <= bury_below) {
                     bearing = Some(bearing.map_or(bottom, |b| b.min(bottom)));
+                }
+            }
+
+            // A bridge's foot in water is a pier: the carve takes it on down to the bed.
+            if let Some(bottom) = bearing.filter(|_| pier_feet && editor.is_mapped_water(wx, wz)) {
+                if let Some(block) = editor.get_block_absolute(wx, bottom, wz) {
+                    if block != AIR && block != WATER {
+                        editor.register_support_column(wx, wz, block);
+                        // The water is mostly carved before the landmark is stamped.
+                        crate::water_depth::pierce_column(editor, wx, wz, block);
+                    }
                 }
             }
 
@@ -3647,15 +5267,231 @@ fn place_beside(
         }
     }
 
+    if FREE_FRONTS.contains(&landmark.qid) {
+        clear_trees_before(editor, &wrote);
+    }
+
+    // A drawing is somebody else's building: its floating blocks are drawn, and the cleanup
+    // would take blocks that belong to others around it.
+    if !matches!(landmark.model, Source::Drawing { own: false, .. }) {
+        report_cleanup(
+            landmark,
+            clean_floating(editor, (min_x, max_x, min_z, max_z), &wrote),
+        );
+        report_cleanup(
+            landmark,
+            clean_floating_leaves(editor, (min_x, max_x, min_z, max_z)),
+        );
+    }
+
     if placed > 0 {
+        let note = if fitted.vscale < placement_vscale {
+            format!(
+                ", at {:.2} of full size to fit the build height",
+                fitted.vscale / placement_vscale
+            )
+        } else {
+            String::new()
+        };
         let credits = match landmark.model {
             Source::Drawing { credits, .. } => credits,
             _ => "",
         };
+        // Where to look for it: the anchor on its ground layer.
+        let note = match landmark.model {
+            Source::Drawing { own: true, .. } => {
+                format!(
+                    "{note}, at {} {base_y} {}",
+                    placement.world_x, placement.world_z
+                )
+            }
+            _ => note,
+        };
         println!(
-            "  Placed {} ({} blocks){credits}",
+            "  Placed {} ({} blocks{note}){credits}",
             landmark.name.bright_white().bold(),
             placed
+        );
+    }
+}
+
+fn report_cleanup(landmark: &Landmark, removed: usize) {
+    if removed > 0 {
+        println!(
+            "  Removed {removed} leftover floating blocks around {}",
+            landmark.name
+        );
+    }
+}
+
+/// Metres from a terrain model's edge over which its vertical scale eases from the terrain's
+/// blocks per metre to full size. The Rushmore carving lies 17 m or more inside the edge, so its
+/// faces keep 97 % or more of their height.
+const TERRAIN_EASE_M: f64 = 20.0;
+
+/// World layers per model layer at `edge` metres in from a terrain model's rim: `rim` at the
+/// rim itself, `core` from `TERRAIN_EASE_M` in, smoothly between.
+fn terrain_k(core: f64, rim: f64, edge: f64) -> f64 {
+    let t = (edge / TERRAIN_EASE_M).clamp(0.0, 1.0);
+    rim + (core - rim) * t * t * (3.0 - 2.0 * t)
+}
+
+/// Distance in cells from each occupied cell to the nearest empty one (outside the grid counts as
+/// empty), by a 3-4 chamfer; empty cells are 0.
+fn edge_distance(occupied: &[bool], span_x: usize, span_z: usize) -> Vec<f32> {
+    const INF: u32 = u32::MAX / 2;
+    let mut d: Vec<u32> = occupied.iter().map(|&o| if o { INF } else { 0 }).collect();
+    let at = |d: &[u32], x: isize, z: isize| -> u32 {
+        if x < 0 || z < 0 || x >= span_x as isize || z >= span_z as isize {
+            0
+        } else {
+            d[x as usize + z as usize * span_x]
+        }
+    };
+    for z in 0..span_z as isize {
+        for x in 0..span_x as isize {
+            let i = x as usize + z as usize * span_x;
+            if d[i] != 0 {
+                d[i] = d[i]
+                    .min(at(&d, x - 1, z) + 3)
+                    .min(at(&d, x, z - 1) + 3)
+                    .min(at(&d, x - 1, z - 1) + 4)
+                    .min(at(&d, x + 1, z - 1) + 4);
+            }
+        }
+    }
+    for z in (0..span_z as isize).rev() {
+        for x in (0..span_x as isize).rev() {
+            let i = x as usize + z as usize * span_x;
+            if d[i] != 0 {
+                d[i] = d[i]
+                    .min(at(&d, x + 1, z) + 3)
+                    .min(at(&d, x, z + 1) + 3)
+                    .min(at(&d, x + 1, z + 1) + 4)
+                    .min(at(&d, x - 1, z + 1) + 4);
+            }
+        }
+    }
+    d.into_iter().map(|v| v as f32 / 3.0).collect()
+}
+
+/// Places a terrain model: the ground under its footprint is replaced by the rock, which stands
+/// at full height (`vscale` layers per metre) around the carving and eases to the terrain's own
+/// `relief` at its rim, so the faces keep their proportions and the mountain meets the
+/// compressed terrain beside it. The whole model is then lifted or sunk to the median gap over
+/// its rim, since the lidar and the elevation tiles never agree to the metre.
+fn place_terrain(
+    editor: &mut WorldEditor,
+    args: &Args,
+    placement: &LandmarkPlacement,
+    model: &Model,
+    palette: &[BlockWithProperties],
+    base_y: i32,
+    (min_x, max_x, min_z, max_z): (i32, i32, i32, i32),
+) {
+    let landmark = placement.landmark;
+    let Some(rim) = model.rim.as_deref() else {
+        return;
+    };
+    let (core, edge) = (placement.vscale, placement.relief);
+    // The model column a world column shows, its centre cell last, and the layers per metre there.
+    let k_at = |cells: &[(i32, i32)]| {
+        let &(x, z) = cells.last()?;
+        Some(terrain_k(core, edge, f64::from(rim[model.slot(x, z)?])))
+    };
+    // World layer span of model layer `my` over ground-layer base `base` at scale `k`.
+    let span = |base: i32, my: i32, k: f64| {
+        let dy = my - landmark.ground_y;
+        let y0 = base + (f64::from(dy) * k).round() as i32;
+        (
+            y0,
+            (base + (f64::from(dy + 1) * k).round() as i32).max(y0 + 1),
+        )
+    };
+
+    // Seam: the median gap between the ground and the rock's top over the outermost columns.
+    let mut gaps: Vec<i32> = Vec::new();
+    for wz in min_z..=max_z {
+        for wx in min_x..=max_x {
+            let cells = covered_cells(placement, args, wx, wz);
+            let Some(&(cx, cz)) = cells.last() else {
+                continue;
+            };
+            let Some(column) = model.column(cx, cz) else {
+                continue;
+            };
+            let Some(slot) = model.slot(cx, cz) else {
+                continue;
+            };
+            if rim[slot] > 3.0 {
+                continue;
+            }
+            let k = k_at(&cells).unwrap_or(edge);
+            let top = span(base_y, i32::from(column[column.len() - 1].1), k).1 - 1;
+            gaps.push(editor.get_ground_level(wx, wz) - top);
+        }
+    }
+    gaps.sort_unstable();
+    let seam = gaps
+        .get(gaps.len() / 2)
+        .copied()
+        .unwrap_or(0)
+        .clamp(-30, 30);
+    let base_y = base_y + seam;
+
+    let height = model.max_y - landmark.ground_y + 1;
+    let clear_top = base_y + (f64::from(height) * core.max(edge)).ceil() as i32;
+    let world_floor = crate::world_editor::min_y() + 1;
+    let mut placed = 0usize;
+    for wz in min_z..=max_z {
+        for wx in min_x..=max_x {
+            let cells = covered_cells(placement, args, wx, wz);
+            let Some(k) = k_at(&cells) else { continue };
+            let columns: Vec<&[(i16, i16, i16, u8)]> = cells
+                .iter()
+                .filter_map(|&(x, z)| model.column(x, z))
+                .collect();
+            if columns.is_empty() {
+                continue;
+            }
+            let low = columns.iter().map(|c| i32::from(c[0].1)).min().unwrap_or(0);
+            let bottom = span(base_y, low, k).0;
+            let terrain = editor.get_ground_level(wx, wz);
+            // The rock replaces everything from its foot up: terrain above it goes too.
+            for y in bottom.min(terrain + 1).max(world_floor)..clear_top {
+                if editor.get_block_absolute(wx, y, wz).is_some() {
+                    editor.set_block_absolute(AIR, wx, y, wz, None, Some(&[]));
+                }
+            }
+            let floor = (bottom - MAX_FOUNDATION_DEPTH).max(world_floor);
+            let mut y = bottom - 1;
+            while y >= floor && editor.get_block_absolute(wx, y, wz).is_none() {
+                editor.set_block_absolute(STONE, wx, y, wz, None, Some(&[]));
+                y -= 1;
+            }
+            for &(_, my, _, slot) in columns.iter().flat_map(|c| c.iter()) {
+                let (y0, y1) = span(base_y, i32::from(my), k);
+                for y in y0.max(world_floor)..y1 {
+                    let Some(block) =
+                        editor.prop_block(palette[slot as usize].clone(), (wx, y, wz), true)
+                    else {
+                        continue;
+                    };
+                    editor.set_block_with_properties_absolute(block, wx, y, wz, None, Some(&[]));
+                    placed += 1;
+                }
+            }
+        }
+    }
+
+    if placed > 0 {
+        println!(
+            "  Placed {} ({} blocks, {:.2} layers per metre at the faces easing to {:.2} at the rim, seam {:+})",
+            landmark.name.bright_white().bold(),
+            placed,
+            core,
+            edge,
+            seam
         );
     }
 }
@@ -3672,6 +5508,12 @@ fn is_flowing_water(block: &BlockWithProperties) -> bool {
 
 /// The ground offset in blocks, scaled like the model's layers.
 fn scaled_offset(landmark: &Landmark, args: &Args) -> i32 {
+    // A dug-in deck shrunk by `vscale` still meets the ground: the layer over it stays one.
+    if let Some(v) = crate::mini_earth::fit(landmark.qid).vscale {
+        if landmark.ground_offset < 0 {
+            return (f64::from(landmark.ground_offset + 1) * v * args.scale).round() as i32 - 1;
+        }
+    }
     (f64::from(landmark.ground_offset) * args.scale).round() as i32
 }
 
@@ -3806,6 +5648,7 @@ pub(crate) fn sturdy_name(name: &str) -> bool {
 /// Places a model on terrain: draped columns on their own ground, each part on the highest
 /// ground under it with its footings carried down. Nothing is dug out, and the footprint is
 /// cleared to the model's full height as for other landmarks.
+#[allow(clippy::too_many_arguments)]
 fn stand_on_terrain(
     editor: &mut WorldEditor,
     args: &Args,
@@ -3814,6 +5657,7 @@ fn stand_on_terrain(
     (parts, part_count): (&[u32], usize),
     palette: &[BlockWithProperties],
     (min_x, max_x, min_z, max_z): (i32, i32, i32, i32),
+    wrote: &mut HashSet<Cell>,
 ) {
     let landmark = placement.landmark;
     let columns_at = |wx: i32, wz: i32| covering_columns(model, parts, placement, args, wx, wz);
@@ -3855,10 +5699,10 @@ fn stand_on_terrain(
             };
             let base = ground + 1 + scaled_offset(landmark, args);
             let (low, layers) =
-                layers_with_doors(&columns, landmark.ground_y, args.scale, palette, None);
+                layers_with_doors(&columns, landmark.ground_y, placement.vscale, palette, None);
             let bottom = base + low;
             let top = bottom + layers.len() as i32;
-            let clear_top = top.max(base + (f64::from(height) * args.scale).round() as i32);
+            let clear_top = top.max(base + (f64::from(height) * placement.vscale).round() as i32);
             for y in (terrain + 1).max(world_floor)..=clear_top {
                 if editor.get_block_absolute(wx, y, wz).is_some() {
                     editor.set_block_absolute(AIR, wx, y, wz, None, Some(&[]));
@@ -3873,14 +5717,12 @@ fn stand_on_terrain(
                 let Some(slot) = slot.filter(|_| y >= world_floor) else {
                     continue;
                 };
-                editor.set_block_with_properties_absolute(
-                    palette[slot as usize].clone(),
-                    wx,
-                    y,
-                    wz,
-                    None,
-                    Some(&[]),
-                );
+                let block = palette[slot as usize].clone();
+                let Some(block) = editor.prop_block(block, (wx, y, wz), true) else {
+                    continue;
+                };
+                editor.set_block_with_properties_absolute(block, wx, y, wz, None, Some(&[]));
+                wrote.insert((wx, y, wz));
                 placed += 1;
             }
         }
@@ -3898,6 +5740,33 @@ fn stand_on_terrain(
 /// A model column: its voxels from the lowest up.
 type Column<'m> = &'m [(i16, i16, i16, u8)];
 
+/// Model cells a world column shows: below one block per model block, every cell whose middle
+/// falls in it, so thin members (lattice, railings, cables) survive the shrink; the cell under
+/// the column's middle comes last, so it wins where they disagree.
+fn covered_cells(placement: &LandmarkPlacement, args: &Args, wx: i32, wz: i32) -> Vec<(i32, i32)> {
+    let (mx, mz) = to_model_xz(placement, args, wx as f64 + 0.5, wz as f64 + 0.5);
+    let centre = (mx.floor() as i32, mz.floor() as i32);
+    if placement.hscale >= 1.0 {
+        return vec![centre];
+    }
+    let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+        .map(|(dx, dz)| to_model_xz(placement, args, wx as f64 + dx, wz as f64 + dz));
+    let lo = |pick: fn(&(f64, f64)) -> f64| corners.iter().map(pick).fold(f64::INFINITY, f64::min);
+    let hi =
+        |pick: fn(&(f64, f64)) -> f64| corners.iter().map(pick).fold(f64::NEG_INFINITY, f64::max);
+    let mut cells = Vec::new();
+    for z in lo(|c| c.1).floor() as i32..=hi(|c| c.1).ceil() as i32 {
+        for x in lo(|c| c.0).floor() as i32..=hi(|c| c.0).ceil() as i32 {
+            let (cx, cz) = to_world_xz(placement, args, x as f64 + 0.5, z as f64 + 0.5);
+            if (x, z) != centre && (cx.floor() as i32, cz.floor() as i32) == (wx, wz) {
+                cells.push((x, z));
+            }
+        }
+    }
+    cells.push(centre);
+    cells
+}
+
 /// The model columns a world column shows: the one under its middle, or below full scale all
 /// those whose middle falls in it.
 fn model_spots(placement: &LandmarkPlacement, args: &Args, wx: i32, wz: i32) -> Vec<(i32, i32)> {
@@ -3906,7 +5775,7 @@ fn model_spots(placement: &LandmarkPlacement, args: &Args, wx: i32, wz: i32) -> 
     }
     let (mx, mz) = to_model_xz(placement, args, wx as f64 + 0.5, wz as f64 + 0.5);
     let centre = vec![(mx.floor() as i32, mz.floor() as i32)];
-    if args.scale >= 1.0 {
+    if placement.hscale >= 1.0 {
         return centre;
     }
     let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
@@ -4102,10 +5971,14 @@ fn ground_samples<'a>(
     const SAMPLES: i32 = 16;
     let landmark = placement.landmark;
     let ring = landmark.ground_ring_m.max(0.0);
-    let (half_x, half_z) = (
-        landmark.suppress_half_x + ring,
-        landmark.suppress_half_z + ring,
-    );
+    let (base_x, base_z) = BASE_SAMPLE_HALF
+        .iter()
+        .find(|(q, ..)| *q == landmark.qid)
+        .map_or(
+            (landmark.suppress_half_x, landmark.suppress_half_z),
+            |&(_, x, z)| (x, z),
+        );
+    let (half_x, half_z) = (base_x + ring, base_z + ring);
     // A drawing stands on the ground under its own footing.
     let (footing, grid) = match landmark.model {
         Source::Drawing { run, .. } => (run.footing.as_slice(), 0),
@@ -4136,6 +6009,12 @@ const MAX_FOUNDATION_DEPTH: i32 = 64;
 
 /// Median terrain over the replaced area plus the offset, so a slope cannot drag
 /// the build. Only the ground layer is held above bedrock; buried courses drop.
+/// Half extents (model metres around the anchor) of the box whose median ground sets the base, for
+/// landmarks whose suppress box reaches over water.
+const BASE_SAMPLE_HALF: &[(&str, f64, f64)] = &[
+    ("Q45178", 40.0, 60.0), // Sydney Opera House: the podium on Bennelong Point
+];
+
 fn base_ground_y(editor: &WorldEditor, args: &Args, placement: &LandmarkPlacement) -> i32 {
     let levels = ground_samples(placement, args)
         .map(|(x, z)| editor.get_ground_level(x, z))
@@ -4175,6 +6054,125 @@ mod tests {
     const TOWER: &str = "Q599148";
     const SWIM_HALL: &str = "Q3882013";
     const EVENT_HALL: &str = "Q48849";
+
+    /// Writes every landmark model (or those named in LANDMARK_DUMP_ONLY, comma list of QIDs)
+    /// to LANDMARK_DUMP_DIR as `<qid>.txt`: palette lines `P name[k=v,...]`, voxel lines `x y z slot`.
+    #[test]
+    #[ignore]
+    fn dump_landmark_models() {
+        let dir = std::env::var("LANDMARK_DUMP_DIR").unwrap_or_else(|_| "landmark-dump".into());
+        let only = std::env::var("LANDMARK_DUMP_ONLY").unwrap_or_default();
+        std::fs::create_dir_all(&dir).unwrap();
+        for l in LANDMARKS {
+            if !only.is_empty() && !only.split(',').any(|q| q == l.qid) {
+                continue;
+            }
+            let m = Model::load(l).unwrap();
+            let mut out = format!(
+                "# {} | {} | ground_y {} | lat {} | lon {} | anchor {} {} | suppress {} {} | osm_ids {:?}\n",
+                l.name, l.qid, l.ground_y, l.lat, l.lon, l.anchor_x, l.anchor_z, l.suppress_half_x, l.suppress_half_z, l.osm_ids
+            );
+            for b in &m.palette {
+                let mut name = format!("{}:{}", b.block.namespace(), b.block.name());
+                if let Some(fastnbt::Value::Compound(c)) = b.properties.as_deref() {
+                    let mut kv: Vec<String> = c
+                        .iter()
+                        .map(|(k, v)| match v {
+                            fastnbt::Value::String(s) => format!("{k}={s}"),
+                            other => format!("{k}={other:?}"),
+                        })
+                        .collect();
+                    kv.sort();
+                    name += &format!("[{}]", kv.join(","));
+                }
+                out += &format!("P {name}\n");
+            }
+            for v in &m.voxels {
+                out += &format!("{} {} {} {}\n", v.0, v.1, v.2, v.3);
+            }
+            std::fs::write(format!("{dir}/{}.txt", l.qid), out).unwrap();
+        }
+    }
+
+    /// Every std map and set has an order of its own, in one process too, so a model that writes
+    /// blocks while it walks one differs here from itself.
+    #[test]
+    fn every_landmark_is_built_the_same_twice() {
+        let built = |l: &Landmark| -> Vec<(i16, i16, i16, String)> {
+            let m = Model::load(l).unwrap();
+            let state = |b: &BlockWithProperties| {
+                let mut kv: Vec<String> = match b.properties.as_deref() {
+                    Some(fastnbt::Value::Compound(c)) => {
+                        c.iter().map(|(k, v)| format!("{k}={v:?}")).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                kv.sort();
+                format!("{}{kv:?}", b.block.name())
+            };
+            let names: Vec<String> = m.palette.iter().map(state).collect();
+            let voxels = m.voxels.iter();
+            voxels
+                .map(|v| (v.0, v.1, v.2, names[usize::from(v.3)].clone()))
+                .collect()
+        };
+        let differ: Vec<&str> = LANDMARKS
+            .par_iter()
+            .filter(|l| built(l) != built(l))
+            .map(|l| l.name)
+            .collect();
+        assert!(differ.is_empty(), "built two ways: {differ:?}");
+    }
+
+    /// Prints who stands where; run with --nocapture for the list.
+    #[test]
+    fn every_chosen_landmark_is_placed_where_it_stands() {
+        use clap::Parser;
+        let same = |a: &Landmark, b: &Landmark| {
+            (a.name, a.reach_m, a.height) == (b.name, b.reach_m, b.height)
+        };
+        for l in LANDMARKS.iter().chain(UPSTREAM) {
+            let on = active().any(|a| same(a, l)) && l.fits(0.0) && l.qid != "Q61210";
+            let (a, o) = (l.lat, l.lon);
+            let area = format!(
+                "--bbox={},{},{},{}",
+                a - 0.001,
+                o - 0.001,
+                a + 0.001,
+                o + 0.001
+            );
+            let args = Args::parse_from(["arnis", "--output-dir", ".", &area]);
+            let llbbox = args.bbox.unwrap();
+            let (_, xz) = crate::projection::ProjectionSpec::from_args(&args)
+                .transformer(&llbbox)
+                .unwrap();
+            let got = prescan(&[], &xz, llbbox, &args, Some(1.0), None);
+            let placed = got.placements.iter().any(|p| same(p.landmark, l));
+            println!("LM\t{}\t{}\t{a}\t{o}\t{placed}", l.qid, l.name);
+            assert_eq!(placed, on, "{}", l.name);
+        }
+    }
+
+    #[test]
+    fn theirs_stand_for_ours_only_where_named() {
+        let none: [String; 0] = [];
+        let count = |plain: &[String], on: &[String], q: &str| {
+            let found: Vec<_> = chosen(plain, on).filter(|l| l.qid == q).collect();
+            (
+                found.len(),
+                found.first().map(|l| matches!(l.model, Source::Schem(_))),
+            )
+        };
+        let q = |q: &str| [q.to_string()];
+        // No model of his in the code: ours goes where it is named, and stands where not.
+        assert_eq!(count(&none, &none, "Q2981"), (1, Some(false)));
+        assert_eq!(count(&q("Q2981"), &none, "Q2981"), (0, None));
+        // His is a schematic in the code: it stands for ours, unless ours is switched on.
+        assert_eq!(count(&none, &none, "Q64436"), (1, Some(true)));
+        assert_eq!(count(&none, &q("Q64436"), "Q64436"), (1, Some(false)));
+        // His is a building entry, which is not pinned: ours stands.
+        assert_eq!(count(&none, &none, "Q183536"), (1, Some(false)));
+    }
 
     #[test]
     fn a_landmark_in_the_data_counts_as_tall_as_its_model() {
@@ -4272,6 +6270,159 @@ mod tests {
     }
 
     #[test]
+    fn terrain_model_loads_with_its_height_and_a_rim() {
+        let l = landmark("Q83497");
+        assert!(matches!(l.model, Source::Terrain(_)));
+        let model = Model::load(l).expect("Mount Rushmore parses");
+        assert_eq!(l.height, model.max_y + 1 - l.ground_y);
+        assert_eq!(l.height, 85);
+        let rim = model.rim.as_ref().expect("a terrain model has a rim");
+        let inside = rim.iter().cloned().fold(0.0f32, f32::max);
+        assert!(inside >= 30.0, "deepest column is only {inside} cells in");
+        // The anchor (the middle of the footprint) is well inside the rock.
+        let slot = model.slot(l.anchor_x as i32, l.anchor_z as i32).unwrap();
+        assert!(rim[slot] >= TERRAIN_EASE_M as f32, "{}", rim[slot]);
+        // Other models carry none.
+        assert!(Model::load(landmark("Q5317")).unwrap().rim.is_none());
+    }
+
+    #[test]
+    fn terrain_scale_eases_from_the_terrain_to_full_size() {
+        let (core, rim) = (1.0, 0.4255);
+        assert!((terrain_k(core, rim, 0.0) - rim).abs() < 1e-9);
+        assert!((terrain_k(core, rim, TERRAIN_EASE_M) - core).abs() < 1e-9);
+        assert!((terrain_k(core, rim, 500.0) - core).abs() < 1e-9);
+        assert!(terrain_k(core, rim, 17.0) > 0.95);
+        let mut last = 0.0;
+        for d in 0..=20 {
+            let k = terrain_k(core, rim, f64::from(d));
+            assert!(k >= last);
+            last = k;
+        }
+    }
+
+    #[test]
+    fn edge_distance_counts_cells_in_from_the_empty_ones() {
+        let (sx, sz) = (7, 5);
+        let occupied: Vec<bool> = (0..sx * sz)
+            .map(|i| (1..6).contains(&(i % sx)) && (1..4).contains(&(i / sx)))
+            .collect();
+        let d = edge_distance(&occupied, sx, sz);
+        assert_eq!(d[0], 0.0);
+        assert_eq!(d[1 + sx], 1.0);
+        assert_eq!(d[3 + 2 * sx], 2.0);
+    }
+
+    #[test]
+    fn the_wave_three_models_replace_their_stl_twins() {
+        // The prescan claims every element with the landmark's QID or listed id, and the Wikidata
+        // pipeline skips what is already claimed, so the CC BY Space Needle STL never also places.
+        assert!(landmark("Q5317").osm_ids.contains(&("way", 12_903_132)));
+        assert!(matches!(landmark("Q2027162").model, Source::Schem(_)));
+    }
+
+    #[test]
+    fn a_qid_on_a_park_does_not_claim_the_park() {
+        let tags = |kv: &[(&str, &str)]| -> std::collections::HashMap<String, String> {
+            kv.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert!(is_open_ground(&tags(&[
+            ("leisure", "park"),
+            ("wikidata", "Q131330")
+        ])));
+        assert!(is_open_ground(&tags(&[("leisure", "garden")])));
+        assert!(!is_open_ground(&tags(&[
+            ("building", "palace"),
+            ("leisure", "park")
+        ])));
+        assert!(!is_open_ground(&tags(&[("wikidata", "Q5317")])));
+    }
+
+    #[test]
+    fn plain_qids_take_a_landmark_off_our_model() {
+        let ids = |plain: &[&str]| -> Vec<(&'static str, bool)> {
+            let plain: Vec<String> = plain.iter().map(|q| q.to_string()).collect();
+            chosen(&plain, &[])
+                .filter(|l| matches!(l.qid, "Q9141" | "Q64436" | "Q164150" | "Q37200"))
+                .map(|l| (l.qid, matches!(l.model, Source::Schem(_))))
+                .collect()
+        };
+        // Times Square is off until named in ARNIS_LANDMARK_ON.
+        assert_eq!(chosen(&[], &[]).filter(|l| l.qid == "Q1139633").count(), 0);
+        assert_eq!(
+            chosen(&[], &["Q1139633".to_string()])
+                .filter(|l| l.qid == "Q1139633")
+                .count(),
+            1
+        );
+        // Default: the Taj Mahal and the Arc de Triomphe are upstream's schematics; the Palace
+        // (whose v3.6.0 look is an online building entry, off here) and Giza (no pins here) ours.
+        let mut def = ids(&[]);
+        def.sort();
+        assert_eq!(
+            def,
+            [
+                ("Q164150", false),
+                ("Q37200", false),
+                ("Q64436", true),
+                ("Q9141", true)
+            ]
+        );
+        // ARNIS_LANDMARK_ON gives the Taj Mahal back to our model.
+        let on: Vec<String> = ["Q9141"].map(String::from).to_vec();
+        let ours: Vec<_> = chosen(&[], &on).filter(|l| l.qid == "Q9141").collect();
+        assert_eq!(ours.len(), 1);
+        assert!(ours.iter().all(|l| !matches!(l.model, Source::Schem(_))));
+        // Named plain too: upstream's schematic where there is one, else none.
+        let mut plain = ids(&["Q9141", "Q64436", "Q164150", "Q37200"]);
+        plain.sort();
+        assert_eq!(plain, [("Q64436", true), ("Q9141", true)]);
+        // The upstream entries are sound models.
+        for l in UPSTREAM {
+            let model = Model::load(l).expect("upstream schematic parses");
+            assert_eq!(l.height, model.max_y + 1 - l.ground_y, "{}", l.name);
+            assert!(LANDMARKS.iter().any(|ours| ours.qid == l.qid));
+        }
+    }
+
+    #[test]
+    fn only_our_older_models_take_a_neighbour_by_its_outline() {
+        let by = |qid: &str| {
+            LANDMARKS
+                .iter()
+                .filter(|l| l.qid == qid)
+                .map(takes_by_outline)
+                .collect::<Vec<_>>()
+        };
+        // Upstream's wall-to-wall ones: Neues Rathaus, Hotel Chelsea.
+        assert_eq!(by("Q152979"), [false, false]);
+        assert!(by("Q11290").iter().all(|&b| !b));
+        // Ours: Rushmore (a schematic live had), the Palace of the Parliament (built in code).
+        assert_eq!(by("Q83497"), [true]);
+        assert_eq!(by("Q164150"), [true]);
+        // The audit's cases by name: the buildings beside Grand Central (MetLife, Graybar, Grand
+        // Hyatt), the Stock Exchange and the 9/11 memorial are upstream's wall-to-wall models.
+        for name in [
+            "Grand Central Terminal",
+            "New York Stock Exchange",
+            "9/11 Memorial North Pool",
+        ] {
+            let named: Vec<_> = LANDMARKS.iter().filter(|l| l.name == name).collect();
+            assert!(
+                !named.is_empty() && named.iter().all(|l| !takes_by_outline(l)),
+                "{name}"
+            );
+        }
+        // The row-house entries have no QID and no outline rule.
+        assert!(LANDMARKS
+            .iter()
+            .filter(|l| l.qid.is_empty() && matches!(l.model, Source::Schem(_)))
+            .all(|l| !takes_by_outline(l)));
+    }
+
+    #[test]
     fn landmark_identities_are_unique() {
         // A building drawn more than once has turns no world can fit two of.
         for (i, a) in LANDMARKS.iter().enumerate() {
@@ -4324,8 +6475,11 @@ mod tests {
             let model = Model::load(landmark).expect("parses");
             let bytes = model.voxels.len() * std::mem::size_of::<(i16, i16, i16, u8)>()
                 + model.columns.len() * std::mem::size_of::<(u32, u32)>();
+            // The Golden Gate is a 2.8 km model on a 5 degree tilt: its dense column table alone is
+            // 1.3 M columns, so it gets twice the room (it carries both approach viaducts).
+            let limit = if landmark.qid == "Q44440" { 16 } else { 8 };
             assert!(
-                bytes < 8 * 1024 * 1024,
+                bytes < limit * 1024 * 1024,
                 "{} model needs {bytes} bytes resident",
                 landmark.name
             );
@@ -4485,6 +6639,234 @@ mod tests {
         }
     }
 
+    fn way(id: u64, tags: &[(&str, &str)], pts: &[(i32, i32)]) -> ProcessedElement {
+        use crate::osm_parser::{ProcessedNode, ProcessedWay};
+        let node = |&(x, z): &(i32, i32)| ProcessedNode {
+            id: 0,
+            tags: Default::default(),
+            x,
+            z,
+        };
+        ProcessedElement::Way(ProcessedWay {
+            id,
+            nodes: pts.iter().map(node).collect(),
+            tags: tags
+                .iter()
+                .map(|&(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        })
+    }
+
+    #[test]
+    fn a_mini_earth_landmark_stands_where_the_list_puts_it() {
+        use clap::Parser;
+        let row = LANDMARKS
+            .iter()
+            .find(|l| !l.qid.is_empty() && !l.osm_ids.is_empty())
+            .unwrap();
+        let out = moved(LANDMARKS.iter(), |q| {
+            (q == row.qid).then_some((0.123, -0.456))
+        });
+        let first = out[0];
+        assert_eq!((first.lat, first.lon), (0.123, -0.456));
+        assert!(first.osm_ids.is_empty() && first.is_qid(row.qid));
+        assert!(out.iter().all(|l| l.qid == row.qid));
+        // The block of the list's position, one block a metre round it.
+        let llbbox = LLBBox::new(0.118, -0.461, 0.128, -0.451).unwrap();
+        let args = Args::parse_from(["arnis", "--output-dir", ".", "--file", "x.json"]);
+        let at = world_anchor(first.lat, first.lon, llbbox, &args).unwrap();
+        assert_eq!(world_anchor(0.123, -0.456, llbbox, &args), Some(at));
+        assert!((ground_scale(first, llbbox, &args, at) - 1.0).abs() < 0.01);
+    }
+
+    /// A 20 x 20 block footprint at 10..30, margin 2.
+    fn square_footprint() -> Footprint {
+        Footprint::from_cells((10..30).flat_map(|z| (10..30).map(move |x| (x, z))), 2)
+    }
+
+    fn suppressed_ids(elements: &[ProcessedElement]) -> Vec<u64> {
+        let fp = square_footprint();
+        elements
+            .iter()
+            .filter(|e| is_footprint_element(e) && overlaps_footprint(&fp, &|x, z| (x, z), e))
+            .map(|e| e.id())
+            .collect()
+    }
+
+    #[test]
+    fn building_relation_goes_with_its_taken_parts() {
+        use crate::osm_parser::{ProcessedMember, ProcessedMemberRole, ProcessedRelation};
+        let part = |id: u64| match way(
+            id,
+            &[("building:part", "yes")],
+            &[(0, 0), (1, 0), (1, 1), (0, 0)],
+        ) {
+            ProcessedElement::Way(w) => ProcessedMember {
+                role: ProcessedMemberRole::Outer,
+                way: std::sync::Arc::new(w),
+            },
+            _ => unreachable!(),
+        };
+        let rel = |id: u64, parts: &[u64]| {
+            ProcessedElement::Relation(ProcessedRelation {
+                id,
+                tags: [("type".to_string(), "building".to_string())]
+                    .into_iter()
+                    .collect(),
+                members: parts.iter().map(|&p| part(p)).collect(),
+            })
+        };
+        let elements = [rel(100, &[1, 2]), rel(101, &[7, 8])];
+        let mut out: HashSet<(&'static str, u64)> = [("way", 2)].into_iter().collect();
+        take_relations_of(&elements, &mut out);
+        assert!(out.contains(&("relation", 100)));
+        assert!(!out.contains(&("relation", 101)));
+    }
+
+    #[test]
+    fn suppression_takes_overlapping_wall_not_road_or_far_building() {
+        let elements = [
+            // Wall crossing the footprint's edge.
+            way(1, &[("barrier", "city_wall")], &[(0, 20), (12, 20)]),
+            // Small building wholly inside the footprint plus margin.
+            way(
+                2,
+                &[("building", "yes")],
+                &[(14, 14), (16, 14), (16, 16), (14, 16), (14, 14)],
+            ),
+            // A road through the footprint: never taken.
+            way(3, &[("highway", "residential")], &[(0, 20), (40, 20)]),
+            // A bridge, water and landuse over it: never taken.
+            way(4, &[("man_made", "bridge")], &[(0, 20), (40, 20)]),
+            way(
+                5,
+                &[("natural", "water")],
+                &[(5, 5), (35, 5), (35, 35), (5, 35), (5, 5)],
+            ),
+            // Building across the street, 6 blocks off the footprint.
+            way(
+                6,
+                &[("building", "yes")],
+                &[(36, 10), (44, 10), (44, 20), (36, 20), (36, 10)],
+            ),
+            // Wall within the margin only.
+            way(7, &[("barrier", "wall")], &[(8, 0), (8, 40)]),
+            // Wall outside the margin.
+            way(8, &[("barrier", "wall")], &[(6, 0), (6, 40)]),
+            // A large building outline that holds the footprint, no edge on it.
+            way(
+                9,
+                &[("building", "yes")],
+                &[(-50, -50), (80, -50), (80, 80), (-50, 80), (-50, -50)],
+            ),
+        ];
+        assert_eq!(suppressed_ids(&elements), vec![1, 2, 7, 9]);
+    }
+
+    #[test]
+    fn cleanup_removes_floating_cluster_and_keeps_grounded_one() {
+        let candidates: HashSet<Cell> = [
+            // Grounded: a column from y 1 up to 4 (ground is y <= 0), with a floating roof top.
+            (0, 1, 0),
+            (0, 2, 0),
+            (0, 3, 0),
+            (0, 4, 0),
+            // Floating blob, 3 cells, high above the ground.
+            (10, 8, 10),
+            (11, 8, 10),
+            (10, 9, 10),
+            // Floating blob touching the model cell (5, 7, 5).
+            (5, 8, 5),
+            (6, 8, 5),
+        ]
+        .into_iter()
+        .collect();
+        let anchored = |(x, y, z): Cell| {
+            let nbrs = [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 1, 0),
+                (0, -1, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ];
+            nbrs.iter().any(|&(dx, dy, dz)| {
+                let n = (x + dx, y + dy, z + dz);
+                n.1 <= 0 || n == (5, 7, 5)
+            })
+        };
+        let mut gone = floating_clusters(&candidates, &anchored, 100);
+        gone.sort();
+        assert_eq!(gone, vec![(10, 8, 10), (10, 9, 10), (11, 8, 10)]);
+        // A cluster over the size cap is a structure and stays.
+        assert!(floating_clusters(&candidates, &anchored, 2).is_empty());
+    }
+
+    // The dense pass on a world: a floating blob goes, a grounded column, a blob on a model cell
+    // and a blob on a tree stay.
+    #[test]
+    fn clean_floating_takes_only_what_floats() {
+        use crate::block_definitions::{BRICK, OAK_LEAVES};
+        let llbbox = LLBBox::new(40.7432, -73.9983, 40.7454, -73.9953).unwrap();
+        let bbox = XZBBox::rect_from_min_max(0, 0, 40, 40).unwrap();
+        let mut editor =
+            WorldEditor::new(std::path::PathBuf::from("/dev/null/unused"), &bbox, llbbox);
+        let base = editor.get_ground_level(20, 20);
+        let put = |e: &mut WorldEditor, x: i32, dy: i32, z: i32, b| {
+            e.set_block_absolute(b, x, base + dy, z, None, None)
+        };
+        for dy in 1..=3 {
+            put(&mut editor, 5, dy, 5, BRICK);
+        }
+        for (x, dy) in [(20, 8), (21, 8), (20, 9)] {
+            put(&mut editor, x, dy, 20, BRICK);
+        }
+        put(&mut editor, 30, 8, 30, BRICK);
+        put(&mut editor, 10, 8, 30, BRICK);
+        put(&mut editor, 10, 7, 30, OAK_LEAVES);
+        let model: HashSet<Cell> = [(30, base + 7, 30), (20, base + 12, 20)]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            clean_floating_within(&mut editor, (0, 40, 0, 40), &model, 4),
+            Some(3)
+        );
+        let at = |x: i32, dy: i32, z: i32| editor.get_block_absolute(x, base + dy, z);
+        assert_eq!(
+            (at(20, 8, 20), at(21, 8, 20), at(20, 9, 20)),
+            (None, None, None)
+        );
+        assert_eq!(
+            (at(5, 3, 5), at(30, 8, 30), at(10, 8, 30)),
+            (Some(BRICK), Some(BRICK), Some(BRICK))
+        );
+    }
+
+    #[test]
+    fn clean_floating_keeps_the_steps_of_an_indoor_stair() {
+        use crate::block_definitions::{BRICK, OAK_STAIRS};
+        let llbbox = LLBBox::new(40.7432, -73.9983, 40.7454, -73.9953).unwrap();
+        let bbox = XZBBox::rect_from_min_max(0, 0, 40, 40).unwrap();
+        let mut editor =
+            WorldEditor::new(std::path::PathBuf::from("/dev/null/unused"), &bbox, llbbox);
+        let base = editor.get_ground_level(20, 20);
+        for (x, dy, b) in [
+            (5, 1, BRICK),
+            (6, 2, OAK_STAIRS),
+            (7, 3, OAK_STAIRS),
+            (30, 5, OAK_STAIRS),
+        ] {
+            editor.set_block_absolute(b, x, base + dy, 5, None, None);
+        }
+        for (x, top) in [(6, 8), (7, 8)] {
+            (1..=top).for_each(|dy| editor.set_block_absolute(BRICK, x, base + dy, 6, None, None));
+            editor.set_block_absolute(BRICK, x, base + top, 5, None, None);
+        }
+        let ceiled =
+            |e: &WorldEditor, x: i32, dy: i32| is_indoor_step(e, OAK_STAIRS, (x, base + dy, 5));
+        assert!(ceiled(&editor, 6, 2) && ceiled(&editor, 7, 3) && !ceiled(&editor, 30, 5));
+    }
+
     fn world_turned(bbox: &str, rotation: f64) -> Args {
         use clap::Parser;
         Args::parse_from([
@@ -4518,6 +6900,9 @@ mod tests {
             world_x: 0,
             world_z: 0,
             base_y: None,
+            relief: args.scale,
+            hscale: args.scale,
+            vscale: args.scale,
         };
         let samples: Vec<(i32, i32)> = ground_samples(&placement, &args).collect();
         assert!(!samples.is_empty());
@@ -4536,6 +6921,9 @@ mod tests {
             world_x: 0,
             world_z: 0,
             base_y: None,
+            relief: args.scale,
+            hscale: args.scale,
+            vscale: args.scale,
         };
         assert_eq!(ground_samples(&placement, &args).count(), 17 * 17);
     }
@@ -4564,6 +6952,9 @@ mod tests {
                 world_x: 100,
                 world_z: -40,
                 base_y: None,
+                relief: 1.0,
+                hscale: 1.0,
+                vscale: 1.0,
             };
             let turn = l.turn.unwrap_or_default();
             for rotation in [turn, turn + 2.9, turn - 3.0] {
@@ -4772,6 +7163,9 @@ mod tests {
                     world_x,
                     world_z,
                     base_y: None,
+                    relief: args.scale,
+                    hscale: args.scale,
+                    vscale: args.scale,
                 };
                 let (wx, wz) =
                     to_world_xz(&placement, &args, f64::from(mx) + 0.5, f64::from(mz) + 0.5);
@@ -4812,7 +7206,7 @@ mod tests {
                 })
             };
             let elements = [way(264_650_642), way(1)];
-            prescan(&elements, &xz, ll, &args, None)
+            prescan(&elements, &xz, ll, &args, None, None)
         };
         let turns = |scan: &LandmarkPrescan| -> Vec<Option<f64>> {
             let placed = scan.placements.iter().filter(|p| p.landmark.qid == CHELSEA);
@@ -4860,7 +7254,7 @@ mod tests {
                 part(1, 48.137_76, 11.575_92),
                 part(2, 48.136_908_4, 11.575_483_4),
             ];
-            prescan(&elements, &xz, ll, &args, None)
+            prescan(&elements, &xz, ll, &args, None, None)
         };
         for (rotation, turn) in [(-18.4, -18.4), (-16.0, -18.4), (-21.0, -18.4), (2.5, 0.0)] {
             let near = scan(rotation);
@@ -4983,7 +7377,7 @@ mod tests {
                     }],
                 }),
             ];
-            let scan = prescan(&elements, &xz, ll, &args, None);
+            let scan = prescan(&elements, &xz, ll, &args, None, None);
             assert!(scan.suppressed().contains(&("way", 224_253_373)), "{scale}");
             assert!(
                 scan.suppressed().contains(&("relation", 147_095)),
@@ -5040,6 +7434,9 @@ mod tests {
                         world_x: 1030,
                         world_z: 1020,
                         base_y: None,
+                        relief: args.scale,
+                        hscale: args.scale,
+                        vscale: args.scale,
                     };
                     let regions = held_regions(&placement, &args, extent);
                     let held = |x: i32, z: i32| regions.contains(&(x >> 9, z >> 9));
@@ -5094,6 +7491,9 @@ mod tests {
                 world_x,
                 world_z,
                 base_y: None,
+                relief: args.scale,
+                hscale: args.scale,
+                vscale: args.scale,
             };
             let ground: HashSet<(i32, i32)> = model
                 .voxels
@@ -5144,6 +7544,9 @@ mod tests {
             world_x: 100,
             world_z: 100,
             base_y: None,
+            relief: args.scale,
+            hscale: args.scale,
+            vscale: args.scale,
         };
         let bbox = XZBBox::rect_from_min_max(0, 0, 200, 200).unwrap();
         let llbbox = LLBBox::new(40.7432, -73.9983, 40.7454, -73.9953).unwrap();
@@ -5232,6 +7635,9 @@ mod tests {
                 world_x: 0,
                 world_z: 0,
                 base_y: None,
+                relief: args.scale,
+                hscale: args.scale,
+                vscale: args.scale,
             };
             let mut editor =
                 WorldEditor::new(std::path::PathBuf::from("/dev/null/unused"), &bbox, llbbox);
@@ -5288,6 +7694,9 @@ mod tests {
                 world_x: 0,
                 world_z: 0,
                 base_y: None,
+                relief: args.scale,
+                hscale: args.scale,
+                vscale: args.scale,
             };
             let mut editor =
                 WorldEditor::new(std::path::PathBuf::from("/dev/null/unused"), &bbox, llbbox);
@@ -5380,6 +7789,9 @@ mod tests {
                 world_x: 0,
                 world_z: 0,
                 base_y: None,
+                relief: 1.0,
+                hscale: 1.0,
+                vscale: 1.0,
             };
             for scale in [1.0, 2.0] {
                 let args = Args::parse_from([
@@ -5480,6 +7892,9 @@ mod tests {
             landmark: l,
             world_x: 0,
             world_z: 0,
+            relief: args.scale,
+            hscale: args.scale,
+            vscale: args.scale,
             base_y: None,
         };
         let mut editor =

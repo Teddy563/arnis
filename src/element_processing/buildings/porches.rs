@@ -240,6 +240,14 @@ pub(super) fn pick(inp: &PorchInputs) -> Option<Porch> {
         M::Japan if !modern => (PorchKind::Engawa, if old { 0.5 } else { 0.15 }),
         _ => return None,
     };
+    fit(inp, kind, chance)
+}
+
+/// A porch of this kind for a share of the detached houses it fits on.
+pub(super) fn fit(inp: &PorchInputs, kind: PorchKind, chance: f64) -> Option<Porch> {
+    if !is_detached_house(inp) || inp.element.tags.contains_key("building:part") {
+        return None;
+    }
     let segs = &inp.facade.segments;
     let len_of = |edges: &[usize]| -> i32 {
         edges
@@ -388,7 +396,7 @@ fn porch_rows(
 /// Whether the porch takes a roof of its own at the ground-storey ceiling:
 /// a house with a storey over it, where the main eave is a storey too high.
 pub(super) fn own_roof(config: &BuildingConfig) -> bool {
-    config.building_height - config.grammar_anchor() >= 2 * config.floor_cycle
+    config.storeys() >= 2
 }
 
 /// The outer row of the porch, which the main roof keeps its second eave
@@ -425,6 +433,7 @@ pub(super) fn generate(
         PorchKind::Porch | PorchKind::Veranda => (SPRUCE_SLAB, BIRCH_FENCE),
         PorchKind::Engawa => (DARK_OAK_SLAB, DARK_OAK_FENCE),
     };
+    let (deck, fence) = regional::entrances::porch_timber(config).unwrap_or((deck, fence));
     let plinth = config.plinth;
     let rows = porch_rows(outline, porch, strip);
     if rows.iter().all(|(line, _)| line.is_empty()) {

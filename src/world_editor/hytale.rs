@@ -75,7 +75,7 @@ pub fn save_hytale_world(
     let tints = Tints {
         ground,
         origin: ground_origin,
-        center_lat: (at.min().lat() + at.max().lat()) * 0.5,
+        center_lat: crate::mini_earth::centre(at).0,
     };
     let regions = hytale_regions(world);
     let total = regions.len().max(1);

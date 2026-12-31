@@ -270,6 +270,11 @@ impl RoofMembrane {
         }
     }
 
+    /// The block most of the roof lies in.
+    pub(crate) fn base(&self) -> Block {
+        self.base
+    }
+
     pub(crate) fn block_at(&self, x: i32, z: i32) -> Block {
         if self.patch == self.base {
             return self.base;
@@ -287,6 +292,16 @@ impl RoofMembrane {
             Some(margin) if edge <= 1 => margin,
             _ => self.block_at(x, z),
         }
+    }
+
+    /// The same roof without patches or a lawn, and none near black: over a whole block
+    /// they read as blots and holes.
+    pub(crate) fn plain(self) -> Self {
+        Self::uniform(match self.base {
+            _ if self.is_green() => SMOOTH_STONE,
+            GRAY_CONCRETE | GRAY_WOOL | SMOOTH_BASALT => ANDESITE,
+            base => base,
+        })
     }
 
     /// Planted (extensive green roof): it carries little plant.
@@ -515,6 +530,7 @@ pub(crate) fn bottom_slab(slab: Block) -> BlockWithProperties {
 
 /// Integer hash of a seed and a cell (splitmix64 finaliser).
 pub(crate) fn hash2(seed: u64, a: i32, b: i32) -> u64 {
+    let seed = crate::deterministic_rng::seeded_v2(seed);
     let mut h = seed
         ^ u64::from(a as u32).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ u64::from(b as u32).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
@@ -546,7 +562,7 @@ pub(crate) struct RoofDeck {
     /// The largest distance from the edge of any cell.
     deepest: i32,
     /// Absolute Y of the roof surface; props stand on it.
-    surface_y: i32,
+    pub(crate) surface_y: i32,
 }
 
 impl RoofDeck {
@@ -565,6 +581,17 @@ impl RoofDeck {
         })
     }
 
+    /// Bounds of the roof, `[min_x, min_z, max_x, max_z]`.
+    pub(crate) fn bounds(&self) -> [i32; 4] {
+        let g = &self.grid;
+        [
+            g.min_x,
+            g.min_z,
+            g.min_x + g.width - 1,
+            g.min_z + g.height - 1,
+        ]
+    }
+
     fn index(&self, x: i32, z: i32) -> Option<usize> {
         let (lx, lz) = (x - self.grid.min_x, z - self.grid.min_z);
         (lx >= 0 && lz >= 0 && lx < self.grid.width && lz < self.grid.height)
@@ -576,7 +603,7 @@ impl RoofDeck {
         self.grid.get(x, z)
     }
 
-    fn is_taken(&self, x: i32, z: i32) -> bool {
+    pub(crate) fn is_taken(&self, x: i32, z: i32) -> bool {
         self.index(x, z).is_some_and(|i| self.taken[i])
     }
 
@@ -591,9 +618,23 @@ impl RoofDeck {
         }
     }
 
+    /// Holds single cells, such as those a tower's crown will stand on.
+    #[cfg(test)]
+    pub(crate) fn reserve_cells(&mut self, cells: impl IntoIterator<Item = (i32, i32)>) {
+        for (x, z) in cells {
+            self.reserve(x, z, 1, 1);
+        }
+    }
+
+    /// Roof cells nothing holds yet.
+    pub(crate) fn free_cells(&self) -> usize {
+        let on_roof = self.grid.dist.iter().zip(&self.taken);
+        on_roof.filter(|&(&d, &taken)| d >= 1 && !taken).count()
+    }
+
     /// The rectangle lies `min_edge` or more in from the edge, on free cells,
     /// with a free cell all round it so props never touch.
-    fn fits(&self, x0: i32, z0: i32, w: i32, d: i32, min_edge: i32) -> bool {
+    pub(crate) fn fits(&self, x0: i32, z0: i32, w: i32, d: i32, min_edge: i32) -> bool {
         for z in z0..z0 + d {
             for x in x0..x0 + w {
                 if self.edge(x, z) < min_edge {
@@ -613,7 +654,7 @@ impl RoofDeck {
 
     /// Origin of the free `w`×`d` rectangle whose centre lies nearest the
     /// target, searching outwards ring by ring up to `reach` blocks.
-    fn find_near(
+    pub(crate) fn find_near(
         &self,
         target: (i32, i32),
         w: i32,
@@ -641,7 +682,7 @@ impl RoofDeck {
         None
     }
 
-    fn count_at_least(&self, min_edge: i32) -> usize {
+    pub(crate) fn count_at_least(&self, min_edge: i32) -> usize {
         self.grid.dist.iter().filter(|&&d| d >= min_edge).count()
     }
 
@@ -662,7 +703,7 @@ impl RoofDeck {
     }
 
     /// The roof's middle: its deepest cell, nearest the bounding box centre.
-    fn heart(&self) -> (i32, i32) {
+    pub(crate) fn heart(&self) -> (i32, i32) {
         let (cx2, cz2) = (
             2 * self.grid.min_x + self.grid.width - 1,
             2 * self.grid.min_z + self.grid.height - 1,
@@ -708,14 +749,18 @@ pub(crate) struct RooftopBrief {
     pub car_deck: bool,
     /// Bounds of the whole outline, `[min_x, min_z, max_x, max_z]`, where the area's edge cut it.
     pub whole: Option<[i32; 4]>,
+    /// A regional kit already set the homes' tanks and heaters, or left them out.
+    pub own_water: bool,
+    /// The same of solar panels.
+    pub own_solar: bool,
 }
 
 impl RooftopBrief {
-    fn scaled(&self, v: i32) -> i32 {
+    pub(crate) fn scaled(&self, v: i32) -> i32 {
         ((f64::from(v) * self.scale).round() as i32).max(1)
     }
 
-    fn storeys(&self) -> i32 {
+    pub(crate) fn storeys(&self) -> i32 {
         self.height / self.floor_cycle.max(3)
     }
 
@@ -970,6 +1015,7 @@ pub(crate) fn fit_out_roof(editor: &mut WorldEditor, deck: &mut RoofDeck, brief:
     if usable >= 40
         && !brief.green
         && rng.random_bool(solar_share)
+        && !brief.own_solar
         && !editor.mapped_roofs.has_solar(deck)
     {
         let rows = (usable / 60).clamp(2, 6) as i32;
@@ -992,7 +1038,7 @@ pub(crate) fn fit_out_roof(editor: &mut WorldEditor, deck: &mut RoofDeck, brief:
     // Homes in warm and dry regions keep their own water on the roof: tanks where the mains run
     // dry part of the day, solar water heaters where the sun heats it. Untagged halls the size of
     // a warehouse are no homes.
-    if let Some((kind, share)) = home_water(brief) {
+    if let Some((kind, share)) = home_water(brief).filter(|_| !brief.own_water) {
         if brief.whole_building
             && !brief.green
             && brief.storeys() <= 12
@@ -1215,11 +1261,17 @@ fn lay_row(
     placed
 }
 
-fn place(editor: &mut WorldEditor, block: Block, x: i32, y: i32, z: i32) {
+pub(crate) fn place(editor: &mut WorldEditor, block: Block, x: i32, y: i32, z: i32) {
     editor.set_block_absolute(block, x, y, z, None, None);
 }
 
-fn place_props(editor: &mut WorldEditor, block: BlockWithProperties, x: i32, y: i32, z: i32) {
+pub(crate) fn place_props(
+    editor: &mut WorldEditor,
+    block: BlockWithProperties,
+    x: i32,
+    y: i32,
+    z: i32,
+) {
     editor.set_block_with_properties_absolute(block, x, y, z, None, None);
 }
 
@@ -1235,7 +1287,7 @@ fn bulkhead_wall(wall: Block, rng: &mut impl RngExt) -> Block {
 /// Stair or lift bulkhead: a hollow box in `wall` under a flat slab cap, a door
 /// on the side facing `door_side` and a small window opposite.
 #[allow(clippy::too_many_arguments)]
-fn place_bulkhead(
+pub(crate) fn place_bulkhead(
     editor: &mut WorldEditor,
     deck: &mut RoofDeck,
     (x0, z0): (i32, i32),
@@ -1245,6 +1297,7 @@ fn place_bulkhead(
     door: Block,
     door_side: (i32, i32),
 ) {
+    crate::element_processing::buildings::roof_details::tally("stairhead", x0, z0);
     let y1 = deck.surface_y + 1;
     let cap = bottom_slab(cap);
     for z in z0..z0 + d {
@@ -1297,6 +1350,7 @@ fn place_water_tank(
     frame: i32,
     barrel_h: i32,
 ) {
+    crate::element_processing::buildings::roof_details::tally("tank", cx, cz);
     let inside = |dx: i32, dz: i32, r: i32| dx * dx + dz * dz <= r * r + r;
     let rim = |dx: i32, dz: i32, r: i32| {
         inside(dx, dz, r)
@@ -1385,6 +1439,7 @@ fn place_condenser(
     tall: bool,
     rng: &mut impl RngExt,
 ) {
+    crate::element_processing::buildings::roof_details::tally("vent", x0, z0);
     let y1 = deck.surface_y + 1;
     let body_h = if tall { 2 } else { 1 };
     let grille = rng.random_bool(0.6);
@@ -1419,6 +1474,7 @@ fn place_small_unit(
     (x, z): (i32, i32),
     rng: &mut impl RngExt,
 ) {
+    crate::element_processing::buildings::roof_details::tally("vent", x, z);
     let y1 = deck.surface_y + 1;
     let facing = ["north", "south", "east", "west"][rng.random_range(0..4)];
     match rng.random_range(0..6) {
@@ -1513,6 +1569,7 @@ fn place_home_water(
     alt: bool,
 ) {
     let y1 = deck.surface_y + 1;
+    crate::element_processing::buildings::roof_details::tally("tank", x, z);
     match kind {
         HomeWater::Tank { blue_too } => {
             let body = if blue_too && alt {
@@ -1561,6 +1618,7 @@ fn place_vent(
     pipes_only: bool,
     rng: &mut impl RngExt,
 ) {
+    crate::element_processing::buildings::roof_details::tally("vent", x, z);
     let y1 = deck.surface_y + 1;
     match rng.random_range(0..if pipes_only { 3 } else { 6 }) {
         0 => {
@@ -1588,6 +1646,7 @@ fn place_skylight(
     (x0, z0): (i32, i32),
     (w, d): (i32, i32),
 ) {
+    crate::element_processing::buildings::roof_details::tally("skylight", x0, z0);
     let curb = bottom_slab(SMOOTH_STONE_SLAB);
     for z in z0..z0 + d {
         for x in x0..x0 + w {
@@ -1861,6 +1920,8 @@ mod tests {
             green: false,
             car_deck: false,
             whole: None,
+            own_water: false,
+            own_solar: false,
         };
         let kind = |m, c| home_water(&brief(m, c)).map(|(k, _)| k);
         assert!(matches!(
@@ -1873,6 +1934,25 @@ mod tests {
         ));
         assert!(kind(MaterialRegion::Central, BuildingCategory::Residential).is_none());
         assert!(kind(MaterialRegion::SouthAsia, BuildingCategory::Office).is_none());
+    }
+
+    #[test]
+    fn a_plain_roof_has_one_block() {
+        let blotched = RoofMembrane {
+            base: ANDESITE,
+            patch: MOSS_BLOCK,
+            margin: Some(COARSE_DIRT),
+            seed: 7,
+        };
+        let plain = blotched.plain();
+        for (x, z) in (0..60).flat_map(|x| (0..60).map(move |z| (x, z))) {
+            assert_eq!(plain.block_at_edge(x, z, x), ANDESITE);
+        }
+        let lawn = RoofMembrane {
+            base: MOSS_BLOCK,
+            ..RoofMembrane::uniform(MOSS_BLOCK)
+        };
+        assert!(!lawn.plain().is_green());
     }
 
     #[test]
@@ -1986,6 +2066,8 @@ mod tests {
             green: false,
             car_deck: false,
             whole: None,
+            own_water: false,
+            own_solar: false,
         };
         let cells: Vec<(i32, i32)> = (0..40).flat_map(|x| (0..40).map(move |z| (x, z))).collect();
         let xzbbox = XZBBox::rect_from_xz_lengths(50.0, 50.0).unwrap();
@@ -2021,6 +2103,8 @@ mod tests {
             green: false,
             car_deck: false,
             whole: None,
+            own_water: false,
+            own_solar: false,
         }
     }
 

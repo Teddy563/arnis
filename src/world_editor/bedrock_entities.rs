@@ -14,6 +14,7 @@ pub(super) fn block_entity(java: &Compound, block: Option<Block>) -> Option<Comp
         "minecraft:chest" => "Chest",
         "minecraft:barrel" => "Barrel",
         "minecraft:bed" => "Bed",
+        "minecraft:mob_spawner" => "MobSpawner",
         // Written in Bedrock form already, e.g. banners.
         other if !other.contains(':') => other,
         // A Java-only entity such as a sign; the game makes a default one where needed.
@@ -41,7 +42,40 @@ pub(super) fn block_entity(java: &Compound, block: Option<Block>) -> Option<Comp
                 _ => Vec::new(),
             };
             out.insert("Items".to_string(), Value::List(items));
+            // Java's `minecraft:chests/name` is the file `loot_tables/chests/name.json` of Bedrock's pack.
+            if let Some(table) = java.get("LootTable").and_then(string) {
+                let name = table.trim_start_matches("minecraft:");
+                out.remove("Items");
+                out.insert(
+                    "LootTable".to_string(),
+                    Value::String(format!("loot_tables/{name}.json")),
+                );
+                if let Some(Value::Long(seed)) = java.get("LootTableSeed") {
+                    out.insert("LootTableSeed".to_string(), Value::Int(*seed as i32));
+                }
+            }
             out.insert("Findable".to_string(), Value::Byte(0));
+        }
+        "MobSpawner" => {
+            // Bedrock names the mob alone; the numbers are the usual spawner's (wiki "Monster Spawner").
+            let Some(Value::Compound(data)) = java.get("SpawnData") else {
+                return None;
+            };
+            let Some(Value::Compound(mob)) = data.get("entity") else {
+                return None;
+            };
+            out.insert("EntityIdentifier".to_string(), mob.get("id")?.clone());
+            for (key, value) in [
+                ("Delay", 20),
+                ("MinSpawnDelay", 200),
+                ("MaxSpawnDelay", 800),
+                ("SpawnCount", 4),
+                ("SpawnRange", 4),
+                ("MaxNearbyEntities", 6),
+                ("RequiredPlayerRange", 16),
+            ] {
+                out.insert(key.to_string(), Value::Short(value));
+            }
         }
         "Bed" => {
             let colour = block.map_or(14, |b| dye_index(b.name().trim_end_matches("_bed")));
@@ -329,6 +363,31 @@ mod tests {
         assert_eq!(item.get("Count"), Some(&Value::Byte(3)));
         assert_eq!(item.get("Slot"), Some(&Value::Byte(4)));
         assert_eq!(item.get("Damage"), Some(&Value::Short(0)));
+    }
+
+    #[test]
+    fn a_chest_keeps_its_loot_table_and_a_spawner_its_mob() {
+        let mut java = java_chest();
+        java.remove("Items");
+        let table = "minecraft:chests/stronghold_library";
+        java.insert("LootTable".into(), Value::String(table.into()));
+        java.insert("LootTableSeed".into(), Value::Long(7));
+        let chest = block_entity(&java, None).unwrap();
+        let file = "loot_tables/chests/stronghold_library.json";
+        assert_eq!(chest.get("LootTable"), Some(&Value::String(file.into())));
+        assert_eq!(chest.get("LootTableSeed"), Some(&Value::Int(7)));
+        assert!(!chest.contains_key("Items"));
+
+        let mob = compound(vec![("id", Value::String("minecraft:silverfish".into()))]);
+        let data = compound(vec![("entity", Value::Compound(mob))]);
+        java.insert("id".into(), Value::String("minecraft:mob_spawner".into()));
+        java.insert("SpawnData".into(), Value::Compound(data));
+        let spawner = block_entity(&java, None).unwrap();
+        assert_eq!(spawner.get("id"), Some(&Value::String("MobSpawner".into())));
+        assert_eq!(
+            spawner.get("EntityIdentifier"),
+            Some(&Value::String("minecraft:silverfish".into()))
+        );
     }
 
     #[test]

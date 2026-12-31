@@ -509,7 +509,7 @@ fn content_length_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {
 }
 
 fn client() -> Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
+    crate::phone::http()
         .connect_timeout(Duration::from_secs(30))
         // Per read, not per transfer: a country is hundreds of megabytes.
         .timeout(Duration::from_secs(120))

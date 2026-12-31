@@ -21,6 +21,7 @@ let sections = [];
 // would jump to whichever section the scroll happened to end on. Cleared by
 // the next scroll the user makes themselves.
 let pinned = null;
+let jumped = null; // the section last gone to by name
 
 let activeIndex = -1;
 
@@ -51,18 +52,26 @@ function revealInNav(item) {
   let by = 0;
   if (row.top < box.top + margin) by = row.top - box.top - margin;
   else if (row.bottom > box.bottom - margin) by = row.bottom - box.bottom + margin;
-  if (!by) return;
+  // On phones the list is a strip that scrolls sideways (mobile.css).
+  let across = 0;
+  if (row.left < box.left) across = row.left - box.left - 12;
+  else if (row.right > box.right) across = row.right - box.right + 12;
+  if (!by && !across) return;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  nav.scrollBy({ top: by, behavior: reduced ? 'auto' : 'smooth' });
+  nav.scrollBy({ top: by, left: across, behavior: reduced ? 'auto' : 'smooth' });
 }
 
 function currentSectionIndex() {
   // At the very bottom the last section is the one being read, even when it
-  // is too short to reach the top.
+  // is too short to reach the top; unless one gone to by name is still in view from its start.
   if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) {
+    const named = sections[jumped];
+    if (named && named.offsetParent !== null
+      && named.getBoundingClientRect().top >= scroller.getBoundingClientRect().top - JUMP_GAP_PX) return jumped;
     const shown = sections.map((section, i) => (section.offsetParent !== null ? i : -1)).filter((i) => i >= 0);
     return shown.length ? shown[shown.length - 1] : 0;
   }
+  jumped = null;
   const top = scroller.getBoundingClientRect().top + SPY_OFFSET_PX;
   let index = 0;
   sections.forEach((section, i) => {
@@ -90,6 +99,7 @@ function jumpTo(index) {
     search.dispatchEvent(new Event('input'));
   }
   pinned = index;
+  jumped = index;
   setActive(index);
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   scroller.scrollTo({
@@ -176,10 +186,15 @@ function initSelectCards(group) {
 // Words people type that a setting's own text does not hold, by the id of its control.
 const SEARCH_WORDS = {
   'fillground-toggle': 'underground stone ores mining survival',
+  'shell-world-toggle': 'hollow earth bedrock void thickness',
   'caves-toggle': 'underground mining',
   'height-multiplier-slider': 'mountains elevation exaggeration flat',
   'flood-level-slider': 'flood water sea level rise river lake underwater drowned climate',
   'canopy-height-toggle': 'forest trees',
+  'structures-input': 'ruins mine mineshaft dungeon trial chamber portal loot chest',
+  'strongholds-input': 'stronghold end portal eye ender city capital',
+  'villages-toggle': 'village npc villager bell trade golem',
+  'field-water-group': 'farm farmland irrigation crops waterlogged leaves',
   'lidar-toggle': 'lidar laser scan point cloud aerial photo orthophoto',
   'garden-detail-toggle': 'lidar laser hedges lawn yard backyard pool shed fence',
   'lowered-streets-toggle': 'curb kerb sidewalk pavement street road lowered sunken step',
@@ -196,6 +211,14 @@ const SEARCH_WORDS = {
   'language-select': 'sprache langue idioma translation',
   'clear-cache-button': 'disk space storage delete',
   'meld-rocks-toggle': 'stones boulders',
+  'tree-density-slider': 'forest woods density',
+  'tree-mix-input': 'species oak birch spruce cherry palm mix',
+  'tree-height-slider': 'tall small size',
+  'ground-plants-slider': 'flowers grass ferns mushrooms berries cactus',
+  'big-rocks-slider': 'boulders stones',
+  'rock-size-slider': 'boulders stones',
+  'rock-stone-select': 'granite andesite tuff diorite sandstone basalt boulders',
+  'rock-places-group': 'boulders stones mountain shore woods',
   'meld-bushes-toggle': 'shrubs plants',
   'meld-workers-select': 'workers processes performance speed faster ram memory large big',
   'meld-piece-size-group': 'pieces regions',
@@ -207,8 +230,12 @@ const SEARCH_WORDS = {
   'meld-min-y-input': 'height depth bottom',
   'meld-max-y-input': 'height top',
   'meld-road-detail-group': 'markings lines sidewalks footways',
+  'meld-road-surface-group': 'asphalt concrete powder terracotta street pavement',
+  'meld-regional-style-group': 'houses country walls roofs architecture',
+  'meld-fit-road-slabs-toggle': 'slope hill step stairs asphalt',
   'meld-surface-patches-toggle': 'asphalt paving texture',
   'meld-buildings-toggle': 'houses terrain only',
+  'meld-parked-cars-toggle': 'vehicles street kerb parking',
   'meld-river-bed-group': 'water depth rivers canals',
   'meld-water-detail-group': 'rivers streams depth',
   'meld-climate-mode-group': 'biomes desert snow',
@@ -216,6 +243,7 @@ const SEARCH_WORDS = {
   'meld-overpass-input': 'server osm',
   'meld-osm-source-group': 'openstreetmap data geofabrik',
   'meld-origin-input': 'coordinates latitude longitude',
+  'meld-cells-input': 'cells mineplus cell vanilla height dimension server earth storey storeys preset',
 };
 
 // What a search can match in a setting: its name, description, choices, tooltip and extra words.
@@ -240,6 +268,8 @@ function initSearch() {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     const searching = words.length > 0;
     const advancedOff = document.body.classList.contains('meld-off');
+    // Shows the rows under More options while searching, without opening it.
+    content.classList.toggle('is-searching', searching);
     rows.forEach((row) => {
       const hay = searching ? `${rowText(row)} ${english.get(row)}` : '';
       row.classList.toggle('search-miss', searching && !words.every((w) => hay.includes(w)));

@@ -36,6 +36,7 @@ pub fn level_walled_basins(
     elements: &[ProcessedElement],
     xzbbox: &XZBBox,
     built: &dyn Fn(&str, u64) -> bool,
+    region_halo: Option<i32>,
 ) -> usize {
     let (width, height) = (land_cover.width, land_cover.height);
     if width < 2 || height < 2 || world_width < 2 || world_height < 2 {
@@ -98,7 +99,11 @@ pub fn level_walled_basins(
         }
         // Water running on past the outline, or past the area, is no basin's alone; a few
         // stray cells are the blur of its edge.
-        let walled = !on_edge && beyond * 20 <= part.len();
+        // One World: a basin across a region line is judged by what each job sees of it.
+        let whole = region_halo.is_none_or(|halo| {
+            super::unmapped_water::inside_one_region(&map, Bounds::around(&part, width), band, halo)
+        });
+        let walled = !on_edge && whole && beyond * 20 <= part.len();
         if walled && (part.len() as f64) <= max_cells {
             for &i in &part {
                 set_bit(&mut basin, i as usize);
@@ -414,9 +419,16 @@ mod tests {
         elements: &[ProcessedElement],
     ) -> usize {
         let bbox = XZBBox::rect_from_min_max(0, 0, 59, 59).unwrap();
-        level_walled_basins(lc, (heights, 1.0), 60, 60, elements, &bbox, &|_, id| {
-            id == POOL
-        })
+        level_walled_basins(
+            lc,
+            (heights, 1.0),
+            60,
+            60,
+            elements,
+            &bbox,
+            &|_, id| id == POOL,
+            None,
+        )
     }
 
     #[test]
@@ -493,6 +505,7 @@ mod tests {
             &[fountain],
             &bbox,
             &|_, _| false,
+            None,
         );
         assert_eq!(none, 0);
         assert_eq!(heights, before);

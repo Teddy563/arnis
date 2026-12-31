@@ -8,8 +8,10 @@ use crate::land_cover::{
     LC_BARE, LC_BEACH, LC_GRASSLAND, LC_MANGROVES, LC_MOSS, LC_SHRUBLAND, LC_SNOW_ICE,
     LC_TREE_COVER, LC_WATER, LC_WETLAND,
 };
+use crate::world_editor::Section;
 use fastnbt::{LongArray, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What one 4x4 biome cell is classified from.
 #[derive(Clone, Copy, Debug)]
@@ -79,9 +81,17 @@ pub fn cell_biome(c: &Cell, climate: Climate, lat_deg: f64) -> &'static str {
 
 /// Lakes and rivers take the river biome, the sea an ocean by latitude.
 fn water_biome(c: &Cell, climate: Climate, lat_deg: f64) -> &'static str {
-    let frozen = matches!(climate, Climate::Tundra | Climate::IceCap)
-        || c.above_snow_m.is_some_and(|m| m >= 0.0);
-    if c.inland {
+    water_biome_of(
+        c.inland,
+        climate,
+        lat_deg,
+        c.above_snow_m.is_some_and(|m| m >= 0.0),
+    )
+}
+
+fn water_biome_of(inland: bool, climate: Climate, lat_deg: f64, snowed: bool) -> &'static str {
+    let frozen = snowed || matches!(climate, Climate::Tundra | Climate::IceCap);
+    if inland {
         return if frozen {
             "minecraft:frozen_river"
         } else {
@@ -103,6 +113,11 @@ fn water_biome(c: &Cell, climate: Climate, lat_deg: f64) -> &'static str {
     } else {
         "minecraft:cold_ocean"
     }
+}
+
+/// The sea's biome in a climate and at a latitude.
+pub(crate) fn ocean_biome(climate: Climate, lat_deg: f64) -> &'static str {
+    water_biome_of(false, climate, lat_deg, false)
 }
 
 /// Snow biomes above the snow line, meadow and stony peaks in the alpine band below it.
@@ -232,7 +247,7 @@ fn snow_safe(name: &'static str, y: i32, trees: bool) -> &'static str {
     // Height noise shifts the onset by up to 8 blocks; canopies stand above the ground.
     let top = y + 8 + if trees { 24 } else { 2 };
     let mut pick = name;
-    while game_snow_y(pick).is_some_and(|s| top >= s) {
+    while !crate::vanilla::mild::keeps(pick) && game_snow_y(pick).is_some_and(|s| top >= s) {
         pick = match pick {
             "minecraft:taiga" => "minecraft:old_growth_pine_taiga",
             "minecraft:old_growth_pine_taiga" | "minecraft:birch_forest" => "minecraft:forest",
@@ -268,11 +283,7 @@ pub fn chunk_biome_names(
             // One barren biome for the whole world; no land cover to classify.
             names = [g.body().biome(); 16];
         } else {
-            let snow_y = if g.elevation_enabled {
-                g.snow_threshold_y()
-            } else {
-                i32::MAX
-            };
+            let elevated = g.elevation_enabled;
             let sea_max_y = g.sea_surface_max_y();
             for zi in 0..4i32 {
                 for xi in 0..4i32 {
@@ -288,16 +299,227 @@ pub fn chunk_biome_names(
                     } else {
                         coord
                     };
-                    let cell = classify_input(g, coord, eco_at, snow_y, sea_max_y);
+                    let snow_y = if elevated {
+                        g.snow_threshold_at(world_x, world_z)
+                    } else {
+                        i32::MAX
+                    };
+                    let cell =
+                        classify_input(g, coord, eco_at, (world_x, world_z), snow_y, sea_max_y);
                     let name = cell_biome(&cell, climate, lat);
+                    let name = match g.nature().filter(|_| !g.winter()) {
+                        Some(n) => crate::nature_region::biomes::fit(n, name, world_x, world_z),
+                        None => name,
+                    };
+                    let mut name = name;
+                    // Water only the map knows is water too, not the land's biome.
+                    if VANILLA_WATER.load(Ordering::Relaxed)
+                        && (cell.lc == LC_WATER || (g.water_mapped(coord) && cell.slope <= 4))
+                        && cell.above_snow_m.is_none_or(|m| m < 0.0)
+                    {
+                        name = water_at(g, coord, center_lat_deg);
+                    }
+                    // A regional run has the surface of every water in one table.
+                    if cell.above_snow_m.is_none_or(|m| m < 0.0) {
+                        name = g
+                            .water_biomes()
+                            .and_then(|w| w.surface(coord))
+                            .unwrap_or(name);
+                    }
+                    let name = if g.winter() { winter_biome(name) } else { name };
                     names[(zi * 4 + xi) as usize] =
-                        if g.winter() { winter_biome(name) } else { name };
+                        crate::adventure::surface(name, world_x, world_z).unwrap_or(name);
                 }
             }
         }
     }
 
     names
+}
+
+/// Set for a run with `--water-bed vanilla`: water biomes as the vanilla bed wants them.
+static VANILLA_WATER: AtomicBool = AtomicBool::new(false);
+
+/// Whether this run asked for the vanilla bed.
+pub(crate) fn vanilla_water() -> bool {
+    VANILLA_WATER.load(Ordering::Relaxed)
+}
+
+pub fn set_vanilla_water(on: bool) {
+    VANILLA_WATER.store(on, Ordering::Relaxed);
+}
+
+/// Whether the water here counts as inland. With the vanilla bed only the mark every job
+/// agrees on, or one sea bed would end in a straight line at the next job's.
+fn inland_mark(g: &Ground, coord: XZPoint) -> bool {
+    if vanilla_water() {
+        g.inland_water_near(coord)
+    } else {
+        g.inland_water_mapped(coord)
+    }
+}
+
+/// The vanilla bed's biome of the water at `coord`, whatever the land cover calls the column:
+/// swamp where wetland is by it, a river for rivers, lakes and water only the map knows, an
+/// ocean by latitude for the sea.
+pub(crate) fn water_at(g: &Ground, coord: XZPoint, center_lat_deg: f64) -> &'static str {
+    let lat = g.local_lat(coord).unwrap_or(center_lat_deg);
+    let climate = match g.climate_at(coord) {
+        Climate::Tundra | Climate::IceCap if lat.abs() < 60.0 => Climate::Boreal,
+        c => c,
+    };
+    // Mapped bays, harbours and docks are not inland water: they keep the sea's biome.
+    let inland = inland_mark(g, coord) || g.sea_surface_max_y().is_some_and(|s| g.level(coord) > s);
+    let frozen = matches!(climate, Climate::Tundra | Climate::IceCap);
+    if inland && !frozen {
+        let near = |class| {
+            [
+                (12, 0),
+                (-12, 0),
+                (0, 12),
+                (0, -12),
+                (8, 8),
+                (-8, -8),
+                (8, -8),
+                (-8, 8),
+            ]
+            .iter()
+            .any(|&(dx, dz)| g.cover_class(XZPoint::new(coord.x + dx, coord.z + dz)) == class)
+        };
+        if near(LC_MANGROVES) {
+            return "minecraft:mangrove_swamp";
+        }
+        if near(LC_WETLAND) {
+            return "minecraft:swamp";
+        }
+    }
+    if let Some(sea) = g
+        .water_biomes()
+        .filter(|_| !inland)
+        .and_then(|w| w.sea(coord))
+    {
+        return sea;
+    }
+    // The game's plain ocean between the lukewarm one and the cold.
+    match water_biome_of(inland, climate, lat, false) {
+        "minecraft:lukewarm_ocean" if lat.abs() >= 40.0 => "minecraft:ocean",
+        "minecraft:cold_ocean" if lat.abs() < 52.0 => "minecraft:ocean",
+        name => name,
+    }
+}
+
+/// The sea a deep river cell of this chunk counts as (`cell` in `zi * 4 + xi` order).
+pub(crate) fn sea_under(
+    ground: Option<&Ground>,
+    chunk: (i32, i32),
+    cell: usize,
+    center_lat_deg: f64,
+    ground_origin: (i32, i32),
+) -> &'static str {
+    let Some(g) = ground else {
+        return "minecraft:ocean";
+    };
+    let coord = XZPoint::new(
+        chunk.0 * 16 + (cell % 4) as i32 * 4 + 2 - ground_origin.0,
+        chunk.1 * 16 + (cell / 4) as i32 * 4 + 2 - ground_origin.1,
+    );
+    let lat = g.local_lat(coord).unwrap_or(center_lat_deg);
+    let mapped = g.water_biomes().and_then(|w| w.sea(coord));
+    match mapped.unwrap_or_else(|| water_biome_of(false, g.climate_at(coord), lat, false)) {
+        "minecraft:warm_ocean" => "minecraft:lukewarm_ocean",
+        "minecraft:lukewarm_ocean" if lat.abs() >= 40.0 => "minecraft:ocean",
+        "minecraft:cold_ocean" if lat.abs() < 52.0 => "minecraft:ocean",
+        name => name,
+    }
+}
+
+/// Blocks under the water's surface from which a river cell takes the sea's biome. The spawn
+/// test showed drowned by day in river water from 4 under, not only from the dark 8th block.
+const DARK: i32 = 4;
+
+/// The sections of a chunk where inland water is deep enough to be dark: a 4x4x4 cell of river
+/// that holds water and lies wholly `DARK` or more under the surface takes the ocean biome, or
+/// drowned crowd a deep river by day. The cells above stay river, for salmon and the water's
+/// colour.
+pub(crate) fn deep_water_biomes(
+    names: &[&'static str; 16],
+    sections: &[Section],
+    seas: bool,
+    ocean: impl Fn(usize) -> &'static str,
+) -> Vec<(i8, ChunkBiomeNbt)> {
+    // The plain sea a regional run shows by the shore has the real one under it like a river.
+    let river = |n: &str| {
+        matches!(n, "minecraft:river" | "minecraft:frozen_river") || seas && n == "minecraft:ocean"
+    };
+    if !names.iter().any(|n| river(n)) {
+        return Vec::new();
+    }
+    // Per section, the 4096 blocks that hold water (the plants in it count).
+    let wet: Vec<(i8, Vec<bool>)> = sections
+        .iter()
+        .filter_map(|section| {
+            let states = &section.block_states;
+            let water: Vec<bool> = states
+                .palette
+                .iter()
+                .map(|p| {
+                    let name = p.name.trim_start_matches("minecraft:");
+                    matches!(
+                        name,
+                        "water" | "bubble_column" | "seagrass" | "tall_seagrass"
+                    ) || matches!(name, "kelp" | "kelp_plant" | "sea_pickle")
+                })
+                .collect();
+            if !water.contains(&true) {
+                return None;
+            }
+            let bits = (bits_per_index(water.len()) as usize).max(4);
+            let blocks = (0..4096)
+                .map(|i| match &states.data {
+                    Some(data) if !data.is_empty() => {
+                        let long = data[i / (64 / bits)] as u64;
+                        water[(long >> (i % (64 / bits) * bits)) as usize & ((1 << bits) - 1)]
+                    }
+                    _ => water[0],
+                })
+                .collect();
+            Some((section.y, blocks))
+        })
+        .collect();
+    // The surface of each cell: the lowest of its columns' highest water.
+    let mut top = [i32::MIN; 256];
+    for (y, blocks) in &wet {
+        for (i, _) in blocks.iter().enumerate().filter(|b| *b.1) {
+            top[i % 256] = top[i % 256].max(i32::from(*y) * 16 + (i / 256) as i32);
+        }
+    }
+    let mut surface = [i32::MAX; 16];
+    for (column, &y) in top.iter().enumerate().filter(|c| *c.1 > i32::MIN) {
+        let cell = column / 64 * 4 + column % 16 / 4;
+        surface[cell] = surface[cell].min(y);
+    }
+    let mut out = Vec::new();
+    for (y, blocks) in &wet {
+        let mut cells: [&'static str; 64] = std::array::from_fn(|i| names[i % 16]);
+        let mut changed = false;
+        for i in (0..4096).filter(|&i| blocks[i]) {
+            let (cy, cell) = (i / 1024, i / 64 % 4 * 4 + i % 16 / 4);
+            if river(names[cell]) && i32::from(*y) * 16 + cy as i32 * 4 + 3 <= surface[cell] - DARK
+            {
+                let under = if names[cell] == "minecraft:frozen_river" {
+                    "minecraft:frozen_ocean"
+                } else {
+                    ocean(cell)
+                };
+                cells[cy * 16 + cell] = under;
+                changed |= under != names[cell];
+            }
+        }
+        if changed {
+            out.push((*y, biome_nbt_of(&cells)));
+        }
+    }
+    out
 }
 
 /// Reach in blocks within which bare ground counts as shore.
@@ -307,6 +529,7 @@ fn classify_input(
     g: &Ground,
     coord: XZPoint,
     eco_at: XZPoint,
+    world: (i32, i32),
     snow_y: i32,
     sea_max_y: Option<i32>,
 ) -> Cell {
@@ -316,8 +539,7 @@ fn classify_input(
         |dx: i32, dz: i32| g.cover_class(XZPoint::new(coord.x + dx, coord.z + dz)) == LC_WATER;
     Cell {
         lc,
-        inland: lc == LC_WATER
-            && (g.inland_water_mapped(coord) || sea_max_y.is_some_and(|s| y > s)),
+        inland: lc == LC_WATER && (inland_mark(g, coord) || sea_max_y.is_some_and(|s| y > s)),
         shore: lc == LC_BARE
             && [SHORE_REACH / 2, SHORE_REACH].iter().any(|&r| {
                 [
@@ -337,7 +559,7 @@ fn classify_input(
             i32::MIN => f64::INFINITY,
             t => f64::from(y - t) / g.blocks_per_meter(),
         }),
-        alpine_band_m: g.alpine_band_m(),
+        alpine_band_m: g.alpine_band_at(world.0, world.1),
         slope: g.slope(coord),
         y,
         eco: g.ecoregion(eco_at),
@@ -379,8 +601,13 @@ pub fn winter_biome(name: &'static str) -> &'static str {
 
 /// Packs an already-classified 4x4 biome grid into the Anvil container.
 pub fn biome_nbt_from_names(names: &[&'static str; 16]) -> ChunkBiomeNbt {
+    biome_nbt_of(names)
+}
+
+/// 16 names repeat up the section; 64 are its cells in `y * 16 + z * 4 + x` order.
+pub(crate) fn biome_nbt_of(names: &[&'static str]) -> ChunkBiomeNbt {
     let mut palette: Vec<&'static str> = Vec::with_capacity(4);
-    let mut indices: [u8; 16] = [0; 16];
+    let mut indices = vec![0u8; names.len()];
     for (i, &name) in names.iter().enumerate() {
         let idx = match palette.iter().position(|p| *p == name) {
             Some(idx) => idx,
@@ -423,7 +650,7 @@ fn bits_per_index(palette_size: usize) -> u32 {
 }
 
 // Post-1.16 packing: values do not straddle long boundaries.
-fn pack_biome_indices(indices_16: &[u8; 16], bits: u32) -> Vec<i64> {
+fn pack_biome_indices(indices: &[u8], bits: u32) -> Vec<i64> {
     debug_assert!((1..=6).contains(&bits));
     let bits = bits as usize;
     let vals_per_long = 64 / bits;
@@ -432,9 +659,8 @@ fn pack_biome_indices(indices_16: &[u8; 16], bits: u32) -> Vec<i64> {
 
     let mut longs = vec![0u64; num_longs];
     for cell in 0..64usize {
-        // xz biomes repeat across y, so xz_idx = cell % 16.
-        let xz_idx = cell % 16;
-        let value = (indices_16[xz_idx] as u64) & mask;
+        // 16 xz biomes repeat across y; 64 are one each.
+        let value = (indices[cell % indices.len()] as u64) & mask;
         let long_idx = cell / vals_per_long;
         let bit_offset = (cell % vals_per_long) * bits;
         longs[long_idx] |= value << bit_offset;
@@ -445,6 +671,60 @@ fn pack_biome_indices(indices_16: &[u8; 16], bits: u32) -> Vec<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_river_cells_take_the_sea() {
+        let water = |y: i8| Section {
+            block_states: crate::world_editor::Blockstates {
+                palette: vec![crate::world_editor::PaletteItem {
+                    name: "minecraft:water".to_string(),
+                    properties: None,
+                }],
+                data: None,
+                other: Default::default(),
+            },
+            y,
+            other: Default::default(),
+        };
+        let mut names = ["minecraft:river"; 16];
+        names[1] = "minecraft:swamp";
+        // Water from -32 to the surface at 15.
+        let deep = deep_water_biomes(&names, &[water(-2), water(-1), water(0)], false, |_| {
+            "minecraft:cold_ocean"
+        });
+        let cells = |y: i8| {
+            let Value::Compound(map) = &deep.iter().find(|d| d.0 == y).unwrap().1 else {
+                panic!("not a compound");
+            };
+            let Value::List(palette) = &map["palette"] else {
+                panic!("no palette");
+            };
+            let Some(Value::LongArray(data)) = map.get("data") else {
+                panic!("no data");
+            };
+            let bits = bits_per_index(palette.len()) as usize;
+            std::array::from_fn::<String, 64, _>(|i| {
+                let k =
+                    (data[i / (64 / bits)] as u64 >> (i % (64 / bits) * bits)) & ((1 << bits) - 1);
+                match &palette[k as usize] {
+                    Value::String(s) => s.clone(),
+                    _ => panic!("not a name"),
+                }
+            })
+        };
+        let top = cells(0);
+        // The cell up to y 11 lies 4 under the surface at 15; the one from 12 up does not.
+        for cy in 0..4 {
+            let want = if cy < 3 {
+                "minecraft:cold_ocean"
+            } else {
+                "minecraft:river"
+            };
+            assert_eq!(top[cy * 16], want, "cell {cy}");
+            assert_eq!(top[cy * 16 + 1], "minecraft:swamp");
+        }
+        assert_eq!(cells(-1)[48], "minecraft:cold_ocean");
+    }
 
     #[test]
     fn bits_per_index_table() {
@@ -819,5 +1099,73 @@ mod tests {
             ..Cell::land(LC_GRASSLAND)
         };
         assert_eq!(cell_biome(&dry, aw, 18.0), "minecraft:savanna");
+    }
+
+    /// The vanilla switch is one for the process: the tests that throw it take turns.
+    static SWITCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn water_the_land_cover_calls_land_is_a_river() {
+        let _turn = SWITCH.lock().unwrap_or_else(|p| p.into_inner());
+        use crate::land_cover::{InlandWater, LandCoverData};
+        const SIDE: usize = 64;
+        let mut mapped = InlandWater::new(SIDE, SIDE);
+        (0..SIDE).for_each(|z| (0..32).for_each(|x| mapped.set(x, z)));
+        let mut inland = mapped.clone();
+        inland.set_mapped(mapped);
+        let ground = crate::ground::test_support::ground_with_land_cover_and_elevation(
+            LandCoverData {
+                grid: vec![vec![LC_GRASSLAND; SIDE]; SIDE],
+                water_distance: vec![vec![0; SIDE]; SIDE],
+                water_blend_cache: Default::default(),
+                beach_tiles: Default::default(),
+                inland_water: inland,
+                width: SIDE,
+                height: SIDE,
+                cells_per_meter: 1.0,
+            },
+            SIDE,
+            SIDE,
+        );
+        assert_eq!(
+            chunk_biome_names(0, 0, Some(&ground), 45.0, (0, 0))[0],
+            "minecraft:plains"
+        );
+        set_vanilla_water(true);
+        let (wet, dry) = (
+            chunk_biome_names(0, 0, Some(&ground), 45.0, (0, 0))[0],
+            chunk_biome_names(3, 0, Some(&ground), 45.0, (0, 0))[0],
+        );
+        set_vanilla_water(false);
+        assert_eq!((wet, dry), ("minecraft:river", "minecraft:plains"));
+    }
+
+    #[test]
+    fn the_sea_keeps_its_climate_in_bays_and_at_the_areas_latitude() {
+        let _turn = SWITCH.lock().unwrap_or_else(|p| p.into_inner());
+        use crate::land_cover::{InlandWater, LandCoverData};
+        const SIDE: usize = 64;
+        let mut bay = InlandWater::new(SIDE, SIDE);
+        (0..SIDE).for_each(|z| (0..SIDE).for_each(|x| bay.set(x, z)));
+        let mut inland = InlandWater::new(SIDE, SIDE);
+        inland.set_mapped(bay);
+        let cover = LandCoverData {
+            grid: vec![vec![LC_WATER; SIDE]; SIDE],
+            water_distance: vec![vec![0; SIDE]; SIDE],
+            water_blend_cache: Default::default(),
+            beach_tiles: Default::default(),
+            inland_water: inland,
+            width: SIDE,
+            height: SIDE,
+            cells_per_meter: 1.0,
+        };
+        let ground =
+            crate::ground::test_support::ground_with_land_cover_and_elevation(cover, SIDE, SIDE);
+        set_vanilla_water(true);
+        let at = |lat| chunk_biome_names(0, 0, Some(&ground), lat, (0, 0))[0];
+        let (south, north) = (at(18.0), at(54.0));
+        set_vanilla_water(false);
+        assert_eq!(south, "minecraft:warm_ocean");
+        assert!(north.ends_with("ocean") && north != south, "{north}");
     }
 }

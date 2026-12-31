@@ -11,7 +11,7 @@
 mod dialogs;
 pub mod disasters;
 pub mod discoveries;
-mod resources;
+pub(crate) mod resources;
 pub(crate) mod rides;
 
 use crate::args::Args;
@@ -35,9 +35,6 @@ const OVERLAYS: [(u32, &str); 6] = [
     (107, "ov107"),
     (121, "ov121"),
 ];
-const MAX_DESTINATIONS: usize = 20;
-/// Above any build height, so the search starts at the top.
-const TOP_SEARCH_Y: i32 = 4096;
 
 macro_rules! static_files {
     ($($path:literal),* $(,)?) => {
@@ -89,8 +86,6 @@ const MENU: &[(&str, &[u8])] = static_files![
     "data/arnis/function/menu/load.mcfunction",
     "data/arnis/function/menu/tick.mcfunction",
     "data/arnis/function/menu/second.mcfunction",
-    "data/arnis/function/menu/travel.mcfunction",
-    "data/arnis/function/menu/go.mcfunction",
 ];
 
 const CARS: &[(&str, &[u8])] = static_files![
@@ -663,12 +658,16 @@ fn gravity_ratio(body: CelestialBody) -> Option<f64> {
 }
 
 /// Which data sources the credits name.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Credits {
     pub body_earth: bool,
     pub overture: bool,
     pub canopy: bool,
     pub mapillary: bool,
+    /// The credit line of a farm register's field blocks.
+    pub parcels: Option<String>,
+    /// Mineplus building heights went into the world.
+    pub heights: bool,
 }
 
 impl Credits {
@@ -678,18 +677,10 @@ impl Credits {
             overture: args.overture && !args.skip_objects(),
             canopy: args.canopy_height,
             mapillary: args.mapillary_facades_on(),
+            parcels: crate::parcels::credit(),
+            heights: false,
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub struct Destination {
-    pub name: String,
-    pub label: String,
-    pub x: i32,
-    pub z: i32,
-    /// Ground height there; unknown sends the player to the highest block instead.
-    pub ground_y: Option<i32>,
 }
 
 /// The same way can be drawn by several tile editors. Keep a single animation
@@ -738,7 +729,6 @@ pub struct PackContext {
     pub area: String,
     pub body: CelestialBody,
     pub places: Vec<Place>,
-    pub destinations: Vec<Destination>,
     pub credits: Credits,
     /// Traffic shows red and amber together before green.
     pub red_amber: bool,
@@ -765,31 +755,6 @@ impl PackContext {
     /// Whether there is a discoveries tab, which an area without named places lacks.
     pub fn has_discoveries(&self) -> bool {
         self.extras.discoveries && !self.places.is_empty()
-    }
-
-    /// Spawn first, then the best places.
-    pub fn destinations_from(
-        places: &[Place],
-        spawn: Option<(i32, i32, Option<i32>)>,
-    ) -> Vec<Destination> {
-        let mut out = Vec::new();
-        if let Some((x, z, ground_y)) = spawn {
-            out.push(Destination {
-                name: "Spawn".to_string(),
-                label: "Where you started".to_string(),
-                x,
-                z,
-                ground_y,
-            });
-        }
-        out.extend(places.iter().take(MAX_DESTINATIONS).map(|p| Destination {
-            name: p.name.clone(),
-            label: p.label.clone(),
-            x: p.anchor.0,
-            z: p.anchor.1,
-            ground_y: p.ground_y,
-        }));
-        out
     }
 }
 
@@ -1031,10 +996,6 @@ fn current_files(ctx: &PackContext) -> Vec<(String, Vec<u8>)> {
 
     if ex.pause_menu {
         out.push((
-            "data/arnis/function/menu/destinations.mcfunction".to_string(),
-            destinations(&ctx.destinations).into_bytes(),
-        ));
-        out.push((
             "data/arnis/function/menu/welcome.mcfunction".to_string(),
             welcome(ctx, false).into_bytes(),
         ));
@@ -1086,9 +1047,6 @@ fn current_files(ctx: &PackContext) -> Vec<(String, Vec<u8>)> {
         if ex.pause_menu {
             out.push((format!("{ov}/menu.json"), pretty(&dialogs::menu(ctx))));
             out.push((format!("{ov}/credits.json"), pretty(&dialogs::credits(ctx))));
-            if !ctx.destinations.is_empty() {
-                out.push((format!("{ov}/travel.json"), pretty(&dialogs::travel(ctx))));
-            }
             if ctx.has_discoveries() {
                 out.push((
                     format!("{ov}/discoveries.json"),
@@ -1203,25 +1161,6 @@ fn gravity_apply(r: f64) -> String {
     )
 }
 
-fn destinations(list: &[Destination]) -> String {
-    let mut out = String::new();
-    for (i, d) in list.iter().enumerate() {
-        let id = i + 1;
-        // A little above the ground, so the search down lands in the street and not on
-        // anything built over it.
-        let y = d.ground_y.map_or(TOP_SEARCH_Y, |g| g + 4);
-        out.push_str(&format!(
-            "execute if score @s arnis.tp matches {id} run function arnis:menu/go {{x:{},y:{y},z:{}}}\n",
-            d.x, d.z
-        ));
-        out.push_str(&format!(
-            "execute if score @s arnis.tp matches {id} run title @s actionbar {}\n",
-            json_text(&json!({ "text": d.name, "color": "gold" }))
-        ));
-    }
-    out
-}
-
 fn welcome(ctx: &PackContext, dialogs: bool) -> String {
     let line = |v: Value| format!("tellraw @s {}\n", json_text(&v));
     let mut out = String::from("scoreboard players set @s arnis.seen 1\n");
@@ -1266,18 +1205,13 @@ mod tests {
             area: "Kreuzberg \"Süd\"".to_string(),
             body: CelestialBody::Moon,
             places: Vec::new(),
-            destinations: vec![Destination {
-                name: "Spawn".into(),
-                label: "Start".into(),
-                x: 1,
-                z: 2,
-                ground_y: Some(70),
-            }],
             credits: Credits {
                 body_earth: true,
                 overture: false,
+                heights: false,
                 canopy: false,
                 mapillary: false,
+                parcels: None,
             },
             red_amber: true,
             car_functions: Vec::new(),
@@ -1734,16 +1668,6 @@ mod tests {
                 }
             }
         }
-        // A trip with fixed arguments runs written out, under the same condition.
-        // A trip with fixed arguments calls a copy with them filled in, under its condition once.
-        let trips = text(&old, "data/arnis/functions/menu/destinations.mcfunction").unwrap();
-        assert!(
-            trips.contains("matches 1 run function arnis:menu/go_1\n"),
-            "{trips}"
-        );
-        let go = text(&old, "data/arnis/functions/menu/go_1.mcfunction").unwrap();
-        assert!(go.contains("execute in minecraft:overworld store success score #ok arnis run spreadplayers 1 2 0 1 under "), "{go}");
-        assert!(go.contains("execute if score #ok arnis matches 0 in minecraft:overworld run spreadplayers 1 2 0 3 false @s"), "{go}");
         let catch_up = text(&old, "data/arnis/functions/traffic/catch_up.mcfunction").unwrap();
         assert!(catch_up.contains("matches 0 run function arnis:traffic/car/green"));
         assert_eq!(

@@ -42,7 +42,8 @@ const DATA_START: usize = HEADER_SIZE + BUCKET_COUNT * 8;
 /// Holds one region's chunk NBT until [`finish`](Self::finish). Buckets compress as
 /// units, so nothing can be written before the region is complete.
 pub(crate) struct BlinearRegionWriter {
-    chunks: [Option<Vec<u8>>; CHUNKS_PER_REGION],
+    chunks: Box<[Option<Vec<u8>>; CHUNKS_PER_REGION]>,
+    stamps: [u32; CHUNKS_PER_REGION],
     level: i32,
     out_path: PathBuf,
 }
@@ -57,22 +58,48 @@ impl BlinearRegionWriter {
         let region_dir = world_dir.join("region");
         std::fs::create_dir_all(&region_dir)?;
         Ok(Self {
-            chunks: std::array::from_fn(|_| None),
+            chunks: Box::new(std::array::from_fn(|_| None)),
+            // Fresh chunks carry timestamp 0, like the in-memory Anvil region.
+            stamps: [0; CHUNKS_PER_REGION],
             level: level.clamp(1, 22),
             out_path: region_dir.join(format!("r.{region_x}.{region_z}.b_linear")),
         })
     }
 
+    /// [`create`](Self::create) holding the chunks the file has already, for a merge.
+    /// An unreadable file is refused, not replaced: it holds chunks of other areas.
+    pub(crate) fn open_for_merge(
+        overworld_dir: &Path,
+        region_x: i32,
+        region_z: i32,
+        level: i32,
+    ) -> Result<Self, BoxError> {
+        let mut w = Self::create(overworld_dir, region_x, region_z, level)?;
+        refuse_open_in_server(&w.out_path)?;
+        match std::fs::read(&w.out_path) {
+            Ok(bytes) => {
+                (w.chunks, w.stamps) =
+                    read(&bytes).map_err(|e| format!("{}: {e}", w.out_path.display()))?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(w)
+    }
+
     /// Same index convention as `fastanvil::Region::write_chunk`.
     pub(crate) fn write_chunk(&mut self, chunk_x: usize, chunk_z: usize, nbt: &[u8]) {
-        self.chunks[(chunk_x & 31) + (chunk_z & 31) * 32] = Some(nbt.to_vec());
+        let i = (chunk_x & 31) + (chunk_z & 31) * 32;
+        self.chunks[i] = Some(nbt.to_vec());
+        self.stamps[i] = 0;
     }
 
     /// Compress and publish via a sibling temp + rename, so a reader never sees a torn
     /// file. The temp (`r.X.Z.tmp<pid>`) does not match `r.*.b_linear`.
     pub(crate) fn finish(self) -> Result<(), BoxError> {
-        // The in-memory Anvil region leaves every header timestamp 0, so these are 0 too.
-        let bytes = encode(&self.chunks, self.level, &[0; CHUNKS_PER_REGION]);
+        // Again: a server may have started since the file was read.
+        refuse_open_in_server(&self.out_path)?;
+        let bytes = encode(&self.chunks, self.level, &self.stamps);
         crate::world_utils::replace_file_atomically(&self.out_path, &bytes)?;
         Ok(())
     }
@@ -134,7 +161,9 @@ fn encode_bucket(
         raw.extend_from_slice(&xxh32(nbt, HASH_SEED).to_be_bytes());
         raw.extend_from_slice(nbt);
     }
+    let t = crate::caves::prof::now();
     let frame = zstd::bulk::compress(&raw, level).expect("zstd compresses in memory");
+    crate::caves::prof::lap("sv_zstd", t);
     Some((raw.len(), frame))
 }
 
@@ -143,44 +172,106 @@ fn xxh32(input: &[u8], seed: u32) -> u32 {
     twox_hash::XxHash32::oneshot(seed, input)
 }
 
-/// Reader for tests: makes the checks Leaf makes (superblock, version, chunk hash)
-/// and returns the 1024 slots' NBT.
-#[cfg(test)]
-pub(crate) fn decode(bytes: &[u8]) -> Vec<Option<Vec<u8>>> {
-    let be32 = |b: &[u8], at: usize| i32::from_be_bytes(b[at..at + 4].try_into().unwrap());
-    assert_eq!(&bytes[0..8], &SUPERBLOCK.to_be_bytes());
-    assert_eq!(bytes[8], VERSION);
-    let seed = u32::from_be_bytes(bytes[10..14].try_into().unwrap());
-    let mut slots = vec![None; CHUNKS_PER_REGION];
+/// Chunk NBT and Anvil-style timestamps (seconds) of a region's 1024 slots.
+type Slots = (
+    Box<[Option<Vec<u8>>; CHUNKS_PER_REGION]>,
+    [u32; CHUNKS_PER_REGION],
+);
+
+/// Reads a v3 file, Arnis's or Leaf's, with the checks Leaf makes (superblock, version, chunk
+/// hash). Leaf appends rewritten buckets and repoints the table, so only the table counts.
+fn read(bytes: &[u8]) -> Result<Slots, String> {
+    fn take<const N: usize>(b: &[u8], at: usize) -> Result<[u8; N], String> {
+        at.checked_add(N)
+            .and_then(|end| b.get(at..end))
+            .map(|s| s.try_into().unwrap())
+            .ok_or_else(|| "truncated".to_string())
+    }
+    fn len_at(b: &[u8], at: usize) -> Result<usize, String> {
+        usize::try_from(i32::from_be_bytes(take(b, at)?)).map_err(|_| "negative length".into())
+    }
+    if i64::from_be_bytes(take(bytes, 0)?) != SUPERBLOCK || take::<1>(bytes, 8)?[0] != VERSION {
+        return Err("not a B_Linear v3 file".into());
+    }
+    let seed = u32::from_be_bytes(take(bytes, 10)?);
+    let mut slots: Box<[Option<Vec<u8>>; CHUNKS_PER_REGION]> =
+        Box::new(std::array::from_fn(|_| None));
+    let mut stamps = [0u32; CHUNKS_PER_REGION];
     for b in 0..BUCKET_COUNT {
-        let at = HEADER_SIZE + b * 8;
-        let offset = u64::from_be_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+        let offset = u64::from_be_bytes(take(bytes, HEADER_SIZE + b * 8)?);
         if offset == 0 {
             continue;
         }
-        let raw_len = be32(bytes, offset) as usize;
-        let comp_len = be32(bytes, offset + 4) as usize;
-        let raw = zstd::bulk::decompress(&bytes[offset + 8..offset + 8 + comp_len], raw_len)
-            .expect("bucket decompresses");
-        assert_eq!(raw.len(), raw_len);
+        let record = usize::try_from(offset)
+            .ok()
+            .and_then(|o| bytes.get(o..))
+            .ok_or("truncated")?;
+        let (raw_len, comp_len) = (len_at(record, 0)?, len_at(record, 4)?);
+        let frame = record.get(8..8 + comp_len).ok_or("truncated")?;
+        let raw = zstd::bulk::decompress(frame, raw_len).map_err(|e| format!("bucket {b}: {e}"))?;
         let mut cursor = 0;
-        for slot in 0..BUCKET_SIZE {
-            let n = be32(&raw, cursor) as usize;
+        for slot in b * BUCKET_SIZE..(b + 1) * BUCKET_SIZE {
+            let n = len_at(&raw, cursor)?;
             cursor += 4;
             if n == 0 {
                 continue;
             }
-            let nbt_len = be32(&raw, cursor) as usize;
-            assert_eq!(n, nbt_len + 16);
-            let hash = u32::from_be_bytes(raw[cursor + 12..cursor + 16].try_into().unwrap());
-            let nbt = &raw[cursor + 16..cursor + n];
-            assert_eq!(xxh32(nbt, seed), hash, "chunk hash");
-            slots[b * BUCKET_SIZE + slot] = Some(nbt.to_vec());
+            let chunk = raw.get(cursor..cursor + n).ok_or("truncated")?;
+            let nbt_len = len_at(chunk, 0)?;
+            let millis = i64::from_be_bytes(take(chunk, 4)?);
+            let hash = u32::from_be_bytes(take(chunk, 12)?);
+            let nbt = &chunk[16..];
+            if nbt.len() != nbt_len || xxh32(nbt, seed) != hash {
+                return Err(format!("chunk slot {slot} is damaged"));
+            }
+            slots[slot] = Some(nbt.to_vec());
+            stamps[slot] = (millis / 1000).clamp(0, i64::from(u32::MAX)) as u32;
             cursor += n;
         }
-        assert_eq!(cursor, raw.len(), "bucket fully consumed");
     }
-    slots
+    Ok((slots, stamps))
+}
+
+/// Which of the 1024 slots (`x + z * 32`) hold a chunk. `None` for a missing or unreadable file.
+pub(crate) fn chunks_present(path: &Path) -> Option<Vec<bool>> {
+    let (slots, _) = read(&std::fs::read(path).ok()?).ok()?;
+    Some(slots.iter().map(Option::is_some).collect())
+}
+
+/// Drops chunks from an `entities/` or `poi/` file, if it exists.
+pub(crate) fn drop_chunks(path: &Path, chunks: &[(i32, i32)], level: i32) -> Result<(), BoxError> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    refuse_open_in_server(path)?;
+    let (mut slots, stamps) = read(&std::fs::read(path)?)?;
+    let mut changed = false;
+    for &(x, z) in chunks {
+        let i = (x & 31) as usize + (z & 31) as usize * 32;
+        changed |= slots[i].take().is_some();
+    }
+    if changed {
+        crate::world_utils::replace_file_atomically(path, &encode(&slots, level, &stamps))?;
+    }
+    Ok(())
+}
+
+/// Leaf keeps `<file>.swp` beside a region it has open, with chunks not in the file yet.
+fn refuse_open_in_server(path: &Path) -> Result<(), String> {
+    let mut swap = path.as_os_str().to_owned();
+    swap.push(".swp");
+    if Path::new(&swap).exists() {
+        return Err(format!(
+            "{} is open in a Leaf server (or one crashed and left its .swp); stop it first",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn decode(bytes: &[u8]) -> Vec<Option<Vec<u8>>> {
+    read(bytes).unwrap().0.to_vec()
 }
 
 #[cfg(test)]
@@ -269,5 +360,43 @@ mod tests {
             assert_eq!(slots[x + z * 32].as_ref(), Some(nbt));
         }
         assert_eq!(slots.iter().flatten().count(), payloads.len());
+    }
+
+    #[test]
+    fn merge_keeps_other_chunks_and_refuses_damage_and_open_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("region").join("r.0.0.b_linear");
+        let chunks = fixture();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, encode(&chunks, 6, &[7; CHUNKS_PER_REGION])).unwrap();
+        let mut w = BlinearRegionWriter::open_for_merge(dir.path(), 0, 0, 6).unwrap();
+        w.write_chunk(0, 0, b"new");
+        w.write_chunk(5, 0, b"extra");
+        w.finish().unwrap();
+        let (slots, stamps) = read(&std::fs::read(&path).unwrap()).unwrap();
+        let mut want = chunks.to_vec();
+        want[0] = Some(b"new".to_vec());
+        want[5] = Some(b"extra".to_vec());
+        assert_eq!(slots.to_vec(), want);
+        assert_eq!((stamps[0], stamps[63]), (0, 7));
+
+        drop_chunks(&path, &[(5, 0)], 6).unwrap();
+        let present = chunks_present(&path).unwrap();
+        assert!(!present[5] && present[0] && present[1023]);
+
+        let swap = path.with_file_name("r.0.0.b_linear.swp");
+        std::fs::write(&swap, b"").unwrap();
+        assert!(BlinearRegionWriter::open_for_merge(dir.path(), 0, 0, 6).is_err());
+        std::fs::remove_file(&swap).unwrap();
+
+        let good = std::fs::read(&path).unwrap();
+        for cut in [0, 100, 150, good.len() - 1] {
+            std::fs::write(&path, &good[..cut]).unwrap();
+            assert!(
+                BlinearRegionWriter::open_for_merge(dir.path(), 0, 0, 6).is_err(),
+                "{cut}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap().len(), cut, "left as it was");
+        }
     }
 }

@@ -234,7 +234,9 @@ pub fn place_objects(editor: &mut WorldEditor, cell: Cell, x: i32, ground_y: i32
         // Two blocks at least: that is what reads as a hedge in the game, and what
         // a mapped barrier=hedge gets.
         Kind::Hedge => {
-            let leaf = hedge_leaf(x, z);
+            let stretch = crate::land_cover::coord_hash(x.div_euclid(12), z.div_euclid(12));
+            let leaf = crate::nature_region::plants::hedge(editor, x, z, stretch)
+                .unwrap_or_else(|| hedge_leaf(x, z));
             column(editor, blocks_tall(cell.height, 2, 4), &|_| leaf);
         }
         Kind::Bush => {
@@ -244,7 +246,10 @@ pub fn place_objects(editor: &mut WorldEditor, cell: Cell, x: i32, ground_y: i32
             });
         }
         Kind::Bed => {
-            let plant = bed_plant(x, z);
+            let plant = match bed_plant(x, z) {
+                BLUE_FLOWER if editor.nature().is_some() => ALLIUM,
+                plant => plant,
+            };
             column(editor, 1, &|_| plant);
         }
         Kind::Fence => column(editor, blocks_tall(cell.height, 1, 2), &|_| SPRUCE_FENCE),

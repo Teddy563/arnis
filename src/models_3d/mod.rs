@@ -4,6 +4,7 @@ mod decisions;
 mod download;
 pub(crate) mod entries;
 pub(crate) mod footprint;
+pub(crate) mod pins;
 pub(crate) mod pipeline;
 mod published;
 pub(crate) mod voxelize;
@@ -307,7 +308,10 @@ pub(crate) const TREE_SWEEP_REACH: i32 = 10;
 pub(crate) fn stamp_voxels(editor: &mut WorldEditor, voxels: &[([i32; 3], Block)]) {
     clear_trees_in_footprint(editor, voxels);
     for &([x, y, z], block) in voxels {
-        editor.set_block_absolute(block, x, y, z, None, Some(&[]));
+        let block = crate::block_definitions::BlockWithProperties::simple(block);
+        if let Some(block) = editor.prop_block(block, (x, y, z), true) {
+            editor.set_block_with_properties_absolute(block, x, y, z, None, Some(&[]));
+        }
     }
 }
 
@@ -458,7 +462,7 @@ mod tests {
         assert!(footprint_tag(std::iter::empty()).is_none());
         assert!(may_replace(&HashMap::from([(
             "wikidata".to_string(),
-            " Q35525".to_string()
+            " Q1000623".to_string()
         )])));
         assert!(!may_replace(&HashMap::from([(
             "wikidata".to_string(),

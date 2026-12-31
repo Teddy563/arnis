@@ -106,6 +106,10 @@ fn conv_door(props: Option<&Value>, id: u16, species: &str) -> LuantiNode {
         ("spruce", true) => "mcl_doors:door_spruce_t_1",
         ("birch", false) => "mcl_doors:door_birch_b_1",
         ("birch", true) => "mcl_doors:door_birch_t_1",
+        ("jungle", false) => "mcl_doors:door_jungle_b_1",
+        ("jungle", true) => "mcl_doors:door_jungle_t_1",
+        ("pale_oak", false) => "mcl_doors:door_pale_oak_b_1",
+        ("pale_oak", true) => "mcl_doors:door_pale_oak_t_1",
         ("iron", false) => "mcl_doors:iron_door_b_1",
         ("iron", true) => "mcl_doors:iron_door_t_1",
         (_, false) => "mcl_doors:door_oak_b_1",
@@ -311,6 +315,7 @@ pub fn to_luanti_node(block: Block, game: LuantiGame, props: Option<&Value>) -> 
 }
 
 fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
+    let block = crate::block_definitions::export_stand_in(block);
     let name = match block.id() {
         0 => "mcl_trees:tree_mangrove",
         1 => "air",
@@ -561,6 +566,7 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
             )
         }
         237 => "mcl_core:reeds",        // SUGAR_CANE
+        640 => "mcl_core:reeds",        // BAMBOO
         238 => "mcl_core:water_source", // SEAGRASS
         239 => "mcl_core:water_source", // KELP_PLANT
         240 => "mcl_stairs:slab_quartzblock",
@@ -616,7 +622,7 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         270 => return conv_stair(props, "mcl_stairs:stair_blackstone"),    // BLACKSTONE_STAIRS
         271 => "mcl_blackstone:wall",
         272 => "mcl_walls:diorite",
-        273 | 553 => "mcl_stairs:slab_deepslate_polished",
+        273 => "mcl_stairs:slab_deepslate_polished",
         274 => "mcl_signs:wall_sign_oak",
         275 => "mcl_banners:hanging_banner", // BLUE_WALL_BANNER
         276 => "mcl_fences:jungle_fence",
@@ -642,6 +648,8 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         298 => "mcl_deepslate:deepslate_chiseled",
         300 => "mcl_buttons:button_birch_off",
         301 => "mcl_core:cobweb",
+        554 => "mcl_mobspawners:spawner",
+        555 => "mcl_torches:torch_wall",
         302 => "mcl_stairs:slab_dark_oak",
         303 => "mcl_stairs:slab_jungle",
         304 => return conv_stair(props, "mcl_stairs:stair_jungle"), // JUNGLE_STAIRS
@@ -740,7 +748,8 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         384 => return conv_door(props, block.id(), "iron"),
         // Cave worldgen (--caves).
         385 => "mcl_core:lava_source",
-        386 => "mcl_core:obsidian",
+        386 | 700 => "mcl_core:obsidian",
+        701 => "mcl_core:water_source", // BUBBLE_COLUMN
         387 => "mcl_core:ice",
         388 => "mcl_core:blue_ice",
         389 => "mcl_powder_snow:powder_snow",
@@ -844,6 +853,8 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         466 => "mcl_flowers:peony_top",
         467 => "mcl_farming:sweet_berry_bush_3",
         468 => "mcl_farming:pumpkin",
+        940 => "mcl_farming:pumpkintige_unconnect", // PUMPKIN_STEM
+        941 => "mcl_farming:melontige_unconnect",   // MELON_STEM
         469 => "mcl_flowers:waterlily",
         470 => "mcl_core:cactus",
         471 => "mcl_core:dirt_with_grass_snow",
@@ -862,6 +873,10 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         484 => "mcl_farming:melon",
         485 => "mcl_loom:loom",
         486 => "mcl_smithing_table:table",
+        720 => "mcl_bells:bell",
+        721 => "mcl_fletching_table:fletching_table",
+        722 => "mcl_cartography_table:cartography_table",
+        723 => "mcl_stonecutter:stonecutter",
         487 => "mcl_nether:netheriteblock",
         488 => "mcl_trees:wood_mangrove",
         489 => return conv_stair(props, "mcl_stairs:stair_mangrove"),
@@ -913,6 +928,19 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         526 => "mcl_trees:bark_stripped_warped",
         // Only Java worlds hold a hydrant's invisible cell; Luanti has no barrier node.
         527 => "air",
+        553 => "air", // LEAF_LITTER: no Luanti node
+        556 | 557 | 558 | 562 | 563 | 564 | 565 | 566 | 567 | 568 | 569 | 570 | 573 | 574 | 576
+        | 579 | 580 | 582 | 583 | 589 | 594 | 596 | 598 => "air", // beds, candles, wire, doors, pots and chains: no Luanti node
+        559 | 560 | 577 | 585 => "mcl_core:stonebrickcarved", // tuff bricks
+        578 => "mcl_stairs:slab_stonebrick",
+        561 | 575 | 587 | 588 | 590 | 591 | 593 | 595 | 597 | 599 | 600 | 601 => {
+            "mcl_copper:block_cut"
+        }
+        592 => "mcl_stairs:slab_copper_cut",
+        571 | 572 => "mcl_mangrove:mangrove_roots",
+        581 => "mcl_colorblocks:hardened_clay_red",
+        584 => "mcl_mobspawners:spawner",
+        586 => "mcl_core:stonebrickcarved",
         528 => "mcl_wool:lime",
         529 => "mcl_colorblocks:concrete_powder_lime",
         // Copper door and grate as the nearest node.
@@ -921,6 +949,7 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         532 => return conv_door(props, block.id(), "iron"),
         533 => "mcl_copper:block_exposed_cut",
         534 => "mcl_stairs:slab_copper_weathered_cut",
+        650 => return conv_door(props, block.id(), "pale_oak"),
         // No crimson door in mcl_doors: the dark oak one.
         535 => return conv_door(props, block.id(), "dark_oak"),
         536 => return conv_flat(props, "mcl_panes:pane_orange_flat"),
@@ -945,6 +974,25 @@ fn to_mineclonia_node(block: Block, props: Option<&Value>) -> LuantiNode {
         550 => "mcl_flowers:allium",
         551 => return conv_flat(props, "mcl_panes:pane_silver_flat"),
         552 => return conv_flat(props, "mcl_panes:pane_brown_flat"),
+        602 => "mcl_portals:end_portal_frame",
+        603 => "mcl_monster_eggs:monster_egg_stonebrick",
+        604 => "mcl_torches:torch",
+        605 => "mcl_stairs:slab_birch",
+        606 => return conv_stair(props, "mcl_stairs:stair_birch"),
+        607 => return conv_door(props, block.id(), "jungle"),
+        608 => "mcl_trees:wood_jungle",
+        609 => "mcl_colorblocks:glazed_terracotta_purple",
+        610 => return conv_stair(props, "mcl_stairs:stair_sandstone"),
+        611 => "mcl_stairs:slab_sandstone",
+        612 => "mcl_sus_nodes:sand",
+        613 => "mcl_sus_nodes:gravel",
+        614 => "mcl_tnt:tnt",
+        615 => "mcl_pistons:piston_sticky_off",
+        616 => "mcl_repeaters:repeater_off_1",
+        617 => "mcl_flowerpots:flower_pot_mushroom_red",
+        873 => return conv_flat(props, "mcl_panes:pane_cyan_flat"),
+        874 => return conv_flat(props, "mcl_panes:pane_light_blue_flat"),
+        875 => return conv_flat(props, "mcl_panes:pane_white_flat"),
         _ => "mcl_core:stone",
     };
     LuantiNode {

@@ -354,6 +354,8 @@ impl Block {
             203 => "sea_lantern",
             204 => "polished_diorite_slab",
             205 => "beetroots",
+            940 => "pumpkin_stem",
+            941 => "melon_stem",
             206 => "wheat",
             207 => "green_concrete",
             208 => "brick_wall",
@@ -386,6 +388,7 @@ impl Block {
             235 => "potted_poppy",
             236 => "oak_trapdoor",
             237 => "sugar_cane",
+            640 => "bamboo",
             238 => "seagrass",
             239 => "kelp_plant",
             240 => "quartz_slab",
@@ -609,6 +612,7 @@ impl Block {
             467 => "sweet_berry_bush",
             468 => "pumpkin",
             469 => "lily_pad",
+            701 => "bubble_column",
             470 => "cactus",
             471 => "grass_block",
             472 => "podzol",
@@ -687,7 +691,154 @@ impl Block {
             550 => "potted_allium",
             551 => "light_gray_stained_glass_pane",
             552 => "brown_stained_glass_pane",
-            553 => "polished_tuff_slab",
+            553 => "leaf_litter",
+            554 => "spawner",
+            555 => "wall_torch",
+            556 => "black_bed",
+            557 => "blue_bed",
+            558 => "brown_bed",
+            559 => "chiseled_tuff",
+            560 => "chiseled_tuff_bricks",
+            561 => "copper_block",
+            562 => "cyan_bed",
+            563 => "decorated_pot",
+            564 => "gray_bed",
+            565 => "green_bed",
+            566 => "iron_chain",
+            567 => "light_blue_bed",
+            568 => "light_gray_bed",
+            569 => "lime_bed",
+            570 => "magenta_bed",
+            571 => "mangrove_roots",
+            572 => "muddy_mangrove_roots",
+            573 => "orange_bed",
+            574 => "oxidized_copper_trapdoor",
+            575 => "oxidized_cut_copper",
+            576 => "pink_bed",
+            577 => "polished_tuff",
+            578 => "polished_tuff_slab",
+            579 => "potted_dead_bush",
+            580 => "purple_bed",
+            581 => "red_glazed_terracotta",
+            582 => "redstone_wire",
+            583 => "tripwire",
+            584 => "trial_spawner",
+            585 => "tuff_bricks",
+            586 => "vault",
+            587 => "waxed_chiseled_copper",
+            588 => "waxed_copper_bulb",
+            589 => "waxed_copper_door",
+            590 => "waxed_copper_grate",
+            591 => "waxed_cut_copper",
+            592 => "waxed_cut_copper_slab",
+            593 => "waxed_oxidized_chiseled_copper",
+            594 => "waxed_oxidized_copper_door",
+            595 => "waxed_oxidized_copper_grate",
+            596 => "waxed_oxidized_copper_trapdoor",
+            597 => "waxed_oxidized_cut_copper",
+            598 => "yellow_bed",
+            599 => "waxed_oxidized_copper_bulb",
+            600 => "waxed_weathered_copper_bulb",
+            601 => "waxed_exposed_copper_bulb",
+            873 => "cyan_stained_glass_pane",
+            874 => "light_blue_stained_glass_pane",
+            875 => "white_stained_glass_pane",
+            650 => "pale_oak_door",
+            602 => "end_portal_frame",
+            603 => "infested_stone_bricks",
+            604 => "torch",
+            605 => "birch_slab",
+            606 => "birch_stairs",
+            607 => "jungle_door",
+            608 => "jungle_planks",
+            609 => "purple_glazed_terracotta",
+            610 => "sandstone_stairs",
+            611 => "sandstone_slab",
+            612 => "suspicious_sand",
+            613 => "suspicious_gravel",
+            614 => "tnt",
+            615 => "sticky_piston",
+            616 => "repeater",
+            617 => "potted_red_mushroom",
+            700 => "crying_obsidian",
+            720 => "bell",
+            721 => "fletching_table",
+            722 => "cartography_table",
+            723 => "stonecutter",
+            // Regional styles (605, 606 and 608 are the structures' numbers above).
+            800 => "poplar_planks",
+            801 => "cinnabar_bricks",
+            802 => "sulfur_bricks",
+            803 => "polished_sulfur",
+            804 => "resin_bricks",
+            805 => "acacia_planks",
+            806 => "warped_planks",
+            807 => "prismarine_bricks",
+            808 => "waxed_weathered_cut_copper",
+            809 => "packed_mud",
+            810 => "stripped_birch_log",
+            811 => "stripped_poplar_log",
+            812 => "stripped_jungle_log",
+            813 => "stripped_oak_log",
+            814 => "stripped_cherry_log",
+            815 => "stripped_pale_oak_log",
+            816 => "white_concrete_stairs",
+            817 => "white_concrete_slab",
+            818 => "light_gray_concrete_stairs",
+            819 => "light_gray_concrete_slab",
+            820 => "gray_concrete_stairs",
+            821 => "gray_concrete_slab",
+            822 => "black_concrete_stairs",
+            823 => "black_concrete_slab",
+            824 => "blue_concrete_stairs",
+            825 => "blue_concrete_slab",
+            826 => "light_blue_concrete_stairs",
+            827 => "light_blue_concrete_slab",
+            828 => "cyan_concrete_stairs",
+            829 => "cyan_concrete_slab",
+            830 => "green_concrete_stairs",
+            831 => "green_concrete_slab",
+            832 => "red_concrete_stairs",
+            833 => "red_concrete_slab",
+            834 => "brown_concrete_stairs",
+            835 => "brown_concrete_slab",
+            836 => "orange_concrete_stairs",
+            837 => "orange_concrete_slab",
+            838 => "yellow_concrete_stairs",
+            839 => "yellow_concrete_slab",
+            840 => "pink_concrete_stairs",
+            841 => "pink_concrete_slab",
+            842 => "lime_concrete_stairs",
+            843 => "lime_concrete_slab",
+            844 => "magenta_concrete_stairs",
+            845 => "magenta_concrete_slab",
+            846 => "purple_concrete_stairs",
+            847 => "purple_concrete_slab",
+            848 => "poplar_stairs",
+            849 => "poplar_slab",
+            850 => "cinnabar_brick_stairs",
+            851 => "cinnabar_brick_slab",
+            852 => "sulfur_brick_stairs",
+            853 => "sulfur_brick_slab",
+            854 => "polished_sulfur_stairs",
+            855 => "polished_sulfur_slab",
+            856 => "resin_brick_stairs",
+            857 => "resin_brick_slab",
+            858 => "acacia_stairs",
+            859 => "acacia_slab",
+            860 => "prismarine_brick_stairs",
+            861 => "prismarine_brick_slab",
+            862 => "prismarine_stairs",
+            863 => "prismarine_slab",
+            864 => "waxed_weathered_cut_copper_stairs",
+            865 => "pale_oak_stairs",
+            866 => "pale_oak_slab",
+            867 => "smooth_red_sandstone_stairs",
+            868 => "tuff_stairs",
+            869 => "tuff_slab",
+            870 => "tuff_brick_stairs",
+            871 => "tuff_brick_slab",
+            872 => "polished_tuff_stairs",
             _ => return drawn_name(self.id),
         })
         // Block ids are u16 handles; keep the name and property tables in sync
@@ -750,6 +901,11 @@ impl Block {
                 map
             })),
             // Field crops: ripe beetroots, then the young stage of each crop.
+            940 | 941 => Some(Value::Compound({
+                let mut map = HashMap::new();
+                map.insert("age".to_string(), Value::String("7".to_string()));
+                map
+            })),
             205 | 206 => Some(Value::Compound({
                 let mut map: HashMap<String, Value> = HashMap::new();
                 map.insert("age".to_string(), Value::String("3".to_string()));
@@ -1704,11 +1860,75 @@ pub const BROWN_GLAZED_TERRACOTTA: Block = Block::new(549);
 pub const POTTED_ALLIUM: Block = Block::new(550);
 pub const LIGHT_GRAY_STAINED_GLASS_PANE: Block = Block::new(551);
 pub const BROWN_STAINED_GLASS_PANE: Block = Block::new(552);
-pub const POLISHED_TUFF_SLAB: Block = Block::new(553);
+/// Fallen leaves, a carpet of up to four segments (`segment_amount`).
+pub const LEAF_LITTER: Block = Block::new(553);
+pub const SPAWNER: Block = Block::new(554);
+pub const WALL_TORCH: Block = Block::new(555);
+pub const BLACK_BED: Block = Block::new(556);
+pub const BLUE_BED: Block = Block::new(557);
+pub const BROWN_BED: Block = Block::new(558);
+pub const CHISELED_TUFF: Block = Block::new(559);
+pub const CHISELED_TUFF_BRICKS: Block = Block::new(560);
+pub const COPPER_BLOCK: Block = Block::new(561);
+pub const CYAN_BED: Block = Block::new(562);
+pub const DECORATED_POT: Block = Block::new(563);
+pub const GRAY_BED: Block = Block::new(564);
+pub const GREEN_BED: Block = Block::new(565);
+pub const IRON_CHAIN: Block = Block::new(566);
+pub const LIGHT_BLUE_BED: Block = Block::new(567);
+pub const LIGHT_GRAY_BED: Block = Block::new(568);
+pub const LIME_BED: Block = Block::new(569);
+pub const MAGENTA_BED: Block = Block::new(570);
+pub const MANGROVE_ROOTS: Block = Block::new(571);
+pub const MUDDY_MANGROVE_ROOTS: Block = Block::new(572);
+pub const ORANGE_BED: Block = Block::new(573);
+pub const OXIDIZED_COPPER_TRAPDOOR: Block = Block::new(574);
+pub const OXIDIZED_CUT_COPPER: Block = Block::new(575);
+pub const PINK_BED: Block = Block::new(576);
+pub const POLISHED_TUFF: Block = Block::new(577);
+pub const POLISHED_TUFF_SLAB: Block = Block::new(578);
+pub const POTTED_DEAD_BUSH: Block = Block::new(579);
+pub const PURPLE_BED: Block = Block::new(580);
+pub const RED_GLAZED_TERRACOTTA: Block = Block::new(581);
+pub const REDSTONE_WIRE: Block = Block::new(582);
+pub const TRIPWIRE: Block = Block::new(583);
+pub const TRIAL_SPAWNER: Block = Block::new(584);
+pub const TUFF_BRICKS: Block = Block::new(585);
+pub const VAULT: Block = Block::new(586);
+pub const WAXED_CHISELED_COPPER: Block = Block::new(587);
+pub const WAXED_COPPER_BULB: Block = Block::new(588);
+pub const WAXED_COPPER_DOOR: Block = Block::new(589);
+pub const WAXED_COPPER_GRATE: Block = Block::new(590);
+pub const WAXED_CUT_COPPER: Block = Block::new(591);
+pub const WAXED_CUT_COPPER_SLAB: Block = Block::new(592);
+pub const WAXED_OXIDIZED_CHISELED_COPPER: Block = Block::new(593);
+pub const WAXED_OXIDIZED_COPPER_DOOR: Block = Block::new(594);
+pub const WAXED_OXIDIZED_COPPER_GRATE: Block = Block::new(595);
+pub const WAXED_OXIDIZED_COPPER_TRAPDOOR: Block = Block::new(596);
+pub const WAXED_OXIDIZED_CUT_COPPER: Block = Block::new(597);
+pub const YELLOW_BED: Block = Block::new(598);
+pub const WAXED_OXIDIZED_COPPER_BULB: Block = Block::new(599);
+pub const WAXED_WEATHERED_COPPER_BULB: Block = Block::new(600);
+pub const WAXED_EXPOSED_COPPER_BULB: Block = Block::new(601);
+pub const TNT: Block = Block::new(614);
+pub const STICKY_PISTON: Block = Block::new(615);
+pub const REPEATER: Block = Block::new(616);
+pub const POTTED_RED_MUSHROOM: Block = Block::new(617);
+pub const CYAN_STAINED_GLASS_PANE: Block = Block::new(873);
+pub const LIGHT_BLUE_STAINED_GLASS_PANE: Block = Block::new(874);
+pub const WHITE_STAINED_GLASS_PANE: Block = Block::new(875);
+pub const PALE_OAK_DOOR: Block = Block::new(650);
+pub const CRYING_OBSIDIAN: Block = Block::new(700);
+// Village blocks: a bell and the work blocks the generator lacked.
+pub const BELL: Block = Block::new(720);
+pub const FLETCHING_TABLE: Block = Block::new(721);
+pub const CARTOGRAPHY_TABLE: Block = Block::new(722);
+pub const STONECUTTER: Block = Block::new(723);
 pub const ORANGE_CONCRETE: Block = Block::new(145);
 pub const REDSTONE_LAMP: Block = Block::new(218);
 // Reuses the retired open-trapdoor slot.
 pub const SUGAR_CANE: Block = Block::new(237);
+pub const BAMBOO: Block = Block::new(640);
 
 // Aeroplane livery and jetbridge blocks.
 pub const PURPUR_BLOCK: Block = Block::new(368);
@@ -1815,6 +2035,7 @@ pub const PEONY_UPPER: Block = Block::new(466);
 pub const SWEET_BERRY_BUSH: Block = Block::new(467);
 pub const PUMPKIN: Block = Block::new(468);
 pub const LILY_PAD: Block = Block::new(469);
+pub const BUBBLE_COLUMN: Block = Block::new(701);
 pub const CACTUS: Block = Block::new(470);
 pub const SNOWY_GRASS_BLOCK: Block = Block::new(471);
 pub const SNOWY_PODZOL: Block = Block::new(472);
@@ -1866,6 +2087,8 @@ pub const LAPIS_BLOCK: Block = Block::new(519);
 pub const RED_SAND: Block = Block::new(520);
 pub const RED_SANDSTONE: Block = Block::new(521);
 // Sub-256 so farmland sections keep the one-byte storage and its merge fast path.
+pub const PUMPKIN_STEM: Block = Block::new(940);
+pub const MELON_STEM: Block = Block::new(941);
 pub const BEETROOTS: Block = Block::new(205);
 pub const WHEAT_YOUNG: Block = Block::new(206);
 pub const CARROTS_YOUNG: Block = Block::new(209);
@@ -1888,6 +2111,154 @@ pub const SNOW_LAYERS: [Block; 7] = [
     Block::new(478),
     Block::new(479),
 ];
+
+/// The older block Luanti and Hytale worlds take for one added for the regional styles.
+// shortcut: colour family only; map them by name once those formats matter to the styles.
+pub(crate) fn export_stand_in(block: Block) -> Block {
+    if !matches!(block.id(), 605 | 606 | 608 | 800..=872) {
+        return block;
+    }
+    let name = block.name();
+    let (stem, shape) = if let Some(stem) = name.strip_suffix("_stairs") {
+        (stem, Some(true))
+    } else if let Some(stem) = name.strip_suffix("_slab") {
+        (stem, Some(false))
+    } else {
+        (name, None)
+    };
+    let full = match stem {
+        "poplar" | "poplar_planks" => POLISHED_ANDESITE,
+        "cinnabar_brick" | "cinnabar_bricks" => RED_TERRACOTTA,
+        "birch" | "sulfur_brick" | "sulfur_bricks" | "polished_sulfur" => BIRCH_PLANKS,
+        "resin_brick" | "resin_bricks" => ORANGE_TERRACOTTA,
+        "jungle" | "jungle_planks" => OAK_PLANKS,
+        "acacia" | "acacia_planks" | "smooth_red_sandstone" => TERRACOTTA,
+        "warped" | "warped_planks" | "prismarine" | "prismarine_brick" | "prismarine_bricks" => {
+            DARK_PRISMARINE
+        }
+        "waxed_cut_copper" => WAXED_COPPER_BLOCK,
+        "waxed_exposed_cut_copper" => WAXED_EXPOSED_COPPER,
+        "waxed_weathered_cut_copper" => WAXED_OXIDIZED_COPPER,
+        "pale_oak" => PALE_OAK_PLANKS,
+        "tuff" | "tuff_brick" | "polished_tuff" => TUFF,
+        "packed_mud" => MUD,
+        "stripped_oak_log" | "stripped_jungle_log" => OAK_LOG,
+        "stripped_cherry_log" => CHERRY_LOG,
+        "stripped_birch_log" | "stripped_poplar_log" | "stripped_pale_oak_log" => BIRCH_LOG,
+        // The concretes keep their own colour as a full block.
+        _ => (0..605)
+            .map(Block::from_raw_id)
+            .find(|b| b.try_name() == Some(stem))
+            .unwrap_or(STONE_BRICKS),
+    };
+    match shape {
+        Some(true) => get_stair_block_for_material(full),
+        Some(false) => get_slab_block_for_material(full),
+        None => full,
+    }
+}
+
+/// The full blocks added for the regional styles.
+fn is_added_full_block(block: Block) -> bool {
+    matches!(
+        block,
+        POPLAR_PLANKS
+            | CINNABAR_BRICKS
+            | SULFUR_BRICKS
+            | POLISHED_SULFUR
+            | RESIN_BRICKS
+            | JUNGLE_PLANKS
+            | ACACIA_PLANKS
+            | WARPED_PLANKS
+            | PRISMARINE_BRICKS
+            | WAXED_WEATHERED_CUT_COPPER
+            | PACKED_MUD
+            | STRIPPED_BIRCH_LOG
+            | STRIPPED_POPLAR_LOG
+            | STRIPPED_JUNGLE_LOG
+            | STRIPPED_OAK_LOG
+            | STRIPPED_CHERRY_LOG
+            | STRIPPED_PALE_OAK_LOG
+    )
+}
+
+// Full blocks, stairs and slabs for the regional styles.
+pub const POPLAR_PLANKS: Block = Block::new(800);
+pub const CINNABAR_BRICKS: Block = Block::new(801);
+pub const SULFUR_BRICKS: Block = Block::new(802);
+pub const POLISHED_SULFUR: Block = Block::new(803);
+pub const RESIN_BRICKS: Block = Block::new(804);
+pub const JUNGLE_PLANKS: Block = Block::new(608);
+pub const ACACIA_PLANKS: Block = Block::new(805);
+pub const WARPED_PLANKS: Block = Block::new(806);
+pub const PRISMARINE_BRICKS: Block = Block::new(807);
+pub const WAXED_WEATHERED_CUT_COPPER: Block = Block::new(808);
+pub const PACKED_MUD: Block = Block::new(809);
+pub const STRIPPED_BIRCH_LOG: Block = Block::new(810);
+pub const STRIPPED_POPLAR_LOG: Block = Block::new(811);
+pub const STRIPPED_JUNGLE_LOG: Block = Block::new(812);
+pub const STRIPPED_OAK_LOG: Block = Block::new(813);
+pub const STRIPPED_CHERRY_LOG: Block = Block::new(814);
+pub const STRIPPED_PALE_OAK_LOG: Block = Block::new(815);
+pub const WHITE_CONCRETE_STAIRS: Block = Block::new(816);
+pub const WHITE_CONCRETE_SLAB: Block = Block::new(817);
+pub const LIGHT_GRAY_CONCRETE_STAIRS: Block = Block::new(818);
+pub const LIGHT_GRAY_CONCRETE_SLAB: Block = Block::new(819);
+pub const GRAY_CONCRETE_STAIRS: Block = Block::new(820);
+pub const GRAY_CONCRETE_SLAB: Block = Block::new(821);
+pub const BLACK_CONCRETE_STAIRS: Block = Block::new(822);
+pub const BLACK_CONCRETE_SLAB: Block = Block::new(823);
+pub const BLUE_CONCRETE_STAIRS: Block = Block::new(824);
+pub const BLUE_CONCRETE_SLAB: Block = Block::new(825);
+pub const LIGHT_BLUE_CONCRETE_STAIRS: Block = Block::new(826);
+pub const LIGHT_BLUE_CONCRETE_SLAB: Block = Block::new(827);
+pub const CYAN_CONCRETE_STAIRS: Block = Block::new(828);
+pub const CYAN_CONCRETE_SLAB: Block = Block::new(829);
+pub const GREEN_CONCRETE_STAIRS: Block = Block::new(830);
+pub const GREEN_CONCRETE_SLAB: Block = Block::new(831);
+pub const RED_CONCRETE_STAIRS: Block = Block::new(832);
+pub const RED_CONCRETE_SLAB: Block = Block::new(833);
+pub const BROWN_CONCRETE_STAIRS: Block = Block::new(834);
+pub const BROWN_CONCRETE_SLAB: Block = Block::new(835);
+pub const ORANGE_CONCRETE_STAIRS: Block = Block::new(836);
+pub const ORANGE_CONCRETE_SLAB: Block = Block::new(837);
+pub const YELLOW_CONCRETE_STAIRS: Block = Block::new(838);
+pub const YELLOW_CONCRETE_SLAB: Block = Block::new(839);
+pub const PINK_CONCRETE_STAIRS: Block = Block::new(840);
+pub const PINK_CONCRETE_SLAB: Block = Block::new(841);
+pub const LIME_CONCRETE_STAIRS: Block = Block::new(842);
+pub const LIME_CONCRETE_SLAB: Block = Block::new(843);
+pub const MAGENTA_CONCRETE_STAIRS: Block = Block::new(844);
+pub const MAGENTA_CONCRETE_SLAB: Block = Block::new(845);
+pub const PURPLE_CONCRETE_STAIRS: Block = Block::new(846);
+pub const PURPLE_CONCRETE_SLAB: Block = Block::new(847);
+pub const POPLAR_STAIRS: Block = Block::new(848);
+pub const POPLAR_SLAB: Block = Block::new(849);
+pub const CINNABAR_BRICK_STAIRS: Block = Block::new(850);
+pub const CINNABAR_BRICK_SLAB: Block = Block::new(851);
+pub const SULFUR_BRICK_STAIRS: Block = Block::new(852);
+pub const SULFUR_BRICK_SLAB: Block = Block::new(853);
+pub const POLISHED_SULFUR_STAIRS: Block = Block::new(854);
+pub const POLISHED_SULFUR_SLAB: Block = Block::new(855);
+pub const RESIN_BRICK_STAIRS: Block = Block::new(856);
+pub const RESIN_BRICK_SLAB: Block = Block::new(857);
+pub const ACACIA_STAIRS: Block = Block::new(858);
+pub const ACACIA_SLAB: Block = Block::new(859);
+pub const PRISMARINE_BRICK_STAIRS: Block = Block::new(860);
+pub const PRISMARINE_BRICK_SLAB: Block = Block::new(861);
+pub const PRISMARINE_STAIRS: Block = Block::new(862);
+pub const PRISMARINE_SLAB: Block = Block::new(863);
+pub const WAXED_WEATHERED_CUT_COPPER_STAIRS: Block = Block::new(864);
+pub const PALE_OAK_STAIRS: Block = Block::new(865);
+pub const PALE_OAK_SLAB: Block = Block::new(866);
+pub const BIRCH_STAIRS: Block = Block::new(606);
+pub const BIRCH_SLAB: Block = Block::new(605);
+pub const SMOOTH_RED_SANDSTONE_STAIRS: Block = Block::new(867);
+pub const TUFF_STAIRS: Block = Block::new(868);
+pub const TUFF_SLAB: Block = Block::new(869);
+pub const TUFF_BRICK_STAIRS: Block = Block::new(870);
+pub const TUFF_BRICK_SLAB: Block = Block::new(871);
+pub const POLISHED_TUFF_STAIRS: Block = Block::new(872);
 
 /// Maps a block to a stair variant in the same colour family.
 #[inline]
@@ -2000,6 +2371,7 @@ pub fn get_stair_block_for_material(material: Block) -> Block {
         GRASS_BLOCK => MOSSY_COBBLESTONE_STAIRS,
         MOSS_BLOCK => MOSSY_COBBLESTONE_STAIRS,
 
+        _ if is_added_full_block(material) => stairs_true_colour(material),
         _ => STONE_BRICK_STAIRS,
     }
 }
@@ -2037,7 +2409,177 @@ pub fn get_slab_block_for_material(material: Block) -> Block {
         BIRCH_PLANKS => CUT_SANDSTONE_SLAB,
         PALE_OAK_PLANKS => SMOOTH_QUARTZ_SLAB,
         SANDSTONE | SMOOTH_SANDSTONE => SMOOTH_SANDSTONE_SLAB,
+        _ if is_added_full_block(material) => slab_true_colour(material),
         _ => STONE_BRICK_SLAB,
+    }
+}
+
+/// The stairs nearest a full block in its true colour, for the regional styles:
+/// [`get_stair_block_for_material`] keeps the stone stairs default worlds are built with.
+pub fn stairs_true_colour(material: Block) -> Block {
+    match material {
+        WHITE_CONCRETE => WHITE_CONCRETE_STAIRS,
+        LIGHT_GRAY_CONCRETE => LIGHT_GRAY_CONCRETE_STAIRS,
+        GRAY_CONCRETE => GRAY_CONCRETE_STAIRS,
+        BLACK_CONCRETE => BLACK_CONCRETE_STAIRS,
+        BLUE_CONCRETE => BLUE_CONCRETE_STAIRS,
+        LIGHT_BLUE_CONCRETE => LIGHT_BLUE_CONCRETE_STAIRS,
+        CYAN_CONCRETE => CYAN_CONCRETE_STAIRS,
+        GREEN_CONCRETE | GREEN_STAINED_HARDENED_CLAY | LIME_TERRACOTTA | MOSS_BLOCK => {
+            GREEN_CONCRETE_STAIRS
+        }
+        RED_CONCRETE => RED_CONCRETE_STAIRS,
+        BROWN_CONCRETE => BROWN_CONCRETE_STAIRS,
+        ORANGE_CONCRETE => ORANGE_CONCRETE_STAIRS,
+        YELLOW_CONCRETE => YELLOW_CONCRETE_STAIRS,
+        PINK_CONCRETE => PINK_CONCRETE_STAIRS,
+        LIME_CONCRETE => LIME_CONCRETE_STAIRS,
+        MAGENTA_CONCRETE => MAGENTA_CONCRETE_STAIRS,
+        PURPLE_CONCRETE => PURPLE_CONCRETE_STAIRS,
+        POPLAR_PLANKS | STRIPPED_POPLAR_LOG => POPLAR_STAIRS,
+        CINNABAR_BRICKS | RED_TERRACOTTA | PINK_TERRACOTTA => CINNABAR_BRICK_STAIRS,
+        SULFUR_BRICKS => SULFUR_BRICK_STAIRS,
+        POLISHED_SULFUR | HAY_BALE => POLISHED_SULFUR_STAIRS,
+        RESIN_BRICKS => RESIN_BRICK_STAIRS,
+        WARPED_PLANKS => WARPED_STAIRS,
+        PRISMARINE => PRISMARINE_STAIRS,
+        TUFF => TUFF_STAIRS,
+        POLISHED_TUFF => POLISHED_TUFF_STAIRS,
+        PALE_OAK_PLANKS | BIRCH_LOG => PALE_OAK_STAIRS,
+        BIRCH_PLANKS | STRIPPED_BIRCH_LOG => BIRCH_STAIRS,
+        JUNGLE_PLANKS => JUNGLE_STAIRS,
+        ACACIA_PLANKS | ORANGE_TERRACOTTA => ACACIA_STAIRS,
+        CHERRY_PLANKS | WHITE_TERRACOTTA | STRIPPED_CHERRY_LOG => CHERRY_STAIRS,
+        MANGROVE_PLANKS => MANGROVE_STAIRS,
+        CRIMSON_PLANKS => CRIMSON_STAIRS,
+        SPRUCE_PLANKS | BROWN_CONCRETE_POWDER | JUNGLE_LOG | OAK_LOG => SPRUCE_STAIRS,
+        DARK_OAK_PLANKS | BROWN_TERRACOTTA | DARK_OAK_LOG | SPRUCE_LOG | MANGROVE_LOG => {
+            DARK_OAK_STAIRS
+        }
+        OAK_PLANKS | STRIPPED_JUNGLE_LOG | STRIPPED_OAK_LOG => OAK_STAIRS,
+        PURPUR_BLOCK => PURPUR_STAIRS,
+        QUARTZ_BLOCK => QUARTZ_STAIRS,
+        SMOOTH_QUARTZ
+        | BONE_BLOCK
+        | CALCITE
+        | QUARTZ_BRICKS
+        | QUARTZ_PILLAR
+        | CHISELED_QUARTZ_BLOCK
+        | STRIPPED_PALE_OAK_LOG => SMOOTH_QUARTZ_STAIRS,
+        BLACKSTONE => BLACKSTONE_STAIRS,
+        DIORITE => DIORITE_STAIRS,
+        ANDESITE => ANDESITE_STAIRS,
+        COBBLESTONE => COBBLESTONE_STAIRS,
+        STONE => STONE_STAIRS,
+        MOSSY_COBBLESTONE => MOSSY_COBBLESTONE_STAIRS,
+        POLISHED_DIORITE | MUSHROOM_STEM | CLAY => POLISHED_DIORITE_STAIRS,
+        POLISHED_ANDESITE | SMOOTH_STONE | LIGHT_GRAY_CONCRETE_POWDER => POLISHED_ANDESITE_STAIRS,
+        GRANITE | TERRACOTTA => GRANITE_STAIRS,
+        POLISHED_GRANITE => POLISHED_GRANITE_STAIRS,
+        COBBLED_DEEPSLATE | DEEPSLATE | CYAN_TERRACOTTA | GRAY_CONCRETE_POWDER
+        | POLISHED_BASALT => COBBLED_DEEPSLATE_STAIRS,
+        POLISHED_DEEPSLATE | BASALT | SMOOTH_BASALT => POLISHED_DEEPSLATE_STAIRS,
+        DARK_PRISMARINE => DARK_PRISMARINE_STAIRS,
+        BRICK => BRICK_STAIRS,
+        STONE_BRICKS | CHISELED_STONE_BRICKS | CRACKED_STONE_BRICKS | LIGHT_BLUE_TERRACOTTA => {
+            STONE_BRICK_STAIRS
+        }
+        MOSSY_STONE_BRICKS => MOSSY_STONE_BRICK_STAIRS,
+        PRISMARINE_BRICKS => PRISMARINE_BRICK_STAIRS,
+        TUFF_BRICKS | CHISELED_TUFF | ACACIA_LOG => TUFF_BRICK_STAIRS,
+        DEEPSLATE_BRICKS => DEEPSLATE_BRICK_STAIRS,
+        DEEPSLATE_TILES | MUD | GRAY_TERRACOTTA => DEEPSLATE_TILE_STAIRS,
+        POLISHED_BLACKSTONE_BRICKS | POLISHED_BLACKSTONE => POLISHED_BLACKSTONE_BRICK_STAIRS,
+        NETHER_BRICK | BLACK_TERRACOTTA | CHERRY_LOG => NETHER_BRICK_STAIRS,
+        RED_NETHER_BRICKS => RED_NETHER_BRICK_STAIRS,
+        END_STONE_BRICKS => END_STONE_BRICK_STAIRS,
+        SANDSTONE | SMOOTH_SANDSTONE | CUT_SANDSTONE | CHISELED_SANDSTONE => {
+            SMOOTH_SANDSTONE_STAIRS
+        }
+        SMOOTH_RED_SANDSTONE | RED_SANDSTONE | YELLOW_TERRACOTTA => SMOOTH_RED_SANDSTONE_STAIRS,
+        MUD_BRICKS | PACKED_MUD | COARSE_DIRT | DRIPSTONE_BLOCK | LIGHT_GRAY_TERRACOTTA => {
+            MUD_BRICK_STAIRS
+        }
+        WAXED_COPPER_BLOCK | WAXED_CUT_COPPER => WAXED_CUT_COPPER_STAIRS,
+        WAXED_EXPOSED_COPPER | WAXED_EXPOSED_CUT_COPPER => WAXED_EXPOSED_CUT_COPPER_STAIRS,
+        WAXED_OXIDIZED_COPPER | WAXED_OXIDIZED_CUT_COPPER => WAXED_OXIDIZED_CUT_COPPER_STAIRS,
+        WAXED_WEATHERED_CUT_COPPER => WAXED_WEATHERED_CUT_COPPER_STAIRS,
+        _ => get_stair_block_for_material(material),
+    }
+}
+
+/// The slab that goes with [`stairs_true_colour`].
+pub fn slab_true_colour(material: Block) -> Block {
+    if material == SMOOTH_STONE {
+        return SMOOTH_STONE_SLAB;
+    }
+    match stairs_true_colour(material) {
+        ACACIA_STAIRS => ACACIA_SLAB,
+        ANDESITE_STAIRS => ANDESITE_SLAB,
+        BIRCH_STAIRS => BIRCH_SLAB,
+        BLACK_CONCRETE_STAIRS => BLACK_CONCRETE_SLAB,
+        BLACKSTONE_STAIRS => BLACKSTONE_SLAB,
+        BLUE_CONCRETE_STAIRS => BLUE_CONCRETE_SLAB,
+        BRICK_STAIRS => BRICK_SLAB,
+        BROWN_CONCRETE_STAIRS => BROWN_CONCRETE_SLAB,
+        CHERRY_STAIRS => CHERRY_SLAB,
+        CINNABAR_BRICK_STAIRS => CINNABAR_BRICK_SLAB,
+        COBBLED_DEEPSLATE_STAIRS => COBBLED_DEEPSLATE_SLAB,
+        COBBLESTONE_STAIRS => COBBLESTONE_SLAB,
+        CRIMSON_STAIRS => CRIMSON_SLAB,
+        CYAN_CONCRETE_STAIRS => CYAN_CONCRETE_SLAB,
+        DARK_OAK_STAIRS => DARK_OAK_SLAB,
+        DARK_PRISMARINE_STAIRS => DARK_PRISMARINE_SLAB,
+        DEEPSLATE_BRICK_STAIRS | POLISHED_DEEPSLATE_STAIRS => POLISHED_DEEPSLATE_SLAB,
+        DEEPSLATE_TILE_STAIRS => DEEPSLATE_TILE_SLAB,
+        DIORITE_STAIRS | POLISHED_DIORITE_STAIRS => POLISHED_DIORITE_SLAB,
+        END_STONE_BRICK_STAIRS => END_STONE_BRICK_SLAB,
+        GRANITE_STAIRS | POLISHED_GRANITE_STAIRS => POLISHED_GRANITE_SLAB,
+        GRAY_CONCRETE_STAIRS => GRAY_CONCRETE_SLAB,
+        GREEN_CONCRETE_STAIRS => GREEN_CONCRETE_SLAB,
+        JUNGLE_STAIRS => JUNGLE_SLAB,
+        LIGHT_BLUE_CONCRETE_STAIRS => LIGHT_BLUE_CONCRETE_SLAB,
+        LIGHT_GRAY_CONCRETE_STAIRS => LIGHT_GRAY_CONCRETE_SLAB,
+        LIME_CONCRETE_STAIRS => LIME_CONCRETE_SLAB,
+        MAGENTA_CONCRETE_STAIRS => MAGENTA_CONCRETE_SLAB,
+        MANGROVE_STAIRS => MANGROVE_SLAB,
+        MOSSY_COBBLESTONE_STAIRS => MOSSY_COBBLESTONE_SLAB,
+        MOSSY_STONE_BRICK_STAIRS => MOSSY_STONE_BRICK_SLAB,
+        MUD_BRICK_STAIRS => MUD_BRICK_SLAB,
+        NETHER_BRICK_STAIRS => NETHER_BRICK_SLAB,
+        OAK_STAIRS => OAK_SLAB,
+        ORANGE_CONCRETE_STAIRS => ORANGE_CONCRETE_SLAB,
+        PALE_OAK_STAIRS => PALE_OAK_SLAB,
+        PINK_CONCRETE_STAIRS => PINK_CONCRETE_SLAB,
+        POLISHED_ANDESITE_STAIRS => POLISHED_ANDESITE_SLAB,
+        POLISHED_BLACKSTONE_BRICK_STAIRS => POLISHED_BLACKSTONE_SLAB,
+        POLISHED_SULFUR_STAIRS => POLISHED_SULFUR_SLAB,
+        POLISHED_TUFF_STAIRS => POLISHED_TUFF_SLAB,
+        POPLAR_STAIRS => POPLAR_SLAB,
+        PRISMARINE_BRICK_STAIRS => PRISMARINE_BRICK_SLAB,
+        PRISMARINE_STAIRS => PRISMARINE_SLAB,
+        PURPLE_CONCRETE_STAIRS => PURPLE_CONCRETE_SLAB,
+        PURPUR_STAIRS => PURPUR_SLAB,
+        QUARTZ_STAIRS | SMOOTH_QUARTZ_STAIRS => SMOOTH_QUARTZ_SLAB,
+        RED_CONCRETE_STAIRS => RED_CONCRETE_SLAB,
+        RED_NETHER_BRICK_STAIRS => RED_NETHER_BRICK_SLAB,
+        RESIN_BRICK_STAIRS => RESIN_BRICK_SLAB,
+        SMOOTH_RED_SANDSTONE_STAIRS => SMOOTH_RED_SANDSTONE_SLAB,
+        SMOOTH_SANDSTONE_STAIRS => SMOOTH_SANDSTONE_SLAB,
+        SPRUCE_STAIRS => SPRUCE_SLAB,
+        STONE_BRICK_STAIRS => STONE_BRICK_SLAB,
+        STONE_STAIRS => STONE_BLOCK_SLAB,
+        SULFUR_BRICK_STAIRS => SULFUR_BRICK_SLAB,
+        TUFF_BRICK_STAIRS => TUFF_BRICK_SLAB,
+        TUFF_STAIRS => TUFF_SLAB,
+        WARPED_STAIRS => WARPED_SLAB,
+        WAXED_CUT_COPPER_STAIRS => WAXED_CUT_COPPER_SLAB,
+        WAXED_EXPOSED_CUT_COPPER_STAIRS => WAXED_EXPOSED_CUT_COPPER_SLAB,
+        WAXED_OXIDIZED_CUT_COPPER_STAIRS => WAXED_OXIDIZED_CUT_COPPER_SLAB,
+        WAXED_WEATHERED_CUT_COPPER_STAIRS => WAXED_WEATHERED_CUT_COPPER_SLAB,
+        WHITE_CONCRETE_STAIRS => WHITE_CONCRETE_SLAB,
+        YELLOW_CONCRETE_STAIRS => YELLOW_CONCRETE_SLAB,
+        _ => get_slab_block_for_material(material),
     }
 }
 
@@ -2063,6 +2605,50 @@ pub fn get_wall_piece_for_material(material: Block) -> Block {
         SANDSTONE | SMOOTH_SANDSTONE => SANDSTONE_WALL,
         MUSHROOM_STEM | CALCITE => DIORITE_WALL,
         _ => COBBLESTONE_WALL,
+    }
+}
+
+/// The wall piece nearest a full block in its true colour, for the regional styles.
+pub fn wall_true_colour(material: Block) -> Block {
+    match material {
+        BONE_BLOCK | CALCITE | MUSHROOM_STEM | WHITE_CONCRETE | QUARTZ_BLOCK | SMOOTH_QUARTZ
+        | QUARTZ_BRICKS | DIORITE | POLISHED_DIORITE | CLAY => DIORITE_WALL,
+        SMOOTH_SANDSTONE | SANDSTONE | CUT_SANDSTONE | CHISELED_SANDSTONE => SANDSTONE_WALL,
+        SMOOTH_STONE | ANDESITE | POLISHED_ANDESITE => ANDESITE_WALL,
+        POLISHED_DEEPSLATE | DEEPSLATE_BRICKS => POLISHED_DEEPSLATE_WALL,
+        MUD_BRICKS | PACKED_MUD => MUD_BRICK_WALL,
+        MANGROVE_PLANKS => NETHER_BRICK_WALL,
+        WAXED_EXPOSED_CUT_COPPER => MUD_BRICK_WALL,
+        PALE_OAK_PLANKS => DIORITE_WALL,
+        COBBLESTONE | MOSSY_COBBLESTONE | COBBLED_DEEPSLATE => {
+            get_wall_piece_for_material(material)
+        }
+        STONE_BRICKS | CHISELED_STONE_BRICKS | CRACKED_STONE_BRICKS | MOSSY_STONE_BRICKS => {
+            STONE_BRICK_WALL
+        }
+        _ => wall_by_name(material.name()),
+    }
+}
+
+/// The wall piece whose tone is nearest, told by the colour in the name of a block.
+fn wall_by_name(name: &str) -> Block {
+    let is = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    if is(&["sandstone", "yellow", "end_stone"]) {
+        SANDSTONE_WALL
+    } else if is(&["mud", "brown", "orange", "dirt", "dripstone"]) {
+        MUD_BRICK_WALL
+    } else if is(&["nether"]) {
+        NETHER_BRICK_WALL
+    } else if is(&[
+        "white", "quartz", "calcite", "diorite", "bone", "mushroom", "pink",
+    ]) {
+        DIORITE_WALL
+    } else if is(&["deepslate", "black", "cyan"]) || name.starts_with("gray") {
+        POLISHED_DEEPSLATE_WALL
+    } else if is(&["brick", "red", "terracotta", "granite"]) {
+        BRICK_WALL
+    } else {
+        ANDESITE_WALL
     }
 }
 
@@ -2371,6 +2957,25 @@ mod material_tests {
     }
 
     // Equal states share one compound, and the table does not keep it alive on its own.
+    // Every true-colour pair is a stair and a slab, and the plain lookups keep default worlds.
+    #[test]
+    fn true_colour_shapes_leave_the_plain_lookups_alone() {
+        for id in 0..FIRST_DRAWN_ID {
+            let material = Block::from_raw_id(id);
+            if material.try_name().is_none() {
+                continue;
+            }
+            assert!(stairs_true_colour(material).name().ends_with("_stairs"));
+            assert!(slab_true_colour(material).name().ends_with("_slab"));
+        }
+        assert_eq!(get_stair_block_for_material(WHITE_CONCRETE), QUARTZ_STAIRS);
+        assert_eq!(stairs_true_colour(WHITE_CONCRETE), WHITE_CONCRETE_STAIRS);
+        assert_eq!(stairs_true_colour(BONE_BLOCK), SMOOTH_QUARTZ_STAIRS);
+        assert_eq!(slab_true_colour(BONE_BLOCK), SMOOTH_QUARTZ_SLAB);
+        assert_eq!(wall_true_colour(BONE_BLOCK), DIORITE_WALL);
+        assert_eq!(get_stair_block_for_material(POPLAR_PLANKS), POPLAR_STAIRS);
+    }
+
     #[test]
     fn interned_states_are_shared_and_then_released() {
         // A key no other test uses, so nothing else holds this state meanwhile.

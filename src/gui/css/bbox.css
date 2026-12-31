@@ -381,6 +381,7 @@ body,
 }
 
 /* Hint overlay shown when no bbox is selected */
+.bbox-hint-overlay.is-gone { opacity: 0; transition: opacity 0.4s; }
 .bbox-hint-overlay {
   /* Arnis's own surface, not Leaflet's. A white pill reads as a control the map
      library put there, and over the Smooth Dark and Satellite themes it is a

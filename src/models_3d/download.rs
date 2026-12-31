@@ -2,7 +2,7 @@
 
 use crate::elevation::cache::{missing_marker_holds, write_atomic};
 use crate::models_3d::{ok_status, read_body, unless_absent, Body, FetchError};
-use reqwest::blocking::{Client, ClientBuilder};
+use reqwest::blocking::Client;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,7 +86,7 @@ fn client() -> Result<&'static Client, String> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            ClientBuilder::new()
+            crate::phone::http()
                 .timeout(STEP_TIMEOUT)
                 .connect_timeout(STEP_TIMEOUT)
                 .user_agent(concat!(
@@ -336,6 +336,11 @@ pub(in crate::models_3d) fn fetch_listed(
             late = true;
             return Err(FetchError::Failed(format!("{what}: no time left")));
         };
+        // No slot is this process's load, not the host's failing.
+        let Some(_permit) = crate::net::request_permit_within(STEP_TIMEOUT) else {
+            late = true;
+            return Err(FetchError::Failed(format!("{what}: no free request slot")));
+        };
         download(entry, rules, what)
     });
     if late {
@@ -366,20 +371,21 @@ pub(in crate::models_3d) fn fetch_listed(
 /// other file. An error is the host's failing, a 404 apart.
 fn download(entry: &Listed, rules: &Rules, what: &str) -> Result<Option<Vec<u8>>, FetchError> {
     let client = client()?;
-    let Some(_permit) = crate::net::request_permit_within(STEP_TIMEOUT) else {
-        return Err(FetchError::Failed(format!("{what}: no free request slot")));
-    };
     let deadline = Instant::now() + rules.budget;
     // A drawing on the project's tile host comes through its mirror once the host failed.
-    let mut request = client.get(crate::tile_mirror::route(entry.url).as_ref());
-    if let Some(agent) = rules.agent {
-        request = request.header(reqwest::header::USER_AGENT, agent);
-    }
-    if let Some(head) = rules.head {
-        request = request.timeout(head);
-    }
-    let resp = request
-        .send()
+    let send = || {
+        let mut request = client.get(crate::tile_mirror::route(entry.url).as_ref());
+        if let Some(agent) = rules.agent {
+            request = request.header(reqwest::header::USER_AGENT, agent);
+        }
+        if let Some(head) = rules.head {
+            request = request.timeout(head);
+        }
+        request.send()
+    };
+    // A kept connection the host has closed meanwhile fails on its next use: one more try.
+    let resp = send()
+        .or_else(|e| if e.is_timeout() { Err(e) } else { send() })
         .map_err(|e| format!("{what}: {}", crate::net::failure_kind(&e)))?;
     let resp = ok_status(resp, what)?;
     if resp.content_length().is_some_and(|n| n != entry.bytes) {
@@ -495,7 +501,10 @@ pub(in crate::models_3d) mod tests {
                 .iter()
                 .find(|(p, _)| *p == path)
                 .map(|(_, r)| r.clone())
-                .unwrap_or_else(|| b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec());
+                .unwrap_or_else(|| {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                });
             let _ = s.write_all(&reply);
         });
         *seen.lock().unwrap() = Some(routes(&base));
@@ -920,6 +929,31 @@ pub(in crate::models_3d) mod tests {
     }
 
     #[test]
+    fn a_dropped_connection_is_tried_once_more_before_the_host_is_given_up() {
+        let _floor = crate::world_editor::FLOOR_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        // Closes on the first request without a word; `/gone.model` every time.
+        let base = serve_with(move |path, s| {
+            if count.fetch_add(1, Ordering::SeqCst) > 0 && path == "/a.model" {
+                let _ = s.write_all(&ok_body(&model_bytes(0)));
+            }
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host();
+        let rules = anywhere(&host);
+        let a = entry_for(0, format!("{base}/a.model"));
+        assert!(fetch_with(tmp.path(), &a, &rules).is_ok());
+        assert!(!host.down());
+        let gone = entry_for(1, format!("{base}/gone.model"));
+        assert!(failed(&fetch_with(tmp.path(), &gone, &rules)));
+        assert!(host.down());
+        assert_eq!(asked.load(Ordering::SeqCst), 4, "twice each, no more");
+    }
+
+    #[test]
     fn an_error_status_fails_the_host_and_a_missing_file_only_itself() {
         let _floor = crate::world_editor::FLOOR_TEST_LOCK
             .lock()
@@ -929,7 +963,8 @@ pub(in crate::models_3d) mod tests {
                 ("/same.model", ok_body(&model_bytes(0))),
                 (
                     "/broken.model",
-                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".to_vec(),
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec(),
                 ),
             ]
         });
@@ -950,7 +985,8 @@ pub(in crate::models_3d) mod tests {
         ));
         assert_eq!(asked.load(Ordering::SeqCst), 1, "not asked twice");
         let same = entry_for(0, format!("{base}/same.model"));
-        assert!(fetch_with(tmp.path(), &same, &rules).is_ok());
+        let got = fetch_with(tmp.path(), &same, &rules);
+        assert!(got.is_ok(), "{got:?}");
         // 503: the host is failing; the next model is not asked for.
         let broken = entry_for(5, format!("{base}/broken.model"));
         assert!(failed(&fetch_with(tmp.path(), &broken, &rules)));

@@ -29,7 +29,7 @@
 //! handles WKB type 3 only), which loses the building; taking the largest part
 //! keeps one footprint per Overture row either way.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
 use reqwest::blocking::Client;
@@ -106,6 +106,7 @@ fn fetch_thread_count() -> usize {
         .map(std::num::NonZeroUsize::get)
         .unwrap_or(2)
         .clamp(2, FETCH_THREADS_MAX)
+        .min(crate::phone::cap(FETCH_THREADS_MAX))
 }
 
 /// One pool for the process, not one per fetch. Kept separate from the global
@@ -280,7 +281,20 @@ fn feature_to_building(
     if feature.geom_type != mvt::GEOM_POLYGON {
         return None;
     }
-    let gers_id = layer.attr_str(feature, "id")?.to_string();
+    // The lite archive (`overture_repack`) keeps an OSM-sourced row only as a height hint: no
+    // id, an `osm` ref (id << 1 | relation) and the ring's bounding rectangle.
+    let lite_osm = match layer.attr(feature, "osm") {
+        Some(mvt::Value::U64(v)) => Some(OsmRef {
+            kind: if v & 1 == 1 { "relation" } else { "way" },
+            id: v >> 1,
+        }),
+        _ => None,
+    };
+    let gers_id = match layer.attr_str(feature, "id") {
+        Some(id) => id.to_string(),
+        None if lite_osm.is_some() => String::new(),
+        None => return None,
+    };
 
     // Largest exterior ring by area; holes are dropped, as on the Parquet path.
     // By area, not vertex count: a small, finely mapped outbuilding often has
@@ -304,7 +318,7 @@ fn feature_to_building(
         .collect();
 
     let sources = layer.attr_str(feature, "sources");
-    let osm_ref = sources.and_then(parse_sources);
+    let osm_ref = lite_osm.or_else(|| sources.and_then(parse_sources));
     // `@geometry_source` names the primary source directly. A building wrongly
     // taken for OSM's is dropped, while a missed one is still caught by the
     // overlap check against the OSM buildings.
@@ -380,27 +394,34 @@ pub fn collect_from_tiles(
     max_buildings: usize,
     debug: bool,
 ) -> Result<OvertureCollection> {
-    let wanted = tile_count(bbox);
-    if wanted > MAX_TILES as u64 {
-        return Err(format!(
-            "area needs {wanted} tiles at zoom {QUERY_ZOOM}, past the {MAX_TILES} this path \
-             is cheaper for"
-        ));
-    }
-    let tiles = tiles_for_bbox(bbox);
+    collect_from_archive(
+        client,
+        bbox,
+        &archive_url(release),
+        archive_cache_dir(release),
+        max_buildings,
+        debug,
+    )
+}
+
+/// [`collect_from_tiles`] from a buildings archive at `url`: a release's on the bucket, or a
+/// file on this machine (`--local-data`), which is read in place with no cache copy.
+#[allow(clippy::too_many_arguments)]
+pub fn collect_from_archive(
+    client: &Client,
+    bbox: &LLBBox,
+    url: &str,
+    cache_dir: Option<std::path::PathBuf>,
+    max_buildings: usize,
+    debug: bool,
+) -> Result<OvertureCollection> {
+    let tiles = checked_tiles(bbox)?;
     if tiles.is_empty() {
         return Ok(OvertureCollection::default());
     }
 
-    let url = archive_url(release);
-    let mut archive = Archive::open(client, &url, archive_cache_dir(release))?;
-    let (min_zoom, max_zoom) = (archive.header().min_zoom, archive.header().max_zoom);
-    if !(min_zoom..=max_zoom).contains(&QUERY_ZOOM) {
-        return Err(format!(
-            "archive covers zoom {min_zoom}..={max_zoom}, which does not include the \
-             {QUERY_ZOOM} this reader needs"
-        ));
-    }
+    let mut archive = Archive::open(client, url, cache_dir)?;
+    check_zoom(&archive)?;
 
     // Resolving is serial because it memoises leaf directories - a city sits
     // behind one or two, so this is a couple of requests and then a lookup per
@@ -422,144 +443,462 @@ pub fn collect_from_tiles(
             located.len()
         );
     }
-    let pool = fetch_pool()?;
-    let archive = &archive;
-
-    // Deduplicate across tile buffers. The same building appears in every tile
-    // whose buffer reaches it, sometimes clipped; the largest copy is the one
-    // that was carried whole.
-    let mut best: HashMap<String, TileBuilding> = HashMap::new();
-    let mut attempted = 0usize;
-    let mut hints = super::OvertureHints::default();
+    let mut merged = Merged::default();
     let mut lost_tiles = 0usize;
-    let mut capped = false;
+    let attempted = merged.fetch(
+        client,
+        &archive,
+        &located,
+        bbox,
+        max_buildings,
+        &HashSet::new(),
+        |_, _, e| {
+            lost_tiles += 1;
+            if debug {
+                eprintln!("Warning: Overture tile could not be read: {e}");
+            }
+        },
+    )?;
+    merged.finish(attempted, lost_tiles, max_buildings)
+}
 
-    // Tiles are fetched a batch at a time rather than all at once, so the
-    // building budget can stop the fetch. Reading every tile first would hold
-    // the whole area's footprints in memory before the cap was ever consulted,
-    // which for a dense metropolitan bbox is millions of polygons.
-    for batch in located.chunks(TILE_BATCH) {
-        attempted += batch.len();
-        let results: Vec<std::result::Result<TileHarvest, String>> = pool.install(|| {
-            batch
-                .par_iter()
-                .map(|&(x, y, location)| {
-                    let raw = archive.tile(client, QUERY_ZOOM, x, y, location)?;
-                    if raw.is_empty() {
-                        return Ok(TileHarvest::default());
-                    }
-                    let layers = mvt::decode_tile(&raw)?;
-                    // The decoded layers own their bytes, so the compressed
-                    // tile is dead weight from here on. Up to eight of these
-                    // are in flight at once.
-                    drop(raw);
-                    let mut harvest = TileHarvest::default();
-                    for layer in layers.iter().filter(|l| l.name == BUILDING_LAYER) {
-                        for feature in &layer.features {
-                            let Some(candidate) = feature_to_building(layer, feature, x, y) else {
-                                continue;
-                            };
-                            // Before `best` and therefore before the cap, as on
-                            // the Parquet path.
-                            if super::is_skipped_footprint(&candidate.gers_id) {
-                                continue;
-                            }
-                            if !ring_overlaps_bbox(&candidate.building.exterior_ring, bbox) {
-                                continue;
-                            }
-                            if candidate.building.is_osm_sourced {
-                                // An OSM-sourced row duplicates a footprint we
-                                // already have, but carries conflated Microsoft
-                                // / Esri / 3DEP values. Keep only those: in a
-                                // European city these are 99% of the rows.
-                                if let Some(key) = candidate.building.osm_ref {
-                                    harvest.hints.push((
-                                        key,
-                                        OsmAttributeHint {
-                                            height_m: candidate.building.height,
-                                            num_floors: candidate.building.num_floors,
-                                        },
-                                    ));
-                                }
-                                continue;
-                            }
-                            harvest.buildings.push(candidate);
-                        }
-                    }
-                    Ok(harvest)
-                })
-                .collect()
-        });
+/// The z14 tiles of `bbox`, refused past [`MAX_TILES`].
+fn checked_tiles(bbox: &LLBBox) -> Result<Vec<(u32, u32)>> {
+    let wanted = tile_count(bbox);
+    if wanted > MAX_TILES as u64 {
+        return Err(format!(
+            "area needs {wanted} tiles at zoom {QUERY_ZOOM}, past the {MAX_TILES} this path \
+             is cheaper for"
+        ));
+    }
+    Ok(tiles_for_bbox(bbox))
+}
 
-        for result in results {
-            match result {
-                Ok(harvest) => {
-                    for (key, hint) in harvest.hints {
-                        hints.insert(key, hint);
-                    }
-                    for candidate in harvest.buildings {
-                        match best.entry(candidate.gers_id.clone()) {
-                            std::collections::hash_map::Entry::Occupied(mut slot) => {
-                                if candidate.area2 > slot.get().area2 {
-                                    slot.insert(candidate);
-                                }
-                            }
-                            std::collections::hash_map::Entry::Vacant(slot) => {
-                                slot.insert(candidate);
-                            }
-                        }
+fn check_zoom(archive: &Archive) -> Result<()> {
+    let (min_zoom, max_zoom) = (archive.header().min_zoom, archive.header().max_zoom);
+    if !(min_zoom..=max_zoom).contains(&QUERY_ZOOM) {
+        return Err(format!(
+            "archive covers zoom {min_zoom}..={max_zoom}, which does not include the \
+             {QUERY_ZOOM} this reader needs"
+        ));
+    }
+    Ok(())
+}
+
+/// The buildings of one tile's bytes.
+fn harvest_tile(raw: Vec<u8>, x: u32, y: u32, bbox: &LLBBox) -> Result<TileHarvest> {
+    if raw.is_empty() {
+        return Ok(TileHarvest::default());
+    }
+    let layers = mvt::decode_tile(&raw)?;
+    // The decoded layers own their bytes, so the compressed
+    // tile is dead weight from here on. Up to eight of these
+    // are in flight at once.
+    drop(raw);
+    let mut harvest = TileHarvest::default();
+    for layer in layers.iter().filter(|l| l.name == BUILDING_LAYER) {
+        for feature in &layer.features {
+            let Some(candidate) = feature_to_building(layer, feature, x, y) else {
+                continue;
+            };
+            // Before `best` and therefore before the cap, as on
+            // the Parquet path.
+            if super::is_skipped_footprint(&candidate.gers_id) {
+                continue;
+            }
+            if !ring_overlaps_bbox(&candidate.building.exterior_ring, bbox) {
+                continue;
+            }
+            if candidate.building.is_osm_sourced {
+                // An OSM-sourced row duplicates a footprint we
+                // already have, but carries conflated Microsoft
+                // / Esri / 3DEP values. Keep only those: in a
+                // European city these are 99% of the rows.
+                if let Some(key) = candidate.building.osm_ref {
+                    harvest.hints.push((
+                        key,
+                        OsmAttributeHint {
+                            height_m: candidate.building.height,
+                            num_floors: candidate.building.num_floors,
+                        },
+                    ));
+                }
+                continue;
+            }
+            harvest.buildings.push(candidate);
+        }
+    }
+    Ok(harvest)
+}
+
+/// Buildings and hints gathered so far, deduplicated across tile buffers: the same building
+/// appears in every tile whose buffer reaches it, sometimes clipped; the largest copy is the
+/// one that was carried whole.
+#[derive(Default)]
+struct Merged {
+    best: HashMap<String, TileBuilding>,
+    hints: super::OvertureHints,
+    capped: bool,
+}
+
+impl Merged {
+    fn add(&mut self, harvest: TileHarvest) {
+        for (key, hint) in harvest.hints {
+            self.hints.insert(key, hint);
+        }
+        for candidate in harvest.buildings {
+            match self.best.entry(candidate.gers_id.clone()) {
+                std::collections::hash_map::Entry::Occupied(mut slot) => {
+                    if candidate.area2 > slot.get().area2 {
+                        slot.insert(candidate);
                     }
                 }
-                Err(e) => {
-                    lost_tiles += 1;
-                    if debug {
-                        eprintln!("Warning: Overture tile could not be read: {e}");
-                    }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(candidate);
                 }
             }
         }
+    }
 
-        if best.len() >= max_buildings {
-            capped = true;
-            break;
+    /// Fetches and merges `located` from `archive` a batch at a time, stopping at the budget;
+    /// `failed` hears of each tile that could not be read. Tiles in `peek` are optional
+    /// lookups (offline, a cache miss on them is no miss of the run). Returns the tiles tried.
+    #[allow(clippy::too_many_arguments)]
+    fn fetch(
+        &mut self,
+        client: &Client,
+        archive: &Archive,
+        located: &[(u32, u32, pmtiles::TileLocation)],
+        bbox: &LLBBox,
+        max_buildings: usize,
+        peek: &HashSet<(u32, u32)>,
+        mut failed: impl FnMut(u32, u32, String),
+    ) -> Result<usize> {
+        let pool = fetch_pool()?;
+        let mut attempted = 0usize;
+        // Tiles are fetched a batch at a time rather than all at once, so the
+        // building budget can stop the fetch. Reading every tile first would hold
+        // the whole area's footprints in memory before the cap was ever consulted,
+        // which for a dense metropolitan bbox is millions of polygons.
+        for batch in located.chunks(TILE_BATCH) {
+            if self.capped {
+                break;
+            }
+            attempted += batch.len();
+            let results: Vec<std::result::Result<TileHarvest, String>> = pool.install(|| {
+                batch
+                    .par_iter()
+                    .map(|&(x, y, location)| {
+                        let _g = peek.contains(&(x, y)).then(crate::net::peek);
+                        let raw = archive.tile(client, QUERY_ZOOM, x, y, location)?;
+                        harvest_tile(raw, x, y, bbox)
+                    })
+                    .collect()
+            });
+
+            for (&(x, y, _), result) in batch.iter().zip(results) {
+                match result {
+                    Ok(harvest) => self.add(harvest),
+                    Err(e) => failed(x, y, e),
+                }
+            }
+
+            if self.best.len() >= max_buildings {
+                self.capped = true;
+            }
+        }
+        Ok(attempted)
+    }
+
+    fn finish(
+        self,
+        attempted: usize,
+        lost_tiles: usize,
+        max_buildings: usize,
+    ) -> Result<OvertureCollection> {
+        // Every tile failing means a broken archive, not an empty area. Returning
+        // an empty collection would look like success, mark the release good, and
+        // skip the Parquet fallback that `auto` is supposed to provide.
+        if attempted > 0 && lost_tiles == attempted {
+            return Err(format!(
+                "all {lost_tiles} Overture tile(s) holding data could not be read"
+            ));
+        }
+        if lost_tiles > 0 {
+            eprintln!(
+                "{} Overture Maps data incomplete: {lost_tiles} tile(s) could not be read. \
+                 Buildings are missing from the areas they cover.",
+                "Warning:".yellow().bold()
+            );
+        }
+
+        // HashMap iteration order is randomised per process and the budget below
+        // truncates, so without a sort the surviving buildings would differ between
+        // two runs of the same bbox. Sort by GERS id to keep the world stable.
+        let mut collected: Vec<TileBuilding> = self.best.into_values().collect();
+        collected.sort_unstable_by(|a, b| a.gers_id.cmp(&b.gers_id));
+        let capped = self.capped || collected.len() > max_buildings;
+        collected.truncate(max_buildings);
+        let buildings: Vec<OvertureBuilding> = collected.into_iter().map(|c| c.building).collect();
+
+        if capped {
+            eprintln!(
+                "{} Reached the Overture Maps building limit ({max_buildings}); footprints \
+                 beyond it were dropped, which leaves whole districts without them. \
+                 Use a smaller area for full coverage.",
+                "Warning:".yellow().bold()
+            );
+        }
+
+        Ok(OvertureCollection {
+            buildings,
+            hints: self.hints,
+        })
+    }
+}
+
+/// A local Overture file was named but cannot be read (missing, or its header is bad): the
+/// whole source reads the online release for the rest of the run.
+static LOCAL_BROKEN: std::sync::Mutex<Option<(&'static str, String)>> = std::sync::Mutex::new(None);
+/// The file-level fallback is logged once per run.
+static FILE_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The local Overture file (`--overture-pmtiles` / `--local-data`), with the online release of
+/// the same name for what it cannot serve. A tile it cannot read is read online. A tile it does
+/// not hold is a hole unless the online release has it: looked up online (the directory pages
+/// are cached), offline only in the cache, and never a miss of the run. A missing or unreadable
+/// file sends the whole source online. Every fallback is logged ([`crate::local_fallback`]).
+#[allow(clippy::too_many_arguments)]
+pub fn collect_local_with_fallback(
+    client: &Client,
+    bbox: &LLBBox,
+    local: Option<&std::path::Path>,
+    max_buildings: usize,
+    debug: bool,
+) -> Result<OvertureCollection> {
+    use crate::local_fallback::{event, Outcome, Source};
+    let tiles = checked_tiles(bbox)?;
+    if tiles.is_empty() {
+        return Ok(OvertureCollection::default());
+    }
+    let release = crate::local_data::overture_online_release();
+    let online_url = release.as_deref().map(archive_url);
+    let online_cache = release.as_deref().and_then(archive_cache_dir);
+
+    let mut broken = LOCAL_BROKEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .or_else(|| crate::local_data::overture_trouble().cloned());
+    let mut archive = None;
+    if broken.is_none() {
+        let path = local.ok_or("no local Overture file")?;
+        match Archive::open(client, &path.to_string_lossy(), None)
+            .and_then(|a| check_zoom(&a).map(|_| a))
+        {
+            Ok(a) => archive = Some(a),
+            Err(e) => {
+                let trouble = ("file-unreadable", format!("{}: {e}", path.display()));
+                *LOCAL_BROKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(trouble.clone());
+                broken = Some(trouble);
+            }
         }
     }
+    let Some(mut archive) = archive else {
+        let (reason, detail) = broken.unwrap_or(("file-unreadable", String::new()));
+        let r = match &release {
+            Some(rel) => collect_from_tiles(client, bbox, rel, max_buildings, debug),
+            None => Err("no Overture release is known for the online fallback".to_string()),
+        };
+        if !FILE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let result = if r.is_ok() {
+                Outcome::Ok
+            } else {
+                Outcome::Failed
+            };
+            let detail = format!(
+                "{detail}; online release {}",
+                release.as_deref().unwrap_or("?")
+            );
+            event(Source::Overture, "file", reason, result, &detail);
+        }
+        return r;
+    };
 
-    // Every tile failing means a broken archive, not an empty area. Returning
-    // an empty collection would look like success, mark the release good, and
-    // skip the Parquet fallback that `auto` is supposed to provide.
-    if attempted > 0 && lost_tiles == attempted {
-        return Err(format!(
-            "all {lost_tiles} Overture tile(s) holding data could not be read"
-        ));
+    let mut located: Vec<(u32, u32, pmtiles::TileLocation)> = Vec::new();
+    let mut absent: Vec<(u32, u32)> = Vec::new();
+    // Tiles the file could not serve: (x, y, reason, detail).
+    let mut trouble: Vec<(u32, u32, &'static str, String)> = Vec::new();
+    for &(x, y) in &tiles {
+        match archive.locate(client, QUERY_ZOOM, x, y) {
+            Ok(None) => absent.push((x, y)),
+            Ok(Some(location)) => located.push((x, y, location)),
+            Err(e) => trouble.push((x, y, "locate-failed", e)),
+        }
     }
-    if lost_tiles > 0 {
-        eprintln!(
-            "{} Overture Maps data incomplete: {lost_tiles} tile(s) could not be read. \
-             Buildings are missing from the areas they cover.",
-            "Warning:".yellow().bold()
+    if debug {
+        println!(
+            "Overture tiles: {} tile(s) cover the bbox, {} hold data",
+            tiles.len(),
+            located.len()
         );
     }
-
-    // HashMap iteration order is randomised per process and the budget below
-    // truncates, so without a sort the surviving buildings would differ between
-    // two runs of the same bbox. Sort by GERS id to keep the world stable.
-    let mut collected: Vec<TileBuilding> = best.into_values().collect();
-    collected.sort_unstable_by(|a, b| a.gers_id.cmp(&b.gers_id));
-    capped |= collected.len() > max_buildings;
-    collected.truncate(max_buildings);
-    let buildings: Vec<OvertureBuilding> = collected.into_iter().map(|c| c.building).collect();
-
-    if capped {
-        eprintln!(
-            "{} Reached the Overture Maps building limit ({max_buildings}); footprints \
-             beyond it were dropped, which leaves whole districts without them. \
-             Use a smaller area for full coverage.",
-            "Warning:".yellow().bold()
+    let mut merged = Merged::default();
+    let attempted = merged.fetch(
+        client,
+        &archive,
+        &located,
+        bbox,
+        max_buildings,
+        &HashSet::new(),
+        |x, y, e| trouble.push((x, y, "tile-unreadable", e)),
+    )?;
+    let mut lost_tiles = 0usize;
+    if !(trouble.is_empty() && absent.is_empty()) && !merged.capped {
+        lost_tiles = online_fill(
+            &mut merged,
+            client,
+            bbox,
+            &trouble,
+            &absent,
+            online_url.as_deref(),
+            online_cache,
+            max_buildings,
         );
     }
+    let unlocated = trouble.iter().filter(|t| t.2 == "locate-failed").count();
+    merged.finish(attempted + unlocated, lost_tiles, max_buildings)
+}
 
-    Ok(OvertureCollection { buildings, hints })
+/// Reads `trouble` (tiles the local file could not serve) and looks up `absent` (tiles it does
+/// not hold) in the online release, merges what it finds and logs each fallback. Returns the
+/// trouble tiles still unread.
+#[allow(clippy::too_many_arguments)]
+fn online_fill(
+    merged: &mut Merged,
+    client: &Client,
+    bbox: &LLBBox,
+    trouble: &[(u32, u32, &'static str, String)],
+    absent: &[(u32, u32)],
+    online_url: Option<&str>,
+    online_cache: Option<std::path::PathBuf>,
+    max_buildings: usize,
+) -> usize {
+    use crate::local_fallback::{event, zxy, Outcome, Source};
+    let fail_all = |why: &str| {
+        for (x, y, reason, detail) in trouble {
+            event(
+                Source::Overture,
+                &zxy(QUERY_ZOOM, *x, *y),
+                reason,
+                Outcome::Failed,
+                &format!("{detail}; online: {why}"),
+            );
+        }
+        trouble.len()
+    };
+    let Some(url) = online_url else {
+        return fail_all("no release known");
+    };
+    let peek: HashSet<(u32, u32)> = absent.iter().copied().collect();
+    let opened = {
+        let _g = trouble.is_empty().then(crate::net::peek);
+        Archive::open(client, url, online_cache)
+    };
+    let mut online = match opened {
+        Ok(a) => a,
+        Err(e) => return fail_all(&e),
+    };
+    // (x, y) -> Some(location), None = hole, Err = could not look.
+    let mut located: Vec<(u32, u32, pmtiles::TileLocation)> = Vec::new();
+    let mut results: HashMap<(u32, u32), (Outcome, String)> = HashMap::new();
+    let tiles = trouble
+        .iter()
+        .map(|t| (t.0, t.1))
+        .chain(absent.iter().copied());
+    for (x, y) in tiles {
+        let found = {
+            let _g = peek.contains(&(x, y)).then(crate::net::peek);
+            online.locate(client, QUERY_ZOOM, x, y)
+        };
+        match found {
+            Ok(Some(loc)) => located.push((x, y, loc)),
+            Ok(None) => {
+                results.insert((x, y), (Outcome::Hole, String::new()));
+            }
+            Err(e) => {
+                results.insert((x, y), (Outcome::Failed, e));
+            }
+        }
+    }
+    let mut failed: Vec<(u32, u32, String)> = Vec::new();
+    let fetched = merged.fetch(
+        client,
+        &online,
+        &located,
+        bbox,
+        // The budget was not reached locally; the online tiles may still pass it.
+        max_buildings,
+        &peek,
+        |x, y, e| failed.push((x, y, e)),
+    );
+    if let Err(e) = fetched {
+        for (x, y, _) in &located {
+            results.insert((*x, *y), (Outcome::Failed, e.clone()));
+        }
+    }
+    for (x, y, e) in failed {
+        results.insert((x, y), (Outcome::Failed, e));
+    }
+    for (x, y, _) in &located {
+        results
+            .entry((*x, *y))
+            .or_insert((Outcome::Ok, String::new()));
+    }
+
+    let mut lost = 0;
+    for (x, y, reason, detail) in trouble {
+        let (result, why) = results
+            .get(&(*x, *y))
+            .cloned()
+            .unwrap_or((Outcome::Failed, "not tried (building budget)".into()));
+        lost += usize::from(result == Outcome::Failed);
+        let detail = if why.is_empty() {
+            detail.clone()
+        } else {
+            format!("{detail}; online: {why}")
+        };
+        event(
+            Source::Overture,
+            &zxy(QUERY_ZOOM, *x, *y),
+            reason,
+            result,
+            &detail,
+        );
+    }
+    for (x, y) in absent {
+        // A hole online too, or no answer to be had (offline and not cached): as before.
+        match results.get(&(*x, *y)) {
+            Some((Outcome::Ok, _)) => event(
+                Source::Overture,
+                &zxy(QUERY_ZOOM, *x, *y),
+                "absent-local",
+                Outcome::Ok,
+                "",
+            ),
+            Some((Outcome::Failed, why)) if located.iter().any(|l| (l.0, l.1) == (*x, *y)) => {
+                event(
+                    Source::Overture,
+                    &zxy(QUERY_ZOOM, *x, *y),
+                    "absent-local",
+                    Outcome::Failed,
+                    why,
+                )
+            }
+            _ => {}
+        }
+    }
+    lost
 }
 
 #[cfg(test)]

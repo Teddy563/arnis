@@ -6,7 +6,7 @@ use crate::block_definitions::Block;
 #[cfg(test)]
 use crate::block_definitions::*;
 use crate::bresenham::bresenham_line;
-use crate::coordinate_system::cartesian::XZBBox;
+use crate::coordinate_system::cartesian::{XZBBox, XZPoint};
 use crate::element_processing::railways::{determine_rail_with_slope, smooth_diagonal_rails};
 use crate::floodfill_cache::CoordinateBitmap;
 use crate::osm_parser::{ProcessedElement, ProcessedWay};
@@ -75,6 +75,9 @@ pub struct RailJoins {
     ends: FnvHashMap<u64, [TrackEnd; 2]>,
     /// In One World, the area being built, whose track the next area's meets at the edge.
     area: Option<XZBBox>,
+    /// Set where the tracks are known well past the area, so tunnels are planned a region of
+    /// the world at a time and every area that holds a region plans it alike.
+    by_region: bool,
     /// The tunnels, once planned.
     tunnels: FnvHashMap<u64, TunnelBore>,
     /// What each way lays, once the area's tracks are worked out; a way not listed lays none.
@@ -221,6 +224,7 @@ impl RailJoins {
         Self {
             ends,
             area: None,
+            by_region: false,
             tunnels: FnvHashMap::default(),
             laid: Some(laid),
             bed: None,
@@ -240,6 +244,26 @@ impl RailJoins {
     /// Meets the track of the areas built next to `area` at its edge.
     pub fn meet_at_edge_of(&mut self, area: XZBBox) {
         self.area = Some(area);
+    }
+
+    /// Plans tunnels a region of the world at a time.
+    pub fn plan_by_region(&mut self) {
+        self.by_region = true;
+    }
+
+    /// Whether the map is known on both sides of the parts tunnels are planned in.
+    pub(crate) fn whole_parts(&self) -> bool {
+        self.by_region
+    }
+
+    /// The part of the map a tunnel's cell is planned in: its region where those are whole, else
+    /// this side or the far side of the area's edge.
+    pub(crate) fn part(&self, (x, z): (i32, i32)) -> (i32, i32) {
+        match &self.area {
+            _ if self.by_region => (x >> 9, z >> 9),
+            Some(area) => (i32::from(!area.contains(&XZPoint::new(x, z))), 0),
+            None => (0, 0),
+        }
     }
 
     pub fn set_tunnels(&mut self, tunnels: FnvHashMap<u64, TunnelBore>) {

@@ -99,6 +99,12 @@ fn generate_advertising_flag(editor: &mut WorldEditor, node: &ProcessedNode) {
         WHITE_WOOL,
     ];
     let flag_block = flag_colors[rng.random_range(0..flag_colors.len())];
+    // Plain flags where nothing carries a picture.
+    let flag_block = if editor.map_items() {
+        flag_block
+    } else {
+        WHITE_WOOL
+    };
 
     // Flag extends to one side (2-3 blocks)
     let flag_length = 3;

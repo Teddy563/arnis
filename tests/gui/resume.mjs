@@ -3,18 +3,18 @@
 import assert from 'node:assert';
 
 const defaults = { 'meld-margin-input': '0', 'meld-piece-order-select': 'centre', 'meld-tree-realm-select': 'auto', 'meld-cave-style-select': 'all-mix', 'meld-rock-density-input': '0.02', 'meld-bush-density-input': '0.05', 'meld-blinear-level-input': '6' };
-const groups = { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-props-group': 'auto', 'meld-tree-pack-mode-group': 'add', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' };
+const groups = { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-road-surface-group': 'arnis', 'meld-regional-style-group': 'off', 'meld-props-group': 'auto', 'meld-tree-pack-mode-group': 'add', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' };
 const controls = new Map();
 const reset = () => {
   controls.clear();
-  Object.assign(groups, { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-props-group': 'auto', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' });
+  Object.assign(groups, { 'meld-snap-group': 'off', 'meld-piece-size-group': '8', 'meld-road-detail-group': 'max', 'meld-road-surface-group': 'arnis', 'meld-regional-style-group': 'off', 'meld-props-group': 'auto', 'meld-cave-ores-group': 'normal', 'meld-river-bed-group': 'off', 'meld-water-detail-group': 'default', 'meld-climate-mode-group': 'origin', 'meld-osm-source-group': 'default', 'meld-region-format-group': 'mca' });
 };
 const control = (id) => {
-  if (!controls.has(id)) controls.set(id, { value: defaults[id] ?? '', checked: ['meld-buildings-toggle', 'advanced-meld-features-toggle', 'map-item-toggle'].includes(id), dispatchEvent() {} });
+  if (!controls.has(id)) controls.set(id, { value: defaults[id] ?? '', checked: ['meld-buildings-toggle', 'meld-parked-cars-toggle', 'advanced-meld-features-toggle', 'start-book-toggle', 'map-item-toggle'].includes(id), dispatchEvent() {} });
   return controls.get(id);
 };
 // The choices each button group offers: a job's value is only taken when its group has it.
-const offered = { 'meld-snap-group': ['off', 'cover', 'fit', 'merge'], 'meld-piece-size-group': ['auto', '2', '4', '8'], 'meld-road-detail-group': ['max', 'clean', 'compact'], 'meld-props-group': ['auto', 'all', 'none'], 'meld-tree-pack-mode-group': ['add', 'replace'], 'meld-cave-ores-group': ['normal', 'more'], 'meld-river-bed-group': ['off', 'v1'], 'meld-water-detail-group': ['default', 'scaled'], 'meld-climate-mode-group': ['origin', 'per-position'], 'meld-region-format-group': ['mca', 'blinear'], 'meld-osm-source-group': ['default', 'archive', 'region'] };
+const offered = { 'meld-snap-group': ['off', 'cover', 'fit', 'merge'], 'meld-piece-size-group': ['auto', '2', '4', '8'], 'meld-regional-style-group': ['off', 'on'], 'meld-road-surface-group': ['arnis', 'concrete', 'powder', 'terracotta'], 'meld-road-detail-group': ['max', 'clean', 'compact'], 'meld-props-group': ['auto', 'all', 'none', 'custom'], 'meld-tree-pack-mode-group': ['add', 'replace'], 'meld-cave-ores-group': ['normal', 'more'], 'meld-river-bed-group': ['off', 'v1'], 'meld-water-detail-group': ['default', 'scaled'], 'meld-climate-mode-group': ['origin', 'per-position'], 'meld-region-format-group': ['mca', 'blinear'], 'meld-osm-source-group': ['default', 'archive', 'region'] };
 let clicks = 0;
 // Groups greyed out: their buttons are disabled, and a disabled button ignores click().
 const greyed = new Set();
@@ -36,7 +36,7 @@ globalThis.window = {};
 const { applyFlags, meldFlags, jobFits } = await import('../../src/gui/js/meld-features.js');
 const out = () => meldFlags({ oneWorld: true, java: true, caves: true, extendHeight: true, lods: false }).sort();
 
-const job = ['--one-world-workers=4', '--snap-regions=cover', '--margin-regions=1', '--unit-regions=4', '--piece-order=spiral', '--skip-built', '--stitch-map', '--threads=5', '--ram-budget-mb=8000', '--seed=7', '--min-y=-100', '--max-y=500', '--road-detail=clean', '--surface-patches', '--no-buildings', '--props=none', '--rock-density=0.05', '--bushes=false', '--tree-realm=forest', '--cave-style=lush', '--cave-ores=more', '--river-bed=v1', '--water-detail=scaled', '--climate-mode=per-position', '--origin=44.4', '--world-border', '--region-format=blinear', '--blinear-level=7'];
+const job = ['--one-world-workers=4', '--snap-regions=cover', '--margin-regions=1', '--unit-regions=4', '--piece-order=spiral', '--skip-built', '--stitch-map', '--threads=5', '--ram-budget-mb=8000', '--seed=7', '--min-y=-100', '--max-y=500', '--road-detail=clean', '--regional-style=on', '--surface-patches', '--no-buildings', '--no-parked-cars', '--props=none', '--rock-density=0.05', '--bushes=false', '--tree-realm=forest', '--cave-style=lush', '--cave-ores=more', '--river-bed=v1', '--water-detail=scaled', '--climate-mode=per-position', '--origin=44.4', '--world-border', '--region-format=blinear', '--blinear-level=7'];
 // meldFlags builds a Region Format flag only for a world that is not One World: check it apart.
 reset();
 applyFlags(job);
@@ -73,6 +73,11 @@ assert.deepStrictEqual(out(), ['--one-world-workers=4', '--snap-regions=cover', 
 greyed.clear();
 applyFlags([]);
 
+applyFlags(['--props=car,landmark']);
+assert.deepStrictEqual(out(), ['--props=car,landmark'], 'a list of props survives');
+applyFlags([]);
+assert.deepStrictEqual(out(), [], 'and goes back to Auto');
+
 // A job the controls cannot hold is not offered for Resume: it would run as another job.
 const options = (id, values) => { control(id).options = values.map((value) => ({ value })); };
 options('meld-workers-select', ['', 'auto', '2', '3', '4', '6', '8']);
@@ -81,6 +86,7 @@ assert.ok(jobFits(['--one-world-workers=auto', '--unit-regions=auto', '--piece-o
 assert.ok(!jobFits(['--one-world-workers=5']), 'a worker count the select does not have');
 assert.ok(!jobFits(['--one-world-workers=4', '--unit-regions=16']), 'a cell size the group does not have');
 assert.ok(!jobFits(['--one-world-workers=4', '--piece-order=3,1,2']), 'a cell order given as a list');
+assert.ok(jobFits(['--one-world-workers=4', '--props=car,boat']) && !jobFits(['--one-world-workers=4', '--props=car,ufo']));
 assert.ok(!jobFits(['--threads=2']) && !jobFits([]) && !jobFits(undefined), 'no Parallel cells: not a job this window built');
 console.log('resume ok');
 

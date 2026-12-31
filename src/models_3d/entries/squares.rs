@@ -203,7 +203,7 @@ fn client(step: Duration) -> Result<Client, String> {
     if let Some((_, client)) = clients.iter().find(|(s, _)| *s == step) {
         return Ok(client.clone());
     }
-    let client = Client::builder()
+    let client = crate::phone::http()
         .timeout(step)
         .connect_timeout(step)
         .user_agent(list::agent())

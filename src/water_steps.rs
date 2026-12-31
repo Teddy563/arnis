@@ -1,4 +1,5 @@
-//! Flowing water on the run-up to a one-block drop in a water surface, so it reads as a slope.
+//! Flowing water on the run-up to a one-block drop in a water surface, so it reads as a slope,
+//! and with `--regional-style on` falling water in front of every higher drop.
 
 use std::collections::VecDeque;
 
@@ -7,11 +8,13 @@ use fnv::{FnvHashMap, FnvHashSet};
 use rayon::prelude::*;
 
 use crate::block_definitions::{
-    BlockWithProperties, BRAIN_CORAL, BRAIN_CORAL_FAN, BUBBLE_CORAL, BUBBLE_CORAL_FAN, FIRE_CORAL,
-    FIRE_CORAL_FAN, HORN_CORAL, HORN_CORAL_FAN, KELP, KELP_PLANT, SEAGRASS, SEA_PICKLE,
-    TALL_SEAGRASS_BOTTOM, TALL_SEAGRASS_TOP, TUBE_CORAL, TUBE_CORAL_FAN, WATER,
+    Block, BlockWithProperties, BRAIN_CORAL, BRAIN_CORAL_FAN, BUBBLE_CORAL, BUBBLE_CORAL_FAN,
+    CALCITE, FIRE_CORAL, FIRE_CORAL_FAN, HORN_CORAL, HORN_CORAL_FAN, KELP, KELP_PLANT, SEAGRASS,
+    SEA_PICKLE, TALL_SEAGRASS_BOTTOM, TALL_SEAGRASS_TOP, TUBE_CORAL, TUBE_CORAL_FAN, WATER,
+    WHITE_CONCRETE,
 };
 use crate::element_processing::structure_kit::with_prop;
+use crate::water_depth::bed::noise;
 use crate::world_editor::common::{ChunkToModify, SectionToModify};
 use crate::world_editor::WorldEditor;
 
@@ -145,7 +148,7 @@ pub(crate) struct Borders {
 }
 
 /// Shapes every region of the editor's area, all resident and untouched since ground generation.
-pub fn shape_all(editor: &mut WorldEditor, caves: bool) {
+pub fn shape_all(editor: &mut WorldEditor, caves: bool, run_ups: bool) {
     let area = area(editor);
     let mut regions = Vec::new();
     for rz in (area.z0 >> 9)..=(area.z1 >> 9) {
@@ -153,14 +156,20 @@ pub fn shape_all(editor: &mut WorldEditor, caves: bool) {
             regions.push((rx, rz));
         }
     }
-    let plans: Vec<Writes> = {
+    let plans: Vec<(Writes, Falling)> = {
         let editor = &*editor;
         regions
             .par_iter()
-            .map(|&(rx, rz)| plan(editor, rx, rz, caves, None).0)
+            .map(|&(rx, rz)| {
+                let (writes, falling, _) = plan(editor, rx, rz, caves, run_ups, None);
+                (writes, falling)
+            })
             .collect()
     };
-    apply(editor, plans.iter().flatten());
+    for (writes, falling) in &plans {
+        hang(editor, falling);
+        apply(editor, writes.iter());
+    }
 }
 
 /// Shapes region (rx, rz) once its 3x3 neighbourhood has merged, before anything is placed on it.
@@ -168,10 +177,12 @@ pub fn shape_region(
     editor: &mut WorldEditor,
     (rx, rz): (i32, i32),
     caves: bool,
+    run_ups: bool,
     borders: &mut Borders,
     exists: impl Fn((i32, i32)) -> bool,
 ) {
-    let (writes, border) = plan(editor, rx, rz, caves, Some(&borders.saved));
+    let (writes, falling, border) = plan(editor, rx, rz, caves, run_ups, Some(&borders.saved));
+    hang(editor, &falling);
     apply(editor, writes.iter());
     borders.shaped.insert((rx, rz));
     borders.saved.insert((rx, rz), border);
@@ -211,8 +222,9 @@ fn plan(
     rx: i32,
     rz: i32,
     caves: bool,
+    run_ups: bool,
     saved: Option<&FnvHashMap<(i32, i32), Border>>,
-) -> (Writes, Border) {
+) -> (Writes, Falling, Border) {
     let area = area(editor);
     let region = Rect {
         x0: rx * REGION,
@@ -221,7 +233,7 @@ fn plan(
         z1: rz * REGION + REGION - 1,
     };
     let Some(rect) = region.clip(area) else {
-        return (Writes::new(), Border::new());
+        return (Writes::new(), Falling::new(), Border::new());
     };
     let win = rect.grow(MARGIN).clip(area).expect("window holds its rect");
     let (w, h) = (win.width(), win.height());
@@ -243,15 +255,29 @@ fn plan(
         }
     }
 
+    // Neighbours shaped later read the columns as they were, and come to the same falls.
+    let found = saved.is_some().then(|| cols.clone());
+    let falling = if editor.streets().is_some() {
+        falls(&mut cols, w, h, (win.x0, win.z0), rect, |x, z| {
+            editor.white_water(x, z)
+        })
+    } else {
+        Falling::new()
+    };
     let mut writes = Writes::new();
-    for (i, level) in levels(&cols, w, h) {
+    let flowing = if run_ups {
+        levels(&cols, w, h)
+    } else {
+        Vec::new()
+    };
+    for (i, level) in flowing {
         let (x, z) = (win.x0 + (i % w) as i32, win.z0 + (i / w) as i32);
         if x >= rect.x0 && x <= rect.x1 && z >= rect.z0 && z <= rect.z1 {
             writes.push((x, i32::from(cols[i].top), z, level));
         }
     }
     let mut border = Border::new();
-    if saved.is_some() {
+    if let Some(cols) = found {
         for z in rect.z0..=rect.z1 {
             let row = (z - win.z0) as usize * w;
             let edge_z = z - region.z0 < MARGIN || region.z1 - z < MARGIN;
@@ -264,7 +290,320 @@ fn plan(
         }
         border.shrink_to_fit();
     }
-    (writes, border)
+    (writes, falling, border)
+}
+
+/// One block of a fall.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Part {
+    /// Water of this level, where the column is empty.
+    Water(u8),
+    /// A column of falling water with this many blocks under its top.
+    Curtain(i32),
+    /// The rock behind falling water, from the block down over this many, with one block of
+    /// clear water on it.
+    Face(i32),
+    /// Rock that holds the water in, from the block down to the ground.
+    Rim,
+    /// White water: a light block just under the surface, bright or, at its edges, faint.
+    Churn(bool),
+}
+
+type Falling = Vec<(i32, i32, i32, Part)>;
+
+/// Passes that raise a column between two waters a block over it.
+const RAISES: usize = 6;
+/// How far around a lip the banks are made good. Less than `MARGIN`, as every region sees it.
+const BANK: i32 = 12;
+/// Most columns around a fall's foot with white water, where `falls::gather` knows of none.
+const FOAM_REACH: i32 = 4;
+
+/// Falling water in front of every drop of two blocks or more, in the states the game keeps:
+/// the lip is one source deep over rock, so no source stands beside the falling blocks, which
+/// end on the water below, over which falling water never spreads. Lips and falls stay out of
+/// the run-ups.
+fn falls(
+    cols: &mut [Col],
+    w: usize,
+    h: usize,
+    (ox, oz): (i32, i32),
+    own: Rect,
+    white: impl Fn(i32, i32) -> f32,
+) -> Falling {
+    let mut out = Falling::new();
+    let place = |i: usize| (ox + (i % w) as i32, oz + (i / w) as i32);
+    let ours =
+        |(x, z): (i32, i32)| (own.x0..=own.x1).contains(&x) && (own.z0..=own.z1).contains(&z);
+    // The lowest column decides how far the highest neighbour stands over it.
+    let over = |cols: &[Col], i: usize| {
+        let tops = neighbours(i, w, h)
+            .filter(|&j| cols[j].depth > 0)
+            .map(|j| cols[j].top);
+        tops.max().unwrap_or(i16::MIN)
+    };
+    let drops = |cols: &[Col], i: usize| {
+        cols[i].depth > 0
+            && cols[i].flags & OPEN != 0
+            && over(cols, i) >= cols[i].top.saturating_add(2)
+    };
+    let mut feet: Vec<usize> = (0..w * h).filter(|&i| drops(cols, i)).collect();
+    if feet.is_empty() {
+        return out;
+    }
+    // Two sources over the foot would turn the falling water between them into a source.
+    for _ in 0..RAISES {
+        let raise: Vec<usize> = feet
+            .iter()
+            .copied()
+            .filter(|&i| {
+                drops(cols, i)
+                    && neighbours(i, w, h)
+                        .filter(|&j| cols[j].depth > 0 && cols[j].top == cols[i].top + 1)
+                        .count()
+                        >= 2
+            })
+            .collect();
+        if raise.is_empty() {
+            break;
+        }
+        for i in raise {
+            cols[i].top += 1;
+            cols[i].depth = cols[i].depth.saturating_add(1).min(DEPTH_CAP);
+            let (x, z) = place(i);
+            if ours((x, z)) {
+                out.push((x, i32::from(cols[i].top), z, Part::Water(0)));
+            }
+            feet.extend(neighbours(i, w, h).filter(|&j| drops(cols, j)));
+        }
+        feet.sort_unstable();
+        feet.dedup();
+    }
+    feet.retain(|&i| drops(cols, i));
+    let tops: Vec<i16> = feet.iter().map(|&i| over(cols, i)).collect();
+
+    // Bits per column: a lip, a fall.
+    let mut role = vec![0u8; w * h];
+    for (&i, &top) in feet.iter().zip(&tops) {
+        role[i] |= 2;
+        for j in neighbours(i, w, h) {
+            if cols[j].depth > 0 && cols[j].top >= cols[i].top + 2 {
+                role[j] |= 1;
+            }
+        }
+        let (x, z) = place(i);
+        if ours((x, z)) {
+            let (top, foot) = (i32::from(top), i32::from(cols[i].top));
+            out.push((x, top, z, Part::Curtain(top - foot - 1)));
+        }
+    }
+    let mut rims: FnvHashMap<usize, i16> = FnvHashMap::default();
+    for i in 0..w * h {
+        if role[i] & 1 == 0 {
+            continue;
+        }
+        let lowest = neighbours(i, w, h)
+            .filter(|&j| cols[j].depth > 0)
+            .map(|j| cols[j].top)
+            .min();
+        let down = i32::from(cols[i].top) - i32::from(lowest.unwrap_or(cols[i].top));
+        let at = place(i);
+        if ours(at) {
+            let (top, deep) = (i32::from(cols[i].top), down.max(i32::from(cols[i].depth)));
+            out.push((at.0, top - 1, at.1, Part::Face(deep)));
+        }
+        cols[i].depth = 1;
+        // Rock holds the water in on both sides.
+        for dz in -BANK..=BANK {
+            for dx in -BANK..=BANK {
+                let (x, z) = ((i % w) as i32 + dx, (i / w) as i32 + dz);
+                if x < 0 || z < 0 || x >= w as i32 || z >= h as i32 {
+                    continue;
+                }
+                let j = z as usize * w + x as usize;
+                // The water that comes to the lip needs its banks as well.
+                let holds = |k: usize| cols[k].depth > 0 && cols[k].top >= cols[i].top;
+                if cols[j].depth == 0 {
+                    let top = neighbours(j, w, h)
+                        .filter(|&k| holds(k))
+                        .map(|k| cols[k].top)
+                        .max();
+                    if let Some(top) = top {
+                        let rim = rims.entry(j).or_insert(top);
+                        *rim = (*rim).max(top);
+                    }
+                }
+            }
+        }
+    }
+    for (j, top) in rims {
+        let at = place(j);
+        if ours(at) {
+            out.push((at.0, i32::from(top), at.1, Part::Rim));
+        }
+    }
+    // White water by the way from the falling water.
+    let mut foam: FnvHashMap<usize, f32> = FnvHashMap::default();
+    for (&i, &top) in feet.iter().zip(&tops) {
+        let run = (1 + i32::from(top - cols[i].top) / 2).min(FOAM_REACH);
+        for dz in -run..=run {
+            for dx in -run..=run {
+                let (x, z) = ((i % w) as i32 + dx, (i / w) as i32 + dz);
+                if x < 0 || z < 0 || x >= w as i32 || z >= h as i32 {
+                    continue;
+                }
+                let j = z as usize * w + x as usize;
+                if role[j] == 0 && cols[j].free() && cols[j].top == cols[i].top {
+                    let far = ((dx * dx + dz * dz) as f32).sqrt();
+                    let best = foam.entry(j).or_default();
+                    *best = best.max(1.0 - (far - 1.0) / run as f32);
+                }
+            }
+        }
+    }
+    for j in 0..w * h {
+        if role[j] != 0 || !cols[j].free() {
+            continue;
+        }
+        let at = place(j);
+        let near = foam.get(&j).copied().unwrap_or(0.0);
+        let v = near.max(white(at.0, at.1));
+        if v <= 0.0 && near <= 0.0 {
+            continue;
+        }
+        let (x, z) = (f64::from(at.0), f64::from(at.1));
+        let swirl = noise(x, z, 9.0, 0xf0) + noise(x, z, 4.0, 0xf1) * 0.6;
+        let v = v.max(near + swirl as f32 * 0.5);
+        if v <= 0.35 {
+            continue;
+        }
+        let part = Part::Churn(v > 0.6);
+        if ours(at) {
+            out.push((at.0, i32::from(cols[j].top), at.1, part));
+        }
+    }
+    for (col, role) in cols.iter_mut().zip(role) {
+        if role != 0 {
+            col.flags &= !FREE;
+        }
+        // Falling water stands over the foot, so no run-up starts for it.
+        if role & 2 != 0 {
+            col.flags &= !OPEN;
+        }
+    }
+    out.sort_unstable_by_key(|&(x, y, z, _)| (x, z, y));
+    out
+}
+
+/// Builds the falls. What stands there already, as a bridge, stays.
+fn hang(editor: &mut WorldEditor, falling: &Falling) {
+    let level = |l: u8| with_prop(WATER, "level", &l.to_string());
+    let put = |e: &mut WorldEditor, b: BlockWithProperties, x, y, z| {
+        e.set_block_with_properties_absolute(b, x, y, z, None, Some(&[]));
+    };
+    for &(x, y, z, part) in falling {
+        match part {
+            Part::Water(l) => put(editor, level(l), x, y, z),
+            Part::Curtain(under) => {
+                // Something built in the way: rock around it holds the water back instead.
+                if !(y - under..=y).all(|y| free(editor, x, y, z)) {
+                    for y in y - under..=y {
+                        if free(editor, x, y, z) {
+                            let rock = crate::falls::wet_rock(x, y, z);
+                            editor.set_block_absolute(rock, x, y, z, None, Some(&[]));
+                        }
+                    }
+                    continue;
+                }
+                put(editor, level(1), x, y, z);
+                for y in y - under..y {
+                    put(editor, level(8), x, y, z);
+                }
+            }
+            Part::Face(deep) => {
+                editor.fall_faces.insert((x, z));
+                let plants = [
+                    SEAGRASS,
+                    TALL_SEAGRASS_BOTTOM,
+                    TALL_SEAGRASS_TOP,
+                    KELP,
+                    KELP_PLANT,
+                ];
+                editor.set_block_absolute(WATER, x, y + 1, z, Some(&plants), None);
+                let top = y;
+                for y in top - deep + 1..=top {
+                    // A low fall is white all over.
+                    let down = (top - y) as f32 / deep as f32 + if deep < 8 { 0.25 } else { 0.0 };
+                    let rock = crate::falls::behind_water(x, y, z, down);
+                    editor.set_block_absolute(rock, x, y, z, Some(crate::falls::SOFT), None);
+                    editor.set_block_absolute(rock, x, y, z, Some(&plants), None);
+                }
+            }
+            Part::Rim => dam_up(editor, x, y, z),
+            // Light ground under a block of water, or two where it fades.
+            Part::Churn(bright) => {
+                let bed = Some(crate::falls::SOFT);
+                if bright {
+                    editor.set_block_absolute(WHITE_CONCRETE, x, y - 1, z, bed, None);
+                } else {
+                    let deep = editor.check_for_block_absolute(x, y - 1, z, Some(&[WATER]), None);
+                    let y = if deep { y - 2 } else { y - 1 };
+                    editor.set_block_absolute(CALCITE, x, y, z, bed, None);
+                }
+            }
+        }
+    }
+    // What no water hangs in front of after all is bare rock.
+    for &(x, y, z, part) in falling {
+        let Part::Face(deep) = part else { continue };
+        let lip = y + 1;
+        for y in y - deep + 1..=y {
+            let pale = editor.check_for_block_absolute(x, y, z, Some(crate::falls::PALE), None);
+            // Not the hollow under the ground.
+            let bare = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+                let (x1, z1) = (x + dx, z + dz);
+                (x1 >> 9, z1 >> 9) == (x >> 9, z >> 9)
+                    && free(editor, x1, y, z1)
+                    && (editor.get_ground_level(x1, z1) < y
+                        || (y..=lip).all(|y| free(editor, x1, y, z1)))
+            });
+            if pale && bare {
+                let rock = crate::falls::wet_rock(x, y, z);
+                editor.set_block_absolute(rock, x, y, z, None, Some(&[]));
+            }
+        }
+    }
+}
+
+fn free(editor: &WorldEditor, x: i32, y: i32, z: i32) -> bool {
+    editor.get_block_absolute(x, y, z).is_none_or(is_loose)
+}
+
+/// Rock from (x, y, z) down to the first firm block.
+fn dam_up(editor: &mut WorldEditor, x: i32, y: i32, z: i32) {
+    for y in (y - 400..=y).rev() {
+        if !free(editor, x, y, z) {
+            break;
+        }
+        editor.set_block_absolute(crate::falls::wet_rock(x, y, z), x, y, z, None, Some(&[]));
+    }
+}
+
+/// Air and small plants, which water runs through.
+fn is_loose(block: Block) -> bool {
+    use crate::block_definitions as b;
+    [
+        b::AIR,
+        b::GRASS,
+        b::FERN,
+        b::TALL_GRASS_BOTTOM,
+        b::TALL_GRASS_TOP,
+        b::LARGE_FERN_LOWER,
+        b::LARGE_FERN_UPPER,
+        b::SNOW_LAYER,
+        b::DEAD_BUSH,
+        b::MOSS_CARPET,
+    ]
+    .contains(&block)
 }
 
 fn apply<'a>(editor: &mut WorldEditor, writes: impl Iterator<Item = &'a (i32, i32, i32, u8)>) {
@@ -632,12 +971,134 @@ mod tests {
         }
     }
 
+    /// The game's own rule for one block of flowing water: what it turns to beside `side` and
+    /// under `above`. Water is its level, 0 a source, 8 falling; None is dry.
+    fn settles(side: [Option<u8>; 4], above: Option<u8>, below_holds: bool) -> Option<u8> {
+        if side.iter().filter(|&&s| s == Some(0)).count() >= 2 && below_holds {
+            return Some(0);
+        }
+        if above.is_some() {
+            return Some(8);
+        }
+        let amount = |l: u8| if l == 0 || l == 8 { 8 } else { 8 - l };
+        let best = side.iter().flatten().map(|&l| amount(l)).max().unwrap_or(0);
+        (best > 1).then(|| 8 - (best - 1))
+    }
+
+    #[test]
+    fn falling_water_stays_as_it_was_hung() {
+        let mut rng = coord_rng(3, 5, 0x9E37_79B9_7F4A_7C15);
+        for round in 0..150 {
+            let (w, h) = (40usize, 40usize);
+            // Terraces of ragged edges, two to nine blocks high, with banks and islands.
+            let rise = 2 + round % 8;
+            let mut cols: Vec<Col> = (0..w * h)
+                .map(|i| {
+                    let (x, z) = (i % w, i / w);
+                    if rng.random_range(0..25) == 0 {
+                        return Col::DRY;
+                    }
+                    let edge = (x + (z * 7 % 5) + z / 4) / 13 * rise;
+                    let ripple = usize::from(rng.random_range(0..12) == 0);
+                    open_water(60 - (edge + ripple) as i16, 1 + rng.random_range(0..5u8))
+                })
+                .collect();
+            let win = Rect {
+                x0: 0,
+                z0: 0,
+                x1: w as i32 - 1,
+                z1: h as i32 - 1,
+            };
+            let parts = falls(&mut cols, w, h, (0, 0), win, |_, _| 0.0);
+            assert!(!parts.is_empty());
+            // Water by level; rims and rock are the blocks that hold it.
+            let mut water: FnvHashMap<(i32, i32, i32), u8> = FnvHashMap::default();
+            for (i, c) in cols.iter().enumerate().filter(|(_, c)| c.depth > 0) {
+                for y in i32::from(c.top) - i32::from(c.depth) + 1..=i32::from(c.top) {
+                    water.insert(((i % w) as i32, y, (i / w) as i32), 0);
+                }
+            }
+            let mut rims: FnvHashMap<(i32, i32), i32> = FnvHashMap::default();
+            for &(x, y, z, part) in &parts {
+                match part {
+                    Part::Curtain(under) => {
+                        water.insert((x, y, z), 1);
+                        for y in y - under..y {
+                            water.insert((x, y, z), 8);
+                        }
+                    }
+                    Part::Rim => drop(rims.insert((x, z), y)),
+                    _ => {}
+                }
+            }
+            let bed = |x: i32, z: i32| {
+                let c = cols[z as usize * w + x as usize];
+                if c.depth > 0 {
+                    i32::from(c.top) - i32::from(c.depth)
+                } else {
+                    rims.get(&(x, z)).copied().unwrap_or(i32::MIN)
+                }
+            };
+            let around = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+            for (&(x, y, z), &level) in &water {
+                if x == 0 || z == 0 || x == w as i32 - 1 || z == h as i32 - 1 {
+                    continue;
+                }
+                let side = around.map(|(dx, dz)| water.get(&(x + dx, y, z + dz)).copied());
+                let below = water.get(&(x, y - 1, z)).copied();
+                if level > 0 {
+                    let above = water.get(&(x, y + 1, z)).copied();
+                    let holds = below == Some(0) || (below.is_none() && y - 1 <= bed(x, z));
+                    let want = settles(side, above, holds);
+                    assert_eq!(want, Some(level), "round {round}: ({x}, {y}, {z})");
+                    assert!(
+                        below.is_some(),
+                        "round {round}: falls on water ({x}, {y}, {z})"
+                    );
+                } else if parts.iter().any(|p| {
+                    (p.0 - x).abs() + (p.2 - z).abs() <= 1
+                        && matches!(p.3, Part::Curtain(_))
+                        && p.1 == y
+                }) {
+                    // A lip runs nowhere but over its brink.
+                    for (k, (dx, dz)) in around.into_iter().enumerate() {
+                        // A step of one block is no fall.
+                        let (bx, bz) = (x + dx, z + dz);
+                        let step = cols[bz as usize * w + bx as usize].top == y as i16 - 1;
+                        let dry = side[k].is_none() && bed(bx, bz) < y && !step;
+                        assert!(!dry, "round {round}: the lip ({x}, {y}, {z}) runs out");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn falls_are_the_same_from_either_side_of_a_region_line() {
+        let (w, h) = (60usize, 20usize);
+        let make = || -> Vec<Col> {
+            (0..w * h)
+                .map(|i| open_water(if i % w + i / w % 3 < 30 { 40 } else { 33 }, 3))
+                .collect()
+        };
+        let rect = |x0, x1| Rect {
+            x0,
+            z0: 0,
+            x1,
+            z1: h as i32 - 1,
+        };
+        let whole = falls(&mut make(), w, h, (0, 0), rect(0, 59), |_, _| 0.0);
+        let mut both = falls(&mut make(), w, h, (0, 0), rect(0, 29), |_, _| 0.0);
+        both.extend(falls(&mut make(), w, h, (0, 0), rect(30, 59), |_, _| 0.0));
+        assert_eq!(whole, both);
+    }
+
     #[test]
     fn the_editor_gets_flowing_water_at_the_lip() {
         let bbox = XZBBox::rect_from_min_max(0, 0, 40, 30).unwrap();
         let mut editor = editor_with(&bbox, |x, _| Some(if x < 20 { 30 } else { 29 }));
         editor.set_block_absolute(LILY_PAD, 15, 31, 25, None, None);
-        shape_all(&mut editor, true);
+        shape_all(&mut editor, true, true);
         assert_eq!(level_at(&editor, 19, 30, 10), 7);
         assert_eq!(level_at(&editor, 13, 30, 10), 1);
         assert_eq!(level_at(&editor, 12, 30, 10), 0);
@@ -677,7 +1138,7 @@ mod tests {
             _ => None,
         });
         editor.set_ground(Arc::new(ground));
-        shape_all(&mut editor, true);
+        shape_all(&mut editor, true, true);
         assert_eq!(level_at(&editor, 19, 60, 8), 7);
         assert_eq!(
             level_at(&editor, 19, 20, 25),
@@ -709,7 +1170,7 @@ mod tests {
                 .collect()
         };
         let mut whole = editor_with(&bbox, top);
-        shape_all(&mut whole, false);
+        shape_all(&mut whole, false, true);
         let (left, right) = (probe(&whole, 460..=511), probe(&whole, 512..=580));
         assert!(left.iter().any(|&l| l > 0) && right.iter().any(|&l| l > 0));
 
@@ -720,13 +1181,13 @@ mod tests {
             streamed.set_block_absolute(STONE, 505, 40, 10, Some(&[WATER]), None);
             for (rx, rz) in order {
                 if rx == 1 {
-                    shape_region(&mut streamed, (1, 0), false, &mut borders, |r| {
+                    shape_region(&mut streamed, (1, 0), false, true, &mut borders, |r| {
                         r.1 == 0 && (0..=1).contains(&r.0)
                     });
                     assert_eq!(probe(&streamed, 512..=580), right, "order {order:?}");
                 } else {
                     streamed.set_block_absolute(WATER, 505, 40, 10, Some(&[STONE]), None);
-                    shape_region(&mut streamed, (0, 0), false, &mut borders, |r| {
+                    shape_region(&mut streamed, (0, 0), false, true, &mut borders, |r| {
                         r.1 == 0 && (0..=1).contains(&r.0)
                     });
                     assert_eq!(probe(&streamed, 460..=511), left, "order {order:?}");

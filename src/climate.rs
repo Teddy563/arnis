@@ -85,6 +85,11 @@ pub(crate) fn koppen_cell_degrees() -> f64 {
     KOPPEN.as_ref().map_or(0.1, |g| 1.0 / g.cells_per_degree())
 }
 
+/// Whether rivers run low for months here: a desert, a steppe or dry summers (Köppen B and Cs).
+pub(crate) fn runs_dry(lat: f64, lon: f64) -> bool {
+    (4..=10).contains(&koppen_class(lat, lon))
+}
+
 fn koppen_class(lat: f64, lon: f64) -> u8 {
     koppen_class_where(|grid| {
         let (col, row) = grid.position(lat, lon);
@@ -164,8 +169,7 @@ impl Climate {
 
     /// Sample the climate at the bbox center (one lookup per generation).
     pub fn classify(bbox: &LLBBox) -> Climate {
-        let lat = (bbox.min().lat() + bbox.max().lat()) / 2.0;
-        let lon = (bbox.min().lng() + bbox.max().lng()) / 2.0;
+        let (lat, lon) = crate::mini_earth::centre(bbox);
         Climate::from_class(koppen_class(lat, lon))
     }
 

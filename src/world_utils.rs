@@ -33,6 +33,9 @@ pub fn replace_file_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> 
 
 /// The Desktop, else home, for .mcworld output. Only names it, so it asks no permission.
 pub fn default_bedrock_output_directory() -> PathBuf {
+    if let Some(dir) = crate::phone::world_dir() {
+        return dir;
+    }
     dirs::desktop_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))
@@ -40,6 +43,9 @@ pub fn default_bedrock_output_directory() -> PathBuf {
 
 /// The first writable of Desktop, Documents, Downloads and home for .mcworld output.
 pub fn get_bedrock_output_directory() -> PathBuf {
+    if let Some(dir) = crate::phone::world_dir() {
+        return dir;
+    }
     [
         dirs::desktop_dir(),
         dirs::document_dir(),
@@ -252,6 +258,18 @@ pub fn build_bedrock_output(
     (output_dir.join(&filename), lvl_name)
 }
 
+/// The .mcworld of a Mini Earth area and its level name; an existing file is never replaced.
+pub fn mini_bedrock_output(name: Option<&str>, output_dir: PathBuf) -> (PathBuf, String) {
+    let name = name
+        .and_then(world_folder_name)
+        .unwrap_or_else(|| "Arnis Mini".to_string());
+    let free = std::iter::once(name.clone())
+        .chain((2..).map(|n| format!("{name} ({n})")))
+        .find(|n| !output_dir.join(format!("{n}.mcworld")).exists())
+        .expect("a free file name");
+    (output_dir.join(format!("{free}.mcworld")), free)
+}
+
 /// Creates a new Java Edition world in the given base directory.
 ///
 /// Generates a unique "Arnis World N" name, creates the directory structure
@@ -359,6 +377,24 @@ fn fmix(mut z: u64) -> u64 {
     z ^ (z >> 33)
 }
 
+/// The icon a new world carries: `icon.png` (64x64) for Java, `world_icon.jpeg` (800x450)
+/// for Bedrock. Mini Earth and Arnis Infinite worlds have their own.
+pub(crate) fn world_icon(bedrock: bool, level_name: &str) -> &'static [u8] {
+    if level_name.contains(" [Infinite]") {
+        return if bedrock {
+            include_bytes!(concat!(env!("OUT_DIR"), "/infinite_world_icon.jpeg"))
+        } else {
+            include_bytes!(concat!(env!("OUT_DIR"), "/infinite_icon.png"))
+        };
+    }
+    match (crate::mini_earth::on(), bedrock) {
+        (false, false) => include_bytes!("../assets/minecraft/icon.png"),
+        (false, true) => include_bytes!("../assets/minecraft/world_icon.jpeg"),
+        (true, false) => include_bytes!(concat!(env!("OUT_DIR"), "/mini_icon.png")),
+        (true, true) => include_bytes!(concat!(env!("OUT_DIR"), "/mini_world_icon.jpeg")),
+    }
+}
+
 /// Writes `level.dat`, the icon and `region/` for a new Java world. One World
 /// skips the region template, whose placeholder chunks it would not overwrite.
 pub fn write_world_skeleton(
@@ -366,7 +402,8 @@ pub fn write_world_skeleton(
     level_name: &str,
     with_template_region: bool,
 ) -> Result<(), String> {
-    let unique_name = level_name.to_string();
+    // The colon a folder name cannot hold: before the place of a Mini world, and in a scale.
+    let unique_name = crate::mini_world::level_name(level_name);
 
     // Create the new world directory structure
     fs::create_dir_all(new_world_path.join("region"))
@@ -467,9 +504,11 @@ pub fn write_world_skeleton(
         .map_err(|e| format!("Failed to create level.dat file: {e}"))?;
 
     // Add the icon.png file
-    const ICON_TEMPLATE: &[u8] = include_bytes!("../assets/minecraft/icon.png");
-    fs::write(new_world_path.join("icon.png"), ICON_TEMPLATE)
-        .map_err(|e| format!("Failed to create icon.png file: {e}"))?;
+    fs::write(
+        new_world_path.join("icon.png"),
+        world_icon(false, &unique_name),
+    )
+    .map_err(|e| format!("Failed to create icon.png file: {e}"))?;
 
     Ok(())
 }
@@ -929,14 +968,18 @@ fn generate_unique_default_world_name(base_path: &Path) -> String {
         // Check for exact match (no location suffix)
         let exact_match_exists = candidate_path.exists();
 
-        // Check for worlds with location suffix (Arnis World X: Location)
+        // Check for worlds with location suffix (Arnis World X: Location), and for Mini and
+        // Infinite worlds (Arnis World X [Mini] ...), which count in the same row
         let location_pattern = format!("Arnis World {counter}: ");
+        let tagged_pattern = format!("Arnis World {counter} [");
         let location_match_exists = fs::read_dir(base_path)
             .map(|entries| {
                 entries
                     .filter_map(Result::ok)
                     .filter_map(|entry| entry.file_name().into_string().ok())
-                    .any(|name| name.starts_with(&location_pattern))
+                    .any(|name| {
+                        name.starts_with(&location_pattern) || name.starts_with(&tagged_pattern)
+                    })
             })
             .unwrap_or(false);
 
@@ -945,6 +988,55 @@ fn generate_unique_default_world_name(base_path: &Path) -> String {
         }
         counter += 1;
     }
+}
+
+/// The folder of a Mini or Infinite world, without the colon Windows forbids:
+/// "Arnis World 3 [Mini] Parilla", or "Arnis World 3 [Infinite]" for an empty `place`
+/// ([`crate::mini_world::level_name`] puts the colon back). The world already there under
+/// this tag and place, if `same` accepts it; else the next number free among all Arnis
+/// worlds. The place is shortened so the level name stays within 30 characters.
+pub fn tagged_world_folder(
+    saves: &Path,
+    tag: &str,
+    place: &str,
+    same: &dyn Fn(&Path) -> bool,
+) -> String {
+    let place = sanitize_chars_and_trim(place);
+    let names: Vec<String> = fs::read_dir(saves)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let folder = |number: u32| {
+        let base = format!("Arnis World {number} [{tag}]");
+        let room = 30usize.saturating_sub(base.chars().count() + 2);
+        let short: String = place.chars().take(room).collect();
+        match short.trim_end_matches([' ', '.', '-', ',']) {
+            "" => base,
+            short => format!("{base} {short}"),
+        }
+    };
+    let number_of = |name: &str| {
+        let rest = name.strip_prefix("Arnis World ")?;
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        rest[..end].parse::<u32>().ok()
+    };
+    let mut there: Vec<u32> = names
+        .iter()
+        .filter_map(|n| number_of(n).filter(|&number| *n == folder(number)))
+        .collect();
+    there.sort_unstable();
+    if let Some(number) = there.into_iter().find(|&n| same(&saves.join(folder(n)))) {
+        return folder(number);
+    }
+    let taken: Vec<u32> = names.iter().filter_map(|n| number_of(n)).collect();
+    let free = (1..).find(|n| !taken.contains(n)).expect("a free number");
+    folder(free)
 }
 
 /// Builds a unique world name from a user-supplied custom name: sanitizes it
@@ -1150,7 +1242,11 @@ pub fn tall_datapack_range(world_path: &Path) -> Option<(i32, i32)> {
 pub const TALL_DATAPACK_FULL_RANGE: (i32, i32) = (-2032, 2031);
 
 /// A bundled dimension type, its height range set to `min_y..=max_y`.
-fn dimension_with_range(bundled: &[u8], min_y: i32, max_y: i32) -> Result<Vec<u8>, String> {
+pub(crate) fn dimension_with_range(
+    bundled: &[u8],
+    min_y: i32,
+    max_y: i32,
+) -> Result<Vec<u8>, String> {
     let mut dimension: serde_json::Value = serde_json::from_slice(bundled)
         .map_err(|e| format!("Failed to read the bundled overworld.json: {e}"))?;
     let fields = dimension
@@ -1790,6 +1886,55 @@ pub fn apply_java_world_settings(
     Ok(())
 }
 
+/// `--infinite-city`: rain that never comes down (the biome has none) hides the sun, the
+/// time stands still, and hunger counts: Normal difficulty, nothing spawns.
+pub fn set_city_rules(world_path: &Path, overcast: bool) -> Result<(), String> {
+    let level_path = world_path.join("level.dat");
+    let raw = fs::read(&level_path).map_err(|e| format!("Failed to read level.dat: {e}"))?;
+    let mut decompressed = Vec::new();
+    GzDecoder::new(raw.as_slice())
+        .read_to_end(&mut decompressed)
+        .map_err(|e| format!("Failed to decompress level.dat: {e}"))?;
+    let mut root: Value = fastnbt::from_bytes(&decompressed)
+        .map_err(|e| format!("Failed to parse level.dat NBT: {e}"))?;
+    let Value::Compound(ref mut r) = root else {
+        return Err("level.dat root is not a compound".to_string());
+    };
+    let Some(Value::Compound(data)) = r.get_mut("Data") else {
+        return Err("level.dat missing Data compound".to_string());
+    };
+    data.insert("Difficulty".to_string(), Value::Byte(2));
+    data.insert("raining".to_string(), Value::Byte(overcast.into()));
+    data.insert("thundering".to_string(), Value::Byte(0));
+    data.insert("rainTime".to_string(), Value::Int(i32::MAX));
+    // mid-morning, so a hazy day has its low pale sun
+    data.insert("DayTime".to_string(), Value::Long(3000));
+    data.insert(
+        "clearWeatherTime".to_string(),
+        Value::Int(if overcast { 0 } else { i32::MAX }),
+    );
+    if let Some(Value::Compound(rules)) = data.get_mut("GameRules") {
+        for (rule, value) in [
+            ("doWeatherCycle", "false"),
+            ("doDaylightCycle", "false"),
+            ("spawnRadius", "0"),
+        ] {
+            rules.insert(rule.to_string(), Value::String(value.to_string()));
+        }
+    }
+    let serialized =
+        fastnbt::to_bytes(&root).map_err(|e| format!("Failed to serialize level.dat: {e}"))?;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder
+        .write_all(&serialized)
+        .map_err(|e| format!("Failed to compress level.dat: {e}"))?;
+    let compressed = encoder
+        .finish()
+        .map_err(|e| format!("Failed to finalize level.dat compression: {e}"))?;
+    replace_file_atomically(&level_path, &compressed)
+        .map_err(|e| format!("Failed to write level.dat: {e}"))
+}
+
 /// Sets the player spawn point in an existing Java Edition level.dat file.
 ///
 /// Updates both the world spawn point (SpawnX/SpawnY/SpawnZ) and the player
@@ -1890,6 +2035,48 @@ pub fn set_spawn_in_level_dat(
 }
 
 /// Puts a player at the spawn, in the overworld wherever they logged out.
+/// Turns the world spawn and the player waiting there to `yaw` (0 south, 90 west).
+pub fn set_spawn_yaw(world_path: &Path, yaw: f32) -> Result<(), String> {
+    let level_path = world_path.join("level.dat");
+    let mut root = read_gzip_nbt(&level_path)?;
+    let Value::Compound(ref mut r) = root else {
+        return Err("level.dat root is not a compound".to_string());
+    };
+    let Some(Value::Compound(data)) = r.get_mut("Data") else {
+        return Err("level.dat missing Data compound".to_string());
+    };
+    if let Some(Value::Compound(spawn)) = data.get_mut("spawn") {
+        spawn.insert("yaw".to_string(), Value::Float(yaw));
+        spawn.insert("pitch".to_string(), Value::Float(0.0));
+    }
+    if data.contains_key("SpawnAngle") {
+        data.insert("SpawnAngle".to_string(), Value::Float(yaw));
+    }
+    let turn = |player: &mut std::collections::HashMap<String, Value>| {
+        player.insert(
+            "Rotation".to_string(),
+            Value::List(vec![Value::Float(yaw), Value::Float(0.0)]),
+        );
+    };
+    let file = if data.contains_key("Player") {
+        None
+    } else {
+        singleplayer_file(world_path, data)
+    };
+    if let Some(Value::Compound(player)) = data.get_mut("Player") {
+        turn(player);
+    }
+    write_gzip_nbt(&level_path, &root)?;
+    if let Some(path) = file.filter(|p| p.is_file()) {
+        let mut player = read_gzip_nbt(&path)?;
+        if let Value::Compound(ref mut p) = player {
+            turn(p);
+        }
+        write_gzip_nbt(&path, &player)?;
+    }
+    Ok(())
+}
+
 fn move_player(
     player: &mut std::collections::HashMap<String, Value>,
     spawn_x: i32,

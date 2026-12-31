@@ -35,6 +35,9 @@ fn crane() -> Option<&'static StructureSchematic> {
     .as_ref()
 }
 
+/// Half the width of the mast's foot.
+const FOOT: i32 = 3;
+
 /// Place one crane at the centroid of a large-enough site; mast on-site, jib overhangs (clipped at edge).
 pub fn maybe_place_crane(
     editor: &mut WorldEditor,
@@ -67,7 +70,10 @@ pub fn maybe_place_crane(
         })
         .unwrap_or((cx, cz));
     // Nor through a building, which if going up has a crane of its own.
-    if editor.is_lc_water(ax, az) || building_footprints.contains(ax, az) {
+    if editor.is_lc_water(ax, az)
+        || super::over_water(editor, ax, az, FOOT)
+        || building_footprints.contains(ax, az)
+    {
         return;
     }
     if mapped_crane_on(editor.mapped_cranes(), cells).is_some() {
@@ -85,7 +91,10 @@ pub fn maybe_place_crane(
 
 /// Stamp the crane with its mast at (x, z) on a building going up, turned by `roll`.
 pub fn place_on_site(editor: &mut WorldEditor, x: i32, z: i32, base_y: i32, roll: u64) {
-    if !editor.place_prop(super::Prop::Crane) || editor.is_lc_water(x, z) {
+    if !editor.place_prop(super::Prop::Crane)
+        || editor.is_lc_water(x, z)
+        || super::over_water(editor, x, z, FOOT)
+    {
         return;
     }
     let Some(schem) = crane() else {

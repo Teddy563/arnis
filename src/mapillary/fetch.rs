@@ -358,7 +358,7 @@ struct Http {
 
 impl Http {
     fn new(cfg: &FetchConfig) -> Result<Self, String> {
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::phone::http()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(READ_TIMEOUT)
             .user_agent(crate::retrieve_data::osm_user_agent())
@@ -1453,7 +1453,7 @@ pub fn fetch_osm(cfg: &FetchConfig) -> Result<Value, String> {
         b.min_lat, b.min_lon, b.max_lat, b.max_lon
     );
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::phone::http()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(Duration::from_secs(120))
         .user_agent(crate::retrieve_data::osm_user_agent())
@@ -1594,7 +1594,7 @@ pub fn fetch(cfg: &FetchConfig) -> Result<Fetched, String> {
 /// connection limit instead of taking the whole global pool.
 fn in_pool<T: Send>(threads: usize, body: impl FnOnce() -> T + Send) -> T {
     match rayon::ThreadPoolBuilder::new()
-        .num_threads(threads.clamp(1, 32))
+        .num_threads(crate::phone::cap(threads.clamp(1, 32)))
         .build()
     {
         Ok(pool) => pool.install(body),

@@ -46,6 +46,7 @@ pub mod level_crossings;
 pub mod man_made;
 pub mod mobile_homes;
 pub mod natural;
+pub mod parcel_fields;
 pub mod parking_garage;
 pub mod parking_lots;
 pub mod pedestrians;
@@ -58,6 +59,7 @@ mod public_space;
 pub mod raceways;
 pub mod rail_track;
 pub mod railways;
+pub(crate) mod regional_streets;
 pub mod road_detail;
 pub mod road_markings;
 pub(crate) mod road_width;
@@ -70,8 +72,10 @@ pub mod sport_pitches;
 pub mod stadiums;
 pub mod stations;
 pub mod statues;
+pub(crate) mod street_cars;
 pub mod street_furniture;
 pub mod street_grid;
+pub(crate) mod street_room;
 pub(crate) mod structure_kit;
 pub mod subprocessor;
 pub(crate) mod surfaces;
@@ -337,15 +341,6 @@ pub fn get_nearest_road_block(
     road_mask: &RoadMaskBitmap,
 ) -> Option<(i32, i32)> {
     get_nearest_block_matching(x, z, max_radius, road_mask, |on_road| on_road)
-}
-
-pub fn get_nearest_non_road_block(
-    x: i32,
-    z: i32,
-    max_radius: i32,
-    road_mask: &RoadMaskBitmap,
-) -> Option<(i32, i32)> {
-    get_nearest_block_matching(x, z, max_radius, road_mask, |on_road| !on_road)
 }
 
 #[cfg(test)]

@@ -384,7 +384,7 @@ pub fn read(
     let layout = header.layout;
     let items = header.laz.items().clone();
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads.max(1))
+        .num_threads(crate::phone::cap(threads.max(1)))
         .build()
         .map_err(|e| Failure::Other(e.to_string()))?;
     let results: Vec<Result<(u64, u64), Failure>> = pool.install(|| {

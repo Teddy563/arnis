@@ -11,6 +11,13 @@
     <link rel="stylesheet" href="css/search.css" />
     <link rel="stylesheet" href="css/map-controls.css" />
     <link rel="stylesheet" href="css/globe.css" />
+    <link rel="stylesheet" href="css/mini-map.css" />
+    <link rel="stylesheet" href="preview3d/button.css" />
+    <link rel="stylesheet" href="css/stretch.css" />
+    <link rel="stylesheet" href="css/points.css" />
+    <link rel="stylesheet" href="css/mobile.css" />
+    <link rel="stylesheet" href="css/infinite.css" />
+    <script src="js/mobile.js"></script>
     <script>
       // The Globe theme starts in space, so the flat map does not flash before the globe (globe.js).
       try {
@@ -37,8 +44,13 @@
     <script src="js/maps/proj4-src.js"></script>
     <script src="js/maps/proj4leaflet.js"></script>
     <script src="js/piece-style.js"></script>
+    <script src="js/mini-map.js"></script>
+    <script src="js/infinite-map.js"></script>
     <script src="js/search.js"></script>
+    <script src="js/stretch.js"></script>
     <script src="js/bbox.js"></script>
+    <script src="preview3d/button.js"></script>
+    <script src="js/points.js"></script>
    
 </head>
 <body>
@@ -56,7 +68,7 @@
     <!-- City Search Box -->
     <div id="search-container">
         <div id="search-box">
-            <input type="text" id="city-search" placeholder="Search for a city..." autocomplete="off" />
+            <input type="text" id="city-search" aria-label="Search" placeholder="Search for a city..." autocomplete="off" />
             <button id="search-btn" aria-label="Search"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg></button>
         </div>
         <div id="search-results"></div>

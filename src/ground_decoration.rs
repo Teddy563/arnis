@@ -20,9 +20,9 @@ use crate::block_definitions::{
     MANGROVE_LOG, MOSS_BLOCK, MOSS_CARPET, MUD, MYCELIUM, OAK_LEAVES, OAK_LOG, ORANGE_TERRACOTTA,
     ORANGE_TULIP, OXEYE_DAISY, PEONY_LOWER, PEONY_UPPER, PINK_TULIP, PODZOL, PUMPKIN, RED_FLOWER,
     RED_MUSHROOM, RED_SAND, RED_TERRACOTTA, RED_TULIP, ROSE_BUSH_LOWER, ROSE_BUSH_UPPER, SAND,
-    SPRUCE_LEAVES, SPRUCE_LOG, SUGAR_CANE, SUNFLOWER_LOWER, SUNFLOWER_UPPER, SWEET_BERRY_BUSH,
-    TALL_GRASS_BOTTOM, TALL_GRASS_TOP, TERRACOTTA, WATER, WHITE_FLOWER, WHITE_TULIP, YELLOW_FLOWER,
-    YELLOW_TERRACOTTA,
+    SPRUCE_LEAVES, SPRUCE_LOG, STRIPPED_BIRCH_LOG, STRIPPED_PALE_OAK_LOG, SUGAR_CANE,
+    SUNFLOWER_LOWER, SUNFLOWER_UPPER, SWEET_BERRY_BUSH, TALL_GRASS_BOTTOM, TALL_GRASS_TOP,
+    TERRACOTTA, WATER, WHITE_FLOWER, WHITE_TULIP, YELLOW_FLOWER, YELLOW_TERRACOTTA,
 };
 use crate::climate::Climate;
 use crate::coordinate_system::cartesian::{XZBBox, XZPoint};
@@ -99,6 +99,8 @@ pub(crate) const WOOD: &[Block] = &[
     ACACIA_LOG,
     CHERRY_LOG,
     MANGROVE_LOG,
+    STRIPPED_BIRCH_LOG,
+    STRIPPED_PALE_OAK_LOG,
 ];
 
 /// Lower halves of the two-block plants in `LOOSE_PLANTS`.
@@ -328,6 +330,11 @@ const GARDEN_FLOWERS: Palette = &[
     (RED_FLOWER, 10),
 ];
 
+/// A meadow flower for a number in `0..1000`.
+pub(crate) fn meadow_flower(roll: u32) -> Block {
+    pick_weighted(MEADOW_FLOWERS, roll)
+}
+
 /// Where a mapped area scatters single flowers.
 #[derive(Clone, Copy)]
 pub(crate) enum FlowerSetting {
@@ -346,7 +353,18 @@ pub(crate) fn place_scattered_flower(
     z: i32,
     setting: FlowerSetting,
 ) {
+    let plants = editor.nature_rules().plants;
+    if plants < 1.0 && crate::nature_args::roll(x, z, 0x1F_10E2) >= plants {
+        return;
+    }
     if crate::ground_generation::patch_noise(x, z, 11, SALT_CLUMP) >= 0.6 {
+        let zone = crate::ground_generation::patch_noise(x, z, 24, SALT_SCATTER);
+        let garden = matches!(setting, FlowerSetting::Garden);
+        if !matches!(setting, FlowerSetting::Forest)
+            && crate::nature_region::plants::place_flower(editor, x, z, garden, zone)
+        {
+            return;
+        }
         editor.set_block(scattered_flower(x, z, setting), x, 1, z, None, None);
     }
 }
@@ -356,6 +374,15 @@ pub(crate) fn place_bed_flower(editor: &mut WorldEditor, x: i32, z: i32) {
     if crate::land_cover::coord_hash(x ^ 0x0BED, z ^ 0x5EED) % 100 < 12 {
         return;
     }
+    let zone = crate::ground_generation::patch_noise(x, z, 4, SALT_BED);
+    if crate::nature_region::plants::place_flower(editor, x, z, true, zone) {
+        return;
+    }
+    place_low_flower(editor, x, z);
+}
+
+/// A garden flower one block high, for beds under a window.
+pub(crate) fn place_low_flower(editor: &mut WorldEditor, x: i32, z: i32) {
     let zone = crate::ground_generation::patch_noise(x, z, 4, SALT_BED);
     let flower = pick_weighted(GARDEN_FLOWERS, (zone * 999.0) as u32);
     editor.set_block(flower, x, 1, z, None, None);
@@ -514,10 +541,20 @@ struct Site<'g> {
     abs_lat: f64,
     /// Cacti are American: this longitude test stands in where no ecoregion's realm decides.
     cactus_country: bool,
-    alpine_from_y: i32,
 }
 
 impl Site<'_> {
+    /// Height from which alpine ground starts at a world block, by the snow line there.
+    fn alpine_from_y(&self, x: i32, z: i32) -> i32 {
+        match self.ground.snow_threshold_at(x, z) {
+            t @ (i32::MAX | i32::MIN) => t,
+            t => {
+                t - (self.ground.alpine_band_at(x, z) * self.ground.blocks_per_meter()).round()
+                    as i32
+            }
+        }
+    }
+
     fn contains(&self, x: i32, z: i32) -> bool {
         let (min_x, max_x, min_z, max_z) = self.bounds;
         x >= min_x
@@ -563,7 +600,7 @@ impl Site<'_> {
             self.cover(x, z),
             self.ground.local_climate(point).unwrap_or(self.climate),
             self.ground.local_lat(point).map_or(self.abs_lat, f64::abs),
-            terrain_y >= self.alpine_from_y,
+            terrain_y >= self.alpine_from_y(x, z),
             self.ecoregion(x, z),
         )
     }
@@ -588,18 +625,8 @@ pub fn decorate_region(
     let (lat, lon) = ground
         .anchor()
         .or(args.bbox.as_ref())
-        .map(|b| {
-            (
-                (b.min().lat() + b.max().lat()) * 0.5,
-                (b.min().lng() + b.max().lng()) * 0.5,
-            )
-        })
+        .map(crate::mini_earth::centre)
         .unwrap_or((45.0, 0.0));
-    let snow_y = ground.snow_threshold_y();
-    let alpine_from_y = match snow_y {
-        i32::MAX | i32::MIN => snow_y,
-        t => t - (ground.alpine_band_m() * ground.blocks_per_meter()).round() as i32,
-    };
     let site = Site {
         ground,
         origin_x: xzbbox.min_x(),
@@ -610,7 +637,6 @@ pub fn decorate_region(
         climate: ground.climate(),
         abs_lat: lat.abs(),
         cactus_country: (-170.0..=-30.0).contains(&lon),
-        alpine_from_y,
     };
 
     // Origins up to one spread outside the bounds still reach in.
@@ -626,6 +652,10 @@ pub fn decorate_region(
                 let ox = (chunk_x << 4) + rng.random_range(0..16);
                 let oz = (chunk_z << 4) + rng.random_range(0..16);
                 let roll = rng.random_range(0..1000u32);
+                // --ground-plants scales every weight of `features` by scaling the roll.
+                let Some(roll) = (roll * 100).checked_div(args.nature.ground_plants) else {
+                    continue;
+                };
                 let Some(habitat) = site.habitat(ox, oz) else {
                     continue;
                 };
@@ -633,6 +663,11 @@ pub fn decorate_region(
                     continue;
                 };
                 if matches!(feature, Feature::Cactus) && !site.cactus_country(ox, oz) {
+                    continue;
+                }
+                if matches!(feature, Feature::TallFlowers(p) if std::ptr::eq(p, SUNFLOWERS))
+                    && !crate::nature_region::plants::wild_sunflowers(editor, ox, oz)
+                {
                     continue;
                 }
                 grow_patch(editor, &site, &mut rng, feature, habitat, ox, oz);
@@ -731,6 +766,9 @@ fn grow_patch(
         match feature {
             Feature::Flowers(_) => {
                 let flower = if pick < 85 { main } else { second };
+                let origin = if pick < 85 { (ox, oz) } else { (ox + 1, oz) };
+                let wet = matches!(habitat, Habitat::Wetland);
+                let flower = crate::nature_region::plants::wild(editor, origin, wet, flower);
                 place_plant(editor, x, y, z, SOIL, flower);
             }
             Feature::TallFlowers(palette) => {

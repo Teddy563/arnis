@@ -42,6 +42,11 @@ const contexts = [
   { oneWorld: true, java: true, caves: true, extendHeight: true, lods: true },
   { oneWorld: false, java: false, caves: true, extendHeight: false, lods: false },
 ];
+// The window starts with Regional Style on, Advanced features or not.
+assert.deepStrictEqual(meldFlags(contexts[0]), ['--regional-style=on'], 'window default');
+// The rest is about the other flags: Regional Style off, as a file or a job without it stands.
+const query = document.querySelector;
+document.querySelector = (s) => (s.startsWith('#meld-regional-style-group ') ? { dataset: { v: 'off' } } : query(s));
 const toggle = document.getElementById('advanced-meld-features-toggle');
 for (const ctx of contexts) {
   toggle.checked = false;

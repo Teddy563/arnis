@@ -1,16 +1,22 @@
 //! Builds the parity area as one One World area and as two, and counts the blocks that differ.
 //! Needs network, so run it explicitly:
 //! `cargo test --release --no-default-features --test one_world_seam -- --ignored`
+//! (`one_area_is_built_the_same_twice` for two runs of one area only.)
 use fastanvil::{Chunk, JavaChunk, Region};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
 fn arnis(out: &Path, bbox: &str) {
+    arnis_with(out, bbox, &[]);
+}
+
+fn arnis_with(out: &Path, bbox: &str, more: &[&str]) {
     let status = Command::new(env!("CARGO_BIN_EXE_arnis"))
         .args(["--one-world", "--world-name", "W", "--output-dir"])
         .arg(out)
         .args(["--bbox", bbox])
+        .args(more)
         .status()
         .expect("run arnis");
     assert!(status.success(), "arnis failed on {bbox}");
@@ -83,4 +89,26 @@ fn split_equals_single_on_parity_area() {
     // About 1,000 differ, all trees, grass and facade picks; with the floors split at the
     // seam it was about 4,500. The headroom is for OpenStreetMap edits to the area.
     assert!(n <= 2000, "{n} blocks differ between single and split");
+}
+
+/// A walk over a randomly ordered map or set that places blocks shows here: Sibiu's Large Square
+/// built twice, the second time on fewer threads. `ARNIS_TWICE_BBOX` names another area and
+/// `ARNIS_TWICE_ARGS` more flags, such as `--offline`.
+#[test]
+#[ignore]
+fn one_area_is_built_the_same_twice() {
+    let tmp = std::env::temp_dir().join("arnis-twice-test");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let bbox = std::env::var("ARNIS_TWICE_BBOX")
+        .unwrap_or_else(|_| "45.7955,24.1490,45.7985,24.1535".into());
+    let more = std::env::var("ARNIS_TWICE_ARGS").unwrap_or_default();
+    let worlds = ["8", "3"].map(|threads| {
+        let world = tmp.join(threads);
+        let mut args = vec!["--regional-style", "on", "--threads", threads];
+        args.extend(more.split_whitespace());
+        arnis_with(&world, &bbox, &args);
+        world.join("W")
+    });
+    let n = differing_blocks(&worlds[0], &worlds[1]);
+    assert_eq!(n, 0, "{n} blocks differ between two runs of one area");
 }

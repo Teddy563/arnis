@@ -135,12 +135,36 @@ pub fn ensure_online(what: &str) -> Result<(), String> {
     if !offline() {
         return Ok(());
     }
+    if PEEK.with(std::cell::Cell::get) > 0 {
+        return Err(format!(
+            "--offline: {what} is not in the cache (looked only)"
+        ));
+    }
     *OFFLINE_MISSES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .entry(what.to_string())
         .or_default() += 1;
     Err(format!("--offline: {what} is not in the cache"))
+}
+
+thread_local! {
+    static PEEK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// While held, an offline cache miss on this thread is refused without counting as a miss:
+/// for lookups whose answer is optional (is a tile the local file lacks online after all?).
+pub struct Peek(());
+
+pub fn peek() -> Peek {
+    PEEK.with(|p| p.set(p.get() + 1));
+    Peek(())
+}
+
+impl Drop for Peek {
+    fn drop(&mut self) {
+        PEEK.with(|p| p.set(p.get().saturating_sub(1)));
+    }
 }
 
 /// Everything [`ensure_online`] refused so far, by name.
@@ -316,6 +340,27 @@ mod tests {
 
     fn in_flight() -> usize {
         *IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_peek_is_refused_offline_without_counting_as_a_miss() {
+        let _guard = SERIALIZE.lock().unwrap_or_else(|e| e.into_inner());
+        let _floor = crate::world_editor::FLOOR_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        set_offline(true);
+        {
+            let _p = peek();
+            assert!(ensure_online("net peek source").is_err());
+        }
+        let peeked = offline_misses().iter().any(|(w, _)| w == "net peek source");
+        assert!(ensure_online("net peek source 2").is_err());
+        let counted = offline_misses()
+            .iter()
+            .any(|(w, _)| w == "net peek source 2");
+        set_offline(false);
+        assert!(!peeked);
+        assert!(counted);
     }
 
     #[test]

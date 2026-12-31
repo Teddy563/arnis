@@ -2,7 +2,7 @@ export const licenseText = `
 <header class="credits-about">
 <img src="./images/logo.png" alt="Arnis" class="credits-logo">
 <p class="credits-made">Made with ♥️ in Munich by Louis Erbkamm</p>
-<p>For a full list of contributors, please refer to the <a href="https://github.com/louis-e/arnis/graphs/contributors" target="_blank" rel="noopener noreferrer">Github contributors page</a>.<br>Logo made by nxfx21. The Advanced features were ported from the Meld project by Teddy563.</p>
+<p>For a full list of contributors, please refer to the <a href="https://github.com/louis-e/arnis/graphs/contributors" target="_blank" rel="noopener noreferrer">Github contributors page</a>.<br>Logo made by nxfx21.<br>Advanced features by Teddy563 from the Mineplus project.</p>
 </header>
 
 <p class="credits-warning"><b>Download Arnis only from the official source:</b> <a href="https://arnismc.com" target="_blank" rel="noopener noreferrer">https://arnismc.com</a> or <a href="https://github.com/louis-e/arnis" target="_blank" rel="noopener noreferrer">https://github.com/louis-e/arnis/</a>. Every other website providing a download and claiming to be affiliated with the project is unofficial and may be malicious.</p>
@@ -13,7 +13,8 @@ export const licenseText = `
 <div class="credits-list">
 <div class="credit">
 <h4>OpenStreetMap</h4>
-<p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</p>
+<p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors, <a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noopener noreferrer">Open Database License</a></p>
+<p>Areas are read through the Overpass API, and the place search uses Nominatim.</p>
 </div>
 <div class="credit">
 <h4>Geofabrik</h4>
@@ -28,16 +29,12 @@ export const licenseText = `
 <p>Map style: © <a href="https://opentopomap.org" target="_blank" rel="noopener noreferrer">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener noreferrer">CC-BY-SA</a>), Map data: © OpenStreetMap contributors, <a href="http://viewfinderpanoramas.org" target="_blank" rel="noopener noreferrer">SRTM</a></p>
 </div>
 <div class="credit">
-<h4>Stadia Maps</h4>
-<p>© <a href="https://www.stadiamaps.com/" target="_blank" rel="noopener noreferrer">Stadia Maps</a> © <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> © OpenStreetMap contributors</p>
-</div>
-<div class="credit">
 <h4>NASA (globe imagery)</h4>
 <p>Earth by day: NASA Blue Marble Next Generation. Earth at night: NASA Black Marble, VIIRS 2016. Both via <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener noreferrer">NASA GIBS</a>. Moon: LRO WAC global mosaic, NASA/GSFC/Arizona State University; Mars: Viking MDIM 2.1, NASA/USGS; both via <a href="https://trek.nasa.gov/" target="_blank" rel="noopener noreferrer">NASA Solar System Treks</a>. Time zone places from the tz database (public domain).</p>
 </div>
 <div class="credit">
 <h4>OpenFreeMap</h4>
-<p>Vector tiles © <a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>, "Liberty" style © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>, map data © OpenStreetMap contributors</p>
+<p>Vector tiles © <a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>, "Liberty", "Bright" and "Dark" styles © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>, map data © OpenStreetMap contributors</p>
 </div>
 <div class="credit">
 <h4>OpenPlanetary (Moon and Mars basemaps)</h4>
@@ -69,6 +66,26 @@ export const licenseText = `
 <div class="credit">
 <h4>NASA PDS Moon and Mars Elevation</h4>
 <p>Terrain for the Moon and Mars is read from the NASA <a href="https://pds-geosciences.wustl.edu/" target="_blank" rel="noopener noreferrer">Planetary Data System, Geosciences Node</a>: the <a href="https://pds-geosciences.wustl.edu/missions/lro/lola.htm" target="_blank" rel="noopener noreferrer">LRO LOLA</a> gridded topography for the Moon (LOLA/USGS) and the <a href="https://pds-geosciences.wustl.edu/missions/mgs/megdr.html" target="_blank" rel="noopener noreferrer">MGS MOLA MEGDR</a> for Mars. As works of the U.S. Government these data are not subject to copyright; the PDS asks that they be credited.</p>
+</div>
+<div class="credit">
+<h4>3D preview</h4>
+<p>Preview. The generated world can differ in details.</p>
+</div>
+<div class="credit">
+<h4>Mineplus Mini Earth</h4>
+<p>Mini Earth map and data: <a href="https://mineplus.net" target="_blank" rel="noopener noreferrer">Mineplus</a> (tiles.mineplus.net), made from &copy; OpenStreetMap contributors, <a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noopener noreferrer">ODbL</a>, and the sources named in its manifest.</p>
+</div>
+<div class="credit">
+<h4>Mineplus Building Heights</h4>
+<p>Building heights: Mineplus (<a href="https://mineplus.net" target="_blank" rel="noopener noreferrer">mineplus.net</a>), derived from <a href="https://sites.research.google/gr/open-buildings/temporal/" target="_blank" rel="noopener noreferrer">Google Open Buildings 2.5D Temporal</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>, changed. Buildings: &copy; OpenStreetMap contributors, Overture Maps Foundation. The database is under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL 1.0</a>. Fetched for the area being generated.</p>
+</div>
+<div class="credit">
+<h4>3D Model Repository</h4>
+<p>With 3D models on, models that OpenStreetMap objects point to are read from the <a href="https://3dmr.eu" target="_blank" rel="noopener noreferrer">3D Model Repository</a>, each under the licence given on its page there.</p>
+</div>
+<div class="credit">
+<h4>Mapillary</h4>
+<p>Facade details and displays read from <a href="https://www.mapillary.com" target="_blank" rel="noopener noreferrer">Mapillary</a> with your own access token, where that option is used. Images &copy; Mapillary contributors, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</p>
 </div>
 <div class="credit">
 <h4>ESA WorldCover 2021</h4>
@@ -180,6 +197,12 @@ Aeroplanes and jet bridge by French_Prod</p>
 <div class="credit">
 <h4>Sounds</h4>
 <p>The police siren is a two-tone signal synthesized by the Arnis project; it is no recording.</p>
+</div>
+<div class="credit">
+<p>Some buildings in Romania are models by Teddy563 and the Mineplus project.</p>
+
+<h4>Room Statistics</h4>
+<p>The sizes and proportions of rooms in the generated homes follow statistics of real flats. Room statistics: <a href="https://doi.org/10.5281/zenodo.7788422" target="_blank" rel="noopener noreferrer">Swiss Dwellings</a>, Archilyse AG, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Only aggregated numbers are used; no floor plan is included. The least sizes also follow the nationally described space standard of England, &copy; Crown copyright, <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" target="_blank" rel="noopener noreferrer">OGL v3.0</a>.</p>
 </div>
 <div class="credit">
 <h4>Building Entries</h4>

@@ -65,6 +65,7 @@ pub struct Launch<'a> {
 
 pub struct Server {
     child: Child,
+    may_migrate: bool,
     stdin: Option<ChildStdin>,
     log: Arc<Mutex<VecDeque<String>>>,
     ready: Arc<AtomicBool>,
@@ -108,7 +109,7 @@ fn write_properties(dir: &Path, l: &Launch) -> Result<(), String> {
         ("server-port", l.port.to_string()),
         ("level-name", l.world_name.to_string()),
         ("motd", motd(l.world_name)),
-        ("enable-rcon", "true".to_string()),
+        ("enable-rcon", (!l.rcon_password.is_empty()).to_string()),
         ("rcon.port", l.rcon_port.to_string()),
         ("rcon.password", l.rcon_password.to_string()),
         // Ops would otherwise see every RCON command in chat.
@@ -244,9 +245,12 @@ impl Server {
             });
         }
         let stdin = child.stdin.take();
+        let played = l.saves_dir.join(l.world_name).join("playerdata");
+        let may_migrate = fs::read_dir(played).map_or(true, |mut d| d.next().is_none());
         Ok(Self {
             child,
             stdin,
+            may_migrate,
             log,
             ready,
             failure,
@@ -260,7 +264,17 @@ impl Server {
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let start = Instant::now();
+        let mut answered = false;
         loop {
+            // Paper and Leaf 26.x ask before moving a world to the new folders. Arnis writes
+            // the old ones, so every new world is asked about; one with players is the user's call.
+            if !answered && self.tail(3).contains("Type 'confirm' to continue") {
+                if !self.may_migrate {
+                    return Err("This world has players in the old folder layout. Back it up and open it once in Minecraft 26.1 or newer, then start it again.".to_string());
+                }
+                self.command("confirm");
+                answered = true;
+            }
             if self.ready.load(Ordering::Acquire) {
                 return Ok(());
             }
@@ -285,6 +299,18 @@ impl Server {
                 return Err("The server took too long to start.".to_string());
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// A console command.
+    pub fn command(&mut self, line: &str) {
+        if let Some(stdin) = self.stdin.as_mut() {
+            let _ = writeln!(stdin, "{line}");
+            let _ = stdin.flush();
         }
     }
 

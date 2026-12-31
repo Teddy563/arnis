@@ -199,6 +199,9 @@ pub fn capped_waterway_width(
     scale: f64,
     cap: Option<i32>,
 ) -> i32 {
+    if let Some(own) = tags.get(crate::mini_earth::MINI_WIDTH) {
+        return own.parse().unwrap_or(1);
+    }
     let width = waterway_width(waterway_type, tags, scale);
     match cap {
         Some(cap) if get_waterway_width(waterway_type) <= 3 => {
@@ -335,16 +338,30 @@ fn fill_channel_cell(
     bed: &ChannelBed,
 ) {
     const BANK_TOLERANCE: i32 = 2;
+    if editor.is_built_bank(x, z) {
+        return;
+    }
     let ground_y = editor.get_ground_level(x, z);
     // Only place water where terrain is at or below the water surface,
     // but allow small elevation steps to avoid gaps on gentle slopes.
+    let (brink, dam) = editor.at_fall(x, z);
+    if dam {
+        return;
+    }
+    // Down a fall the water lies on its ground, however steep.
+    let target_water_y = if brink { ground_y } else { target_water_y };
     let water_y = if ground_y < target_water_y - 1 {
         if built_on(editor, x, z, ground_y, bed) {
             return;
         }
         ground_y
     } else if ground_y <= target_water_y {
-        target_water_y
+        // A regional stream's ground is its surface (`land_cover::streams`).
+        if editor.streets().is_some() {
+            ground_y
+        } else {
+            target_water_y
+        }
     } else if ground_y <= target_water_y + BANK_TOLERANCE
         && !editor.block_exists_absolute(x, ground_y, z)
     {
@@ -356,7 +373,7 @@ fn fill_channel_cell(
     editor.set_block_absolute(WATER, x, water_y, z, None, None);
     // A river's or missed canal's depth and bed, unless a road or bore owns it.
     let missed = || !editor.is_lc_water(x, z) && editor.is_mapped_water(x, z);
-    let under_deck = || bed.decks.deck_clears(x, z, water_y) && !bed.decks.over_grade_way(x, z);
+    let under_deck = || bed.decks.dig_top(x, z, water_y, true) == Some(water_y);
     if (bed.field.is_river(x, z) || missed())
         && (!bed.road_mask.contains(x, z) || under_deck())
         && !at_bore(bed.field, bed.tunnel_footprint, x, z)
@@ -687,7 +704,10 @@ mod waterway_profile_tests {
             water_distance: vec![vec![0; SIDE]; SIDE],
             water_blend_cache: Default::default(),
             beach_tiles: Default::default(),
-            inland_water: mapped,
+            inland_water: {
+                mapped.set_mapped(mapped.clone());
+                mapped
+            },
             width: SIDE,
             height: SIDE,
             cells_per_meter: 1.0,
@@ -696,12 +716,23 @@ mod waterway_profile_tests {
             .with_land_cover_test(lc);
         let llbbox = LLBBox::new(54.6, 9.9, 54.61, 9.91).unwrap();
         let mut editor = WorldEditor::new(PathBuf::from("/dev/null/unused"), &bbox, llbbox);
+        let field = crate::water_depth::compute_big_water_field(
+            &ground,
+            &bbox,
+            &Default::default(),
+            Default::default(),
+            1.0,
+        );
         editor.set_ground(Arc::new(ground));
         let mut canal = stream(FIRST_Z, LAST_Z);
         canal
             .tags
             .insert("waterway".to_string(), "canal".to_string());
-        generate_waterways(&mut editor, &canal, ChannelShape::default(), &no_bed());
+        let bed = ChannelBed {
+            field: &field,
+            ..no_bed()
+        };
+        generate_waterways(&mut editor, &canal, ChannelShape::default(), &bed);
         assert_eq!(water_ys(&editor, CENTER_X, 30), vec![6, 7, 8]);
     }
 

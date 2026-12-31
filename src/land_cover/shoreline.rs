@@ -51,7 +51,43 @@ pub(super) fn reconstruct_water_shoreline(
         );
         return;
     };
-    let simplified: Vec<Vec<FPt>> = rings.iter().map(|r| simplify_ring(r)).collect();
+    // One World: a ring is simplified only when every run that writes a cell of it sees all of
+    // it (inside the raster, narrower than the margin); the simplification is global along the
+    // ring, so a ring cut by one run's edge would come out another shape there. Others keep
+    // their pixel steps, and each simplified ring passes the area check on its own.
+    let max = crate::elevation::postprocess::whole_water_max();
+    let seam_safe = max != usize::MAX;
+    let as_px = |r: &Vec<Pt>| {
+        r.iter()
+            .map(|&p| (p.0 as f64, p.1 as f64))
+            .collect::<Vec<FPt>>()
+    };
+    let simplified: Vec<Vec<FPt>> = rings
+        .iter()
+        .map(|r| {
+            if !seam_safe {
+                return simplify_ring(r);
+            }
+            let (x0, y0, x1, y1) = r
+                .iter()
+                .fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN), |b, &p| {
+                    (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1))
+                });
+            let inside = x0 > 0 && y0 > 0 && x1 < w as i32 && y1 < h as i32;
+            let narrow = f64::from(x1 - x0) * mapping.sx < max as f64
+                && f64::from(y1 - y0) * mapping.sy < max as f64;
+            if !(inside && narrow) {
+                return as_px(r);
+            }
+            let s = simplify_ring(r);
+            let (a, b) = (ring_area(&s), ring_area(&as_px(r)));
+            if (a - b).abs() > MAX_AREA_CHANGE_FRACTION * b + 4.0 {
+                as_px(r)
+            } else {
+                s
+            }
+        })
+        .collect();
     let mask = rasterize_rings(&simplified, raster.x0, raster.y0, mapping);
 
     let (gw, gh) = (mapping.grid_w, mapping.grid_h);
@@ -62,7 +98,7 @@ pub(super) fn reconstruct_water_shoreline(
         .sum::<usize>();
     let after = mask.iter().map(|b| b.count_ones() as usize).sum::<usize>();
     let allowed = MAX_AREA_CHANGE_FRACTION * before as f64 + 4.0 * mapping.sx * mapping.sy;
-    if (after as f64 - before as f64).abs() > allowed {
+    if !seam_safe && (after as f64 - before as f64).abs() > allowed {
         eprintln!(
             "Shoreline reconstruction: water area changed {} -> {} cells; keeping the pixel-exact water mask",
             before, after
@@ -102,6 +138,19 @@ pub(super) fn reconstruct_water_shoreline(
             to_land_n
         );
     }
+}
+
+/// Unsigned area of a closed ring in square pixels (shoelace).
+fn ring_area(r: &[FPt]) -> f64 {
+    let n = r.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (r[i], r[(i + 1) % n]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum::<f64>()
+        .abs()
+        * 0.5
 }
 
 // ─── Boundary tracing ─────────────────────────────────────────────────────
@@ -662,6 +711,8 @@ mod tests {
             sy: cells_y,
             grid_w: (w as f64 * cells_x).round() as usize,
             grid_h: (h as f64 * cells_y).round() as usize,
+            merc: None,
+            north: 90.0,
         };
         (raster, mapping)
     }

@@ -12,6 +12,7 @@ use crate::element_processing::railways;
 use crate::osm_parser::{ProcessedElement, ProcessedNode, ProcessedWay};
 use crate::world_editor::WorldEditor;
 use fnv::{FnvHashMap, FnvHashSet};
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -63,6 +64,21 @@ const RAIL_ON_DECK_REACH: i32 = 2;
 /// Track spacing up to which parallel rail decks are decked over as one.
 const RAIL_SIDE_BY_SIDE_DISTANCE: f32 =
     (2 * railways::RAIL_DECK_HALF_WIDTH + 1 + railways::RAIL_DECK_GAP_FILL) as f32 + 0.5;
+
+/// Half width of a road or track that lies on the earth, None for anything else.
+fn half_on_earth(way: &ProcessedWay, scale: f64) -> Option<i32> {
+    let tag = |k| way.tags.get(k).map(String::as_str);
+    let yes = |k| tag(k).is_some_and(|v| v != "no");
+    if yes("tunnel") || yes("ford") || is_bridge_way(way) || tag("man_made") == Some("pier") {
+        return None;
+    }
+    match (tag("highway"), tag("railway")) {
+        (Some("proposed" | "construction" | "elevator" | "corridor"), _) => None,
+        (Some(highway), _) => Some(highway_block_range(highway, &way.tags, scale)),
+        (None, Some("rail" | "tram" | "light_rail" | "narrow_gauge")) => Some(1),
+        _ => None,
+    }
+}
 
 pub(crate) fn is_non_vehicular_bridge_highway(highway: &str) -> bool {
     super::highways::is_walkway(highway)
@@ -280,6 +296,8 @@ fn ramp_profile(ground: &[i32], deck_y: i32, bridge_side_at_start: bool) -> Vec<
 
 /// Deck surface above the water under it: a slab, then a block of air.
 const WATER_GAP: i32 = 3;
+/// Most rows a long arch bridge stands over that where bridges are built in the region's style.
+const ARCH_WATER_RISE: i32 = 4;
 /// Least a deck stands over water for it to run right under the slab.
 const FLOW_GAP: i32 = 2;
 /// A boardwalk's planks stand right over the water.
@@ -841,7 +859,8 @@ impl BridgeStructureMap {
                 let last = cells[m].len().saturating_sub(1);
                 for (xz, i) in [(s, 0), (e, last)] {
                     if anchors_end(xz) && connectivity.is_shared(xz.0, xz.1) {
-                        let junction = junction_level(editor, xz.0, xz.1);
+                        let junction = crate::grading::road_y(xz.0, xz.1, None)
+                            .unwrap_or_else(|| junction_level(editor, xz.0, xz.1));
                         let beyond = node_to_other_highways
                             .get(&xz)
                             .into_iter()
@@ -1015,9 +1034,10 @@ impl BridgeStructureMap {
                             way_half_width(approach, scale),
                             connectivity,
                             |x, z| {
-                                connectivity
-                                    .is_shared(x, z)
-                                    .then(|| junction_level(editor, x, z))
+                                connectivity.is_shared(x, z).then(|| {
+                                    crate::grading::road_y(x, z, None)
+                                        .unwrap_or_else(|| junction_level(editor, x, z))
+                                })
                             },
                         );
                         if let Some(ys) =
@@ -1087,6 +1107,9 @@ impl BridgeStructureMap {
             let mut over_water = false;
             let water_gap = if design == DeckDesign::Boardwalk {
                 BOARDWALK_WATER_GAP
+            } else if group_style == BridgeStyle::Arch && editor.streets().is_some() {
+                // Room for the arches of a regional bridge to show over the water.
+                WATER_GAP + ((span / 8.0) as i32).min(ARCH_WATER_RISE)
             } else {
                 WATER_GAP
             };
@@ -1279,9 +1302,10 @@ impl BridgeStructureMap {
                         ),
                         connectivity,
                         |x, z| {
-                            connectivity
-                                .is_shared(x, z)
-                                .then(|| junction_level(editor, x, z))
+                            connectivity.is_shared(x, z).then(|| {
+                                crate::grading::road_y(x, z, None)
+                                    .unwrap_or_else(|| junction_level(editor, x, z))
+                            })
                         },
                     )
                 })
@@ -1865,6 +1889,11 @@ pub struct BridgeSurfaceMap {
     cells: FnvHashMap<(i32, i32), DeckSpan>,
     // Columns under a deck with a road or track at grade.
     grade_crossings: FnvHashSet<(i32, i32)>,
+    /// With `--regional-style on`, those a road or track really runs over: not the margin beside
+    /// it nor the round end of a street that stops at the deck, under which the water goes on.
+    crossed: Option<FnvHashSet<(i32, i32)>>,
+    /// The middle three cells of each of them.
+    middles: FnvHashSet<(i32, i32)>,
     // Lowest rail viaduct deck Y per column.
     rail_decks: FnvHashMap<(i32, i32), i32>,
     // Rail viaduct centerline cells: (way id, deck Y).
@@ -1875,6 +1904,10 @@ pub struct BridgeSurfaceMap {
     railings: FnvHashMap<(i32, i32), i32>,
     // Cells decked over between the decks of one structure, no lane of any way.
     fills: FnvHashSet<(i32, i32)>,
+    // Columns of every bridge way, also one a landmark model stands for: water runs under them.
+    spans: FnvHashSet<(i32, i32)>,
+    /// Columns a mapped suspension or cable-stayed outline covers: its towers carry it.
+    hung: FnvHashSet<(i32, i32)>,
 }
 
 impl BridgeSurfaceMap {
@@ -1970,17 +2003,177 @@ impl BridgeSurfaceMap {
         Self {
             cells: FnvHashMap::default(),
             grade_crossings: FnvHashSet::default(),
+            crossed: None,
+            middles: FnvHashSet::default(),
             rail_decks: FnvHashMap::default(),
             rail_tracks: FnvHashMap::default(),
             parts: HashMap::new(),
             railings: FnvHashMap::default(),
             fills: FnvHashSet::default(),
+            spans: FnvHashSet::default(),
+            hung: FnvHashSet::default(),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn insert_deck(&mut self, x: i32, z: i32, y: i32) {
         self.cells.insert((x, z), DeckSpan { low: y, high: y });
+    }
+
+    /// Notes the columns of the bridge ways among `elements`, those no deck is built for too.
+    /// `regional` with `--regional-style on`.
+    pub fn mark_spans(&mut self, elements: &[ProcessedElement], scale: f64, regional: bool) {
+        for elem in elements {
+            if let ProcessedElement::Way(way) = elem {
+                self.mark_hung(way);
+            }
+        }
+        let cells = |way: &ProcessedWay, half: i32| -> Vec<(i32, i32)> {
+            deck_columns(way, half)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect()
+        };
+        let spans = |elem: &ProcessedElement| {
+            let ProcessedElement::Way(way) = elem else {
+                return None;
+            };
+            let tunnel = way.tags.get("tunnel").is_some_and(|v| v != "no");
+            if tunnel || !is_bridge_way(way) {
+                return None;
+            }
+            let half = match way.tags.get("highway") {
+                Some(highway) => highway_block_range(highway, &way.tags, scale),
+                None if way.tags.contains_key("railway") => 1,
+                None => return None,
+            };
+            Some(cells(way, half))
+        };
+        let spans: Vec<_> = elements.par_iter().filter_map(spans).collect();
+        self.spans.extend(spans.into_iter().flatten());
+        // What runs on the earth under them stays dry, under a model's deck too.
+        let under = |elem: &ProcessedElement| {
+            let ProcessedElement::Way(way) = elem else {
+                return None;
+            };
+            let mut under = cells(way, half_on_earth(way, scale)?);
+            under.retain(|c| self.spans.contains(c));
+            Some(under)
+        };
+        let under: Vec<_> = elements.par_iter().filter_map(under).collect();
+        self.grade_crossings.extend(under.into_iter().flatten());
+        if regional {
+            let (crossed, middles) = rayon::join(
+                || self.crossed_by(elements, scale, i32::MAX),
+                || self.crossed_by(elements, scale, 1),
+            );
+            (self.crossed, self.middles) = (Some(crossed), middles);
+        }
+    }
+
+    /// The columns under decks and spans within the width of a road or track on the earth, `most`
+    /// blocks to either side, between its ends.
+    fn crossed_by(
+        &self,
+        elements: &[ProcessedElement],
+        scale: f64,
+        most: i32,
+    ) -> FnvHashSet<(i32, i32)> {
+        let mut crossed = FnvHashSet::default();
+        for elem in elements {
+            let ProcessedElement::Way(way) = elem else {
+                continue;
+            };
+            let Some(half) = half_on_earth(way, scale) else {
+                continue;
+            };
+            let last = way.nodes.len().saturating_sub(2);
+            for (k, pair) in way.nodes.windows(2).enumerate() {
+                let (dx, dz) = (
+                    f64::from(pair[1].x - pair[0].x),
+                    f64::from(pair[1].z - pair[0].z),
+                );
+                let length = dx.hypot(dz);
+                if length < 1.0 {
+                    continue;
+                }
+                for c in road_cells(pair, half.min(most)) {
+                    if !self.grade_crossings.contains(&c) {
+                        continue;
+                    }
+                    let along = (f64::from(c.0 - pair[0].x) * dx + f64::from(c.1 - pair[0].z) * dz)
+                        / length;
+                    if (k > 0 || along >= 0.0) && (k < last || along <= length) {
+                        crossed.insert(c);
+                    }
+                }
+            }
+        }
+        crossed
+    }
+
+    fn mark_hung(&mut self, way: &ProcessedWay) {
+        let tag = |k| way.tags.get(k).map(String::as_str);
+        let hanging = matches!(
+            tag("bridge:structure"),
+            Some("suspension" | "simple-suspension" | "cable-stayed" | "cable_stayed")
+        );
+        if tag("man_made") != Some("bridge") || !hanging {
+            return;
+        }
+        let poly: Vec<(i32, i32)> = way.nodes.iter().map(|n| (n.x, n.z)).collect();
+        let (Some(x0), Some(x1)) = (
+            poly.iter().map(|p| p.0).min(),
+            poly.iter().map(|p| p.0).max(),
+        ) else {
+            return;
+        };
+        let (z0, z1) = poly.iter().fold((i32::MAX, i32::MIN), |(lo, hi), p| {
+            (lo.min(p.1), hi.max(p.1))
+        });
+        // Footways often run just outside the outline.
+        const MARGIN: i32 = 4;
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                if super::bridge_styles::point_in_polygon(x, z, &poly) {
+                    for d in -MARGIN..=MARGIN {
+                        self.hung.extend([(x + d, z), (x, z + d)]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// True where a mapped hanging bridge carries the deck.
+    pub fn hung(&self, x: i32, z: i32) -> bool {
+        self.hung.contains(&(x, z))
+    }
+
+    /// The level the water of (x, z), standing at `water_y`, is dug from, or None where a
+    /// road lies on earth there. Under a bridge the river runs on whatever the deck's height;
+    /// a deck at or under the surface stays, and the water goes below it.
+    pub fn dig_top(&self, x: i32, z: i32, water_y: i32, on_road: bool) -> Option<i32> {
+        let crossed = self.crossed.as_ref().unwrap_or(&self.grade_crossings);
+        if crossed.contains(&(x, z)) {
+            return None;
+        }
+        if !self.spans.contains(&(x, z)) {
+            let clear = self.deck_clears(x, z, water_y);
+            return (!on_road || clear).then_some(water_y);
+        }
+        let deck = self.cells.get(&(x, z)).map(|s| s.low);
+        match deck.or_else(|| self.rail_decks.get(&(x, z)).copied()) {
+            // Far under the water it is no deck of this crossing.
+            Some(y) if y <= water_y => (y > water_y - 4).then_some(y - 1),
+            _ => Some(water_y),
+        }
+    }
+
+    /// Whether mapped water goes on under the bridge over (x, z), with `--regional-style on`. A
+    /// quay's street beside it is drawn wider than it is, so only its middle keeps the water off.
+    pub fn flows_under(&self, x: i32, z: i32) -> bool {
+        let bridge = || self.spans.contains(&(x, z)) || self.cells.contains_key(&(x, z));
+        self.crossed.is_some() && bridge() && !self.middles.contains(&(x, z))
     }
 
     /// Deck Y of a rail viaduct track running through (x, z), with its way id.
@@ -2121,11 +2314,15 @@ impl BridgeSurfaceMap {
         let mut map = Self {
             cells,
             grade_crossings: FnvHashSet::default(),
+            crossed: None,
+            middles: FnvHashSet::default(),
             rail_decks: FnvHashMap::default(),
             rail_tracks,
             parts: HashMap::new(),
             railings: FnvHashMap::default(),
             fills: FnvHashSet::default(),
+            spans: FnvHashSet::default(),
+            hung: FnvHashSet::default(),
         };
         // The footprint the renderer lays, gaps to joined tracks included.
         let mut rail_decks: FnvHashMap<(i32, i32), i32> = FnvHashMap::default();
@@ -2371,6 +2568,17 @@ fn is_ramp_candidate(way: &ProcessedWay) -> bool {
         return false;
     }
     if way.tags.get("indoor").map(|s| s.as_str()) == Some("yes") {
+        return false;
+    }
+    // A Mini Earth road carried by grade.bin has its heights already: raising it as a ramp
+    // would put it two blocks up, where the clearing of the graded way takes it off again.
+    let net = crate::grading::net_of(way.tags.get("highway").map(String::as_str));
+    if net.is_some()
+        && way
+            .nodes
+            .iter()
+            .any(|n| crate::grading::road_y(n.x, n.z, net).is_some())
+    {
         return false;
     }
     if way.tags.get("embankment").is_some_and(|v| v != "no") {
@@ -2636,6 +2844,21 @@ pub(crate) fn deck_columns(way: &ProcessedWay, half: i32) -> Vec<((i32, i32), us
         start += line.len().saturating_sub(1);
     }
     out
+}
+
+/// The cells within `half` of the line between two nodes, as a road on the earth covers them.
+fn road_cells(pair: &[ProcessedNode], half: i32) -> FnvHashSet<(i32, i32)> {
+    let mut seen: FnvHashSet<(i32, i32)> = FnvHashSet::default();
+    for (x, _, z) in bresenham_line(pair[0].x, 0, pair[0].z, pair[1].x, 0, pair[1].z) {
+        for dx in -half..=half {
+            for dz in -half..=half {
+                if in_road_stamp(dx, dz, half) {
+                    seen.insert((x + dx, z + dz));
+                }
+            }
+        }
+    }
+    seen
 }
 
 /// Holds this few cells apart are one landing, as two carriageways meeting one road.
@@ -3401,6 +3624,110 @@ mod tests {
         );
     }
 
+    /// Under a bridge the water is dug whatever the deck's height, below a deck lying in it;
+    /// a road on earth, bridge or not at grade, stays.
+    #[test]
+    fn nothing_stands_between_the_towers_of_a_mapped_suspension_bridge() {
+        let marked = |structure: &str| {
+            let tags = [("man_made", "bridge"), ("bridge:structure", structure)];
+            let way = ProcessedWay {
+                id: 1,
+                nodes: [(0, 0), (40, 0), (40, 6), (0, 6), (0, 0)]
+                    .iter()
+                    .map(|&(x, z)| crate::osm_parser::ProcessedNode {
+                        id: 0,
+                        tags: Default::default(),
+                        x,
+                        z,
+                    })
+                    .collect(),
+                tags: tags.map(|(k, v)| (k.to_string(), v.to_string())).into(),
+            };
+            let mut map = BridgeSurfaceMap::empty();
+            map.mark_hung(&way);
+            map.hung(20, 3) && map.hung(20, 9)
+        };
+        assert!(marked("suspension"));
+        assert!(!marked("beam"));
+    }
+
+    #[test]
+    fn a_road_on_earth_under_a_models_bridge_is_never_dug() {
+        let way = |id, tags: &[(&str, &str)], points: [(i32, i32); 2]| {
+            let nodes = points.map(|(x, z)| crate::osm_parser::ProcessedNode {
+                id: 0,
+                tags: Default::default(),
+                x,
+                z,
+            });
+            let tags = tags.iter().map(|&(k, v)| (k.to_string(), v.to_string()));
+            ProcessedElement::Way(ProcessedWay {
+                id,
+                nodes: nodes.to_vec(),
+                tags: tags.collect(),
+            })
+        };
+        for regional in [false, true] {
+            // No deck is built: a model stands for the bridge.
+            let mut surface = BridgeSurfaceMap::empty();
+            surface.mark_spans(
+                &[
+                    way(
+                        1,
+                        &[("highway", "primary"), ("bridge", "yes")],
+                        [(0, 20), (40, 20)],
+                    ),
+                    way(2, &[("highway", "secondary")], [(10, 0), (10, 40)]),
+                    // The streets the bridge joins.
+                    way(3, &[("highway", "primary")], [(40, 20), (80, 20)]),
+                    way(4, &[("highway", "primary")], [(-40, 20), (0, 20)]),
+                ],
+                1.0,
+                regional,
+            );
+            for on_road in [true, false] {
+                assert_eq!(surface.dig_top(10, 20, 10, on_road), None, "the quay road");
+                assert_eq!(surface.dig_top(25, 20, 10, on_road), Some(10), "the river");
+            }
+            // Their round ends reach under the deck, and only the regional style tells them apart.
+            let at_the_bank = surface.dig_top(38, 20, 10, true);
+            assert_eq!(
+                at_the_bank,
+                regional.then_some(10),
+                "the bank, regional {regional}"
+            );
+            assert_eq!(surface.flows_under(38, 20), regional);
+            assert!(!surface.flows_under(10, 20) && !surface.flows_under(60, 20));
+        }
+    }
+
+    #[test]
+    fn water_is_dug_under_a_bridge_and_below_a_low_deck() {
+        let mut surface = BridgeSurfaceMap::empty();
+        surface.spans.extend([(1, 0), (2, 0), (3, 0)]);
+        surface.insert_deck(1, 0, 11);
+        surface.insert_deck(2, 0, 10);
+        assert_eq!(
+            surface.dig_top(1, 0, 10, true),
+            Some(10),
+            "deck just over it"
+        );
+        assert_eq!(
+            surface.dig_top(2, 0, 10, true),
+            Some(9),
+            "deck in the surface"
+        );
+        assert_eq!(surface.dig_top(3, 0, 10, true), Some(10), "a model's deck");
+        assert_eq!(surface.dig_top(4, 0, 10, true), None, "a road on earth");
+        assert_eq!(surface.dig_top(4, 0, 10, false), Some(10));
+        surface.grade_crossings.insert((1, 0));
+        assert_eq!(
+            surface.dig_top(1, 0, 10, true),
+            None,
+            "a road under the deck"
+        );
+    }
+
     #[test]
     fn deck_clears_a_road_passing_underneath() {
         let bridge = way_with(1, ROAD_BRIDGE, &[(10, 40), (34, 40)]);
@@ -3535,6 +3862,14 @@ mod tests {
         ways: &[ProcessedWay],
         water: std::ops::RangeInclusive<usize>,
     ) -> BridgeStructureMap {
+        styled_structures_over_water(ways, water, false)
+    }
+
+    fn styled_structures_over_water(
+        ways: &[ProcessedWay],
+        water: std::ops::RangeInclusive<usize>,
+        styled: bool,
+    ) -> BridgeStructureMap {
         use crate::land_cover::{LandCoverData, LC_WATER};
         let xzbbox = XZBBox::rect_from_xz_lengths(100.0, 100.0).unwrap();
         let mut editor = test_editor(&xzbbox);
@@ -3553,6 +3888,11 @@ mod tests {
         };
         let ground = crate::ground::Ground::new_flat_land_cover_test(lc, 100, 100);
         editor.set_ground(std::sync::Arc::new(ground));
+        let land =
+            crate::element_processing::regional_streets::Land::survey(&[], &xzbbox, 1.0, |_, _| {
+                (43.34, 17.81)
+            });
+        editor.set_streets(styled.then(|| std::sync::Arc::new(land)));
         let elements: Vec<ProcessedElement> =
             ways.iter().cloned().map(ProcessedElement::Way).collect();
         BridgeStructureMap::build(
@@ -3562,6 +3902,25 @@ mod tests {
             &BridgeOutlineIndex::build(&elements),
             1.0,
         )
+    }
+
+    #[test]
+    fn a_regional_arch_bridge_rises_enough_over_water_to_show_its_arch() {
+        let tags = [
+            ("highway", "pedestrian"),
+            ("bridge", "yes"),
+            ("bridge:structure", "arch"),
+        ];
+        let top = |tags: &[(&str, &str)], styled| {
+            let bridge = way_with(1, tags, &[(30, 40), (66, 40)]);
+            let ys = ys(&styled_structures_over_water(&[bridge], 34..=62, styled), 1);
+            assert_no_jumps(&ys);
+            assert_eq!((ys[0], ys[36]), (0, 0), "meets the road");
+            *ys.iter().max().unwrap()
+        };
+        assert_eq!(top(&tags, false), WATER_GAP);
+        assert_eq!(top(&tags, true), WATER_GAP + 4);
+        assert_eq!(top(&tags[..2], true), WATER_GAP, "only an arch bridge");
     }
 
     #[test]

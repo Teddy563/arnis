@@ -119,6 +119,9 @@ fn golf_area(
     for &(x, z) in &cells {
         editor.set_block(block, x, 0, z, Some(over), None);
         if kind != Turf::Rough {
+            if editor.in_bounds(x, z) {
+                editor.mark_ground(crate::world_editor::GroundMark::Clean, x, z);
+            }
             editor.set_block(AIR, x, 1, z, Some(LOOSE_PLANTS), None);
         }
     }
@@ -189,7 +192,11 @@ pub fn generate_hole_flag(editor: &mut WorldEditor, way: &ProcessedWay) {
     } else {
         (0, dz.signum() as i32)
     };
-    let flag = [RED_WOOL, YELLOW_WOOL, WHITE_WOOL][(coord_hash(x, z) % 3) as usize];
+    let flag = if editor.map_items() {
+        [RED_WOOL, YELLOW_WOOL, WHITE_WOOL][(coord_hash(x, z) % 3) as usize]
+    } else {
+        WHITE_WOOL
+    };
     editor.set_block(flag, x + fx, 3, z + fz, None, None);
 }
 

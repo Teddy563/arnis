@@ -1,0 +1,321 @@
+/* Phones and small tablets, loaded last in the window page and in the map frames. Every rule hangs
+   on the class `phone` (js/mobile.js: under 768 px wide, or touch), so nothing here
+   reaches the desktop page. The title at the top, the world toggle and the tools at the left, the search row, the
+   card as a sheet: small (Start, size and time, a run's progress) or open (`sheet-open`: the rest).
+   Touch targets 44 px, 8 px apart (closer on low screens); text from 12 px. Yellow is for the main action alone. */
+
+/* ---- the window page ---- */
+.phone .container { height: 100dvh; }
+.phone body.map-first .map-box { inset: var(--view-top, 0px) 0 var(--sheet, 132px) 0; }
+
+/* The title in the middle of the screen; it changes with the world, so the mode can be read. */
+.phone body.map-first .row { top: calc(6px + env(safe-area-inset-top)); left: 50%; height: 48px; display: flex; align-items: center; transform: translateX(-50%); }
+.phone body.map-first .row a { display: flex; align-items: center; height: 48px; }
+.phone body.map-first #arnis-logo { height: 36px !important; }
+.phone #mini-title { height: 48px; }
+
+/* Real or Mini Earth: one toggle, the head of the tool column, which goes on in the map frame. Its
+   lower edge is the line that sets it apart from the tools. Pressed as the 3D button is. */
+
+/* The sheet. Its shadow doubles as the surface below it while it slides. */
+.phone body.map-first .controls-box {
+  top: auto; right: 0; bottom: var(--keyboard, 0px); left: 0; z-index: 6; box-sizing: border-box; width: auto;
+  max-height: min(70dvh, 520px); padding: 0 max(12px, calc((100% - 560px) / 2)) calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px 10px 0 0; background: #2e2e2e;
+  box-shadow: 0 80px 0 0 #2e2e2e, 0 -4px 16px rgba(0, 0, 0, 0.35); overscroll-behavior: contain;
+}
+.phone body.map-first .controls-content { padding: 0; border: 0; border-radius: 0; box-shadow: none; justify-content: flex-start; }
+#sheet-handle, #sheet-toggle { display: none; }
+.phone #sheet-handle { display: block; flex: none; height: 20px; cursor: grab; touch-action: none; }
+.phone #sheet-handle::before { content: ""; display: block; width: 36px; height: 4px; margin: 0 auto; border-radius: 2px; background: #8f8f8f; transform: translateY(8px); }
+.phone .controls-box #sheet-toggle { display: grid; place-items: center; position: absolute; z-index: 1; top: 20px; right: max(12px, calc((100% - 560px) / 2)); width: 44px; height: 48px; margin: 0; padding: 0; border: 0; border-radius: 8px; box-shadow: none; background: #3a3a3a; }
+.phone #sheet-toggle svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.phone.sheet-open #sheet-toggle svg { transform: rotate(180deg); }
+
+.phone .controls-box .button-block { gap: 8px; box-shadow: none; }
+.phone .controls-box .button-block-row:first-child { box-sizing: border-box; gap: 8px; padding-right: 52px; }
+.phone .controls-box .start-button-wrap { justify-content: center; min-height: 48px; border-radius: 8px; background: var(--primary-accent); }
+.phone .controls-box .start-button { min-height: 48px; padding: 0 8px; background: transparent; color: #0f0f0f; font-size: 16px; font-weight: 600; }
+.phone .controls-box .start-button-wrap:hover { background: var(--primary-accent-dark); }
+.phone .controls-box .start-button-wrap.is-live:hover { background: #ff8a80; }
+.phone .controls-box .start-button-wrap:has(.start-button:disabled) { background: #3a3a3a; }
+.phone .controls-box .button-block .start-button:disabled { opacity: 1 !important; color: #b8b8b8; cursor: not-allowed; }
+.phone .controls-box .world-name-row { padding: 0 8px 8px; }
+.phone .controls-box .world-name-label { min-height: 16px; line-height: 16px; font-size: 13px; color: #0f0f0f; }
+.phone .controls-box .start-button-wrap:has(.start-button:disabled) .world-name-label { color: #b8b8b8; }
+.phone .controls-box .world-name-input { min-height: 44px; font-size: 16px; background: #2c2c2c; }
+.phone .controls-box .world-name-input::placeholder { color: #b8b8b8; }
+.phone .controls-box .card-side { flex-direction: row; gap: 8px; width: auto; border: 0; }
+.phone .controls-box .card-side button { flex: none; width: 44px !important; min-width: 44px; height: auto; min-height: 48px; border: 0; border-radius: 8px !important; background: #3a3a3a; }
+.phone:is(.sheet-open, .phone-side) .controls-box :is(.start-button-wrap, #sheet-toggle) { height: 56px; }
+.phone:is(.sheet-open, .phone-side) .controls-box .start-button-wrap .start-button { height: 56px; padding-bottom: 20px !important; }
+.phone:is(.sheet-open, .phone-side) .controls-box .world-name-row { position: relative; margin-top: -24px; }
+/* Renaming the world: the field has the place to itself. */
+.phone .controls-box .start-button-wrap:has(.world-name-input:not([style*="none"])) .start-button { display: none; }
+.phone .controls-box .start-button-wrap:has(.world-name-input:not([style*="none"])) .world-name-row { margin: 0; padding: 6px 8px; }
+
+/* Size and edition: the chosen one lighter with a ring, as grey as the switch at the top. */
+.phone .controls-box .format-toggle-btn { min-height: 44px; padding: 0 4px; border-top: 0; font-size: 15px; }
+.phone .controls-box .button-block-row .format-toggle-btn:first-child { border-radius: 8px 0 0 8px; }
+.phone .controls-box .button-block-row .format-toggle-btn:last-child,
+.phone .controls-box .button-block-row .format-toggle-btn.format-toggle-btn--rightmost { border-radius: 0 8px 8px 0; }
+.phone .controls-box .format-toggle-btn.format-active { border-top: 0; }
+
+/* Size and time in one line. */
+.phone .controls-box .bbox-selection-text { min-height: 20px; margin-top: 8px; font-size: 14px; line-height: 20px; }
+.phone #mini-card { gap: 0; }
+.phone #mini-card button { min-height: 44px; }
+.phone #bbox-selection-info:has(.bbox-size-estimate) { font-size: 0; line-height: 0; }
+.phone #bbox-selection-info .bbox-size-estimate { font-size: 14px; line-height: 20px; font-weight: 600; color: #fff; }
+.phone .controls-box .progress-info-text { margin: 6px 0 0; font-size: 14px; line-height: 20px; min-height: 0; }
+.phone .controls-box .progress-row { margin-top: 8px; }
+.phone .controls-box .progress-section { margin-top: 0; }
+.phone:not(.phone-busy) .controls-box .progress-row { display: none !important; }
+.phone #mini-card .mini-secondary:not([hidden]) { min-height: 44px; margin-top: 8px; }
+.phone .controls-box .run-button:not(.plan-expand) { height: 44px; }
+.phone .controls-box .mini-link { display: block; margin: 0 auto; min-height: 44px !important; padding: 0 4px; line-height: 44px; }
+
+
+/* The copyright line is in the map's credits window (mobile.js); a newer release shows in Settings, About. */
+.phone body.map-first .footer { display: none; }
+.update-line { display: none; }
+.phone .controls-box .update-line { display: block; width: 100%; min-height: 44px; margin: 0; padding: 0 4px; border: 0; box-shadow: none; background: none; color: var(--ui-accent); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+
+/* The small sheet. */
+.phone:not(.sheet-open):not(.phone-side) .controls-box :is(.button-block-row:not(:first-child), .card-side, .world-name-row, .live-players, .secret-parrot, .job-plan, .plan-expand, .mini-update) { display: none !important; }
+.phone:not(.sheet-open):not(.phone-side) .controls-box > .live-players { display: none !important; }
+
+.phone .controls-box button:focus-visible, .phone .row a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.phone.phone-side .secret-parrot { display: none !important; }
+
+/* While a place is typed, only the map and the search field, down to the keyboard. */
+.phone.phone-typing .controls-box { display: none; }
+.phone.phone-typing body.map-first .map-box { inset: var(--view-top, 0px) 0 var(--keyboard, 0px) 0; }
+
+/* A phone on its side: the sheet stands at the right, always open. */
+.phone.phone-side body.map-first .map-box { inset: 0 var(--sheet, 300px) 0 0; }
+.phone.phone-side body.map-first .controls-box { top: 0; bottom: 0; left: auto; width: calc(300px + env(safe-area-inset-right)); max-height: none; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) 12px; border: 0; border-left: 1px solid rgba(255, 255, 255, 0.14); border-radius: 0; }
+.phone.phone-side #sheet-handle, .phone.phone-side .controls-box #sheet-toggle { display: none; }
+.phone.phone-side .controls-box .button-block-row:first-child { padding-right: 0; }
+.phone.phone-side.phone-typing body.map-first .map-box { inset: var(--view-top, 0px) 0 var(--keyboard, 0px) 0; }
+.phone.phone-typing body.map-first #mode-toggle, .phone.phone-side.phone-typing .row { display: none; }
+
+/* ---- the map frame ---- */
+.phone .map-first .leaflet-top.leaflet-left { top: calc(var(--phone-tools, 8px) + 92px); }
+.phone body.mini.map-first .leaflet-top.leaflet-left, .phone body.mini .map-first .leaflet-top.leaflet-left { top: calc(var(--phone-tools, 8px) + 46px); }
+.phone.phone-columns .map-first.map-first.map-first .leaflet-top.leaflet-left { top: var(--phone-tools, 8px); }
+.phone .map-first .leaflet-top.leaflet-left { left: var(--phone-left, 8px); }
+.phone .map-first .leaflet-top.leaflet-left .leaflet-control { margin: 0; }
+.phone .leaflet-draw .leaflet-bar { gap: var(--tool-gap, 8px); padding: 0; }
+.phone .leaflet-draw .leaflet-draw-toolbar { margin-top: var(--tool-gap, 8px); }
+.phone .leaflet-draw .leaflet-bar a, .phone .leaflet-touch .leaflet-draw .leaflet-bar a, .phone .leaflet-touch .leaflet-draw .leaflet-draw-toolbar a { width: 44px; height: 44px; line-height: 44px; border-radius: 8px; }
+.phone .leaflet-draw .leaflet-bar a::before { width: 22px; height: 22px; }
+.phone .leaflet-draw .leaflet-bar a.leaflet-draw-draw-preview3d::before { width: auto; height: auto; font-size: 15px; }
+.phone .leaflet-draw .leaflet-bar a.leaflet-draw-draw-compass::before { width: 8px; height: 26px; }
+/* Tools with nothing to act on yet leave the map its room. */
+.phone .leaflet-draw .leaflet-bar a:is(.leaflet-disabled, .disabled), .phone body.mini .leaflet-draw-toolbar a.leaflet-draw-draw-polyline { display: none; }
+.phone .leaflet-draw-toolbar:not(:has(a:not(.leaflet-disabled, .disabled))) { display: none; }
+.phone .leaflet-draw .leaflet-draw-actions { left: 52px; }
+.phone .leaflet-draw .leaflet-draw-actions a { height: 44px; padding: 0 14px; font-size: 14px; line-height: 44px; }
+.phone body.mini .leaflet-draw-toolbar a.mini-first[data-label]::after { left: calc(100% + 8px); }
+
+/* The handles take a finger: 44 px round the small square. */
+.phone :is(.bbox-handle, .leaflet-editing-icon)::before { content: ""; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+
+/* The search row: the field, and beside it the "i" of the credits window. */
+.phone .map-first #search-container { bottom: 8px; left: var(--phone-left, 8px); right: 60px; }
+.phone .map-first #city-search { flex: 1; width: auto; min-width: 0; height: 44px; padding: 0 4px 0 12px; font-size: 16px; text-overflow: ellipsis; box-sizing: border-box; }
+.phone .map-first #city-search::placeholder { color: #c4c4c4; }
+.phone #search-btn { width: 44px; height: 44px; margin: 0; }
+.phone .map-first #search-results { right: -52px; margin-bottom: 30px; max-height: min(360px, calc(100vh - 92px)); }
+.phone .map-first .search-result-item { min-height: 44px; box-sizing: border-box; font-size: 15px; }
+.phone .search-select-area { min-height: 44px; }
+/* The "i" beside the search row; the line stands right above it, and gives way to a card or a bubble. */
+.phone .map-first.map-first .leaflet-container .leaflet-control-attribution { width: 46px; height: 46px; margin: 0 8px 8px 0; }
+.phone .map-first .leaflet-control-attribution::after { width: 46px; height: 46px; border-radius: 9px; font: 700 18px/44px Georgia, "Times New Roman", serif; }
+.phone .map-first .bbox-hint-overlay { bottom: 62px; } /* 8 px above the search row */
+.phone .map-first .rotation-toast { bottom: 84px; }
+.phone .map-first :is(.bbox-hint-overlay, .rotation-toast) { box-sizing: border-box; max-width: calc(100% - 16px); font-size: 13px; }
+.phone .preview3d-turned { bottom: 84px; }
+
+.phone.phone-typing :is(.leaflet-top.leaflet-left, .bbox-hint-overlay, .preview3d-turned) { display: none; }
+
+/* Too low for one column (a phone on its side, the sheet open): several, each tool on its own square.
+   The world toggle and the planet button stand in the first column, and the title gives way. */
+/* Two columns in one box beside the world and planet box. */
+.phone.phone-columns .leaflet-draw { position: relative; display: grid; grid-template-columns: repeat(2, 44px); grid-auto-rows: 44px; left: 54px; box-sizing: content-box; width: 88px; overflow: hidden; background: var(--map-surface); border: 1px solid var(--map-border); border-radius: 9px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
+.phone.phone-columns .leaflet-draw :is(.leaflet-draw-section, .leaflet-draw-toolbar):has(a:not(.leaflet-disabled, .disabled)):not(:has(#body-toggle-btn)) { display: contents; }
+.phone.phone-columns .leaflet-draw .leaflet-draw-section { display: contents; }
+.phone.phone-columns .leaflet-draw .leaflet-bar a { pointer-events: auto; border: 0; border-radius: 0; box-shadow: none; }
+.phone.phone-columns .leaflet-draw .leaflet-bar a.leaflet-draw-toolbar-button-enabled { background-color: var(--map-accent); }
+.phone.phone-columns body.mini.mini-labels .leaflet-draw-toolbar a.mini-first::after { visibility: hidden; }
+
+/* ---- the settings page: search and close, the sections as a strip, one card a section ----
+   A card holds plain rows with a hairline between them, all on one left and one right edge. A switch or a
+   number stands at the right of its title; everything else goes under it over the whole width. */
+.phone .settings-page { flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.phone .settings-sidebar { display: contents; }
+.phone .settings-brand { display: none; }
+.phone .settings-search { flex: none; margin: 8px 64px 4px 12px; }
+.phone .settings-search input { height: 44px; font-size: 16px; }
+.phone .settings-topbar { position: absolute; z-index: 1; top: calc(8px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); padding: 0; border: 0; }
+.phone .settings-topbar-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.phone .settings-page .settings-close { width: 44px; height: 44px; }
+.phone .settings-nav { flex: none; flex-direction: row; gap: 4px; padding: 0 12px; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+.phone .settings-nav::-webkit-scrollbar { display: none; }
+.phone .settings-page .settings-nav-item { flex: none; width: auto; min-height: 44px; padding: 0 10px; border-radius: 0; background: none; color: var(--ui-muted); }
+.phone .settings-page .settings-nav-item > .icon { display: none; }
+/* Where you are: white words on a line, not colour alone. */
+.phone .settings-page .settings-nav-item.active { background: none; box-shadow: inset 0 -3px 0 #ececec; color: #fff; }
+.phone .settings-nav-dot { top: 6px; right: 2px; }
+.phone .settings-nav-item.active .settings-nav-dot { background: var(--ui-accent); }
+.phone :is(.settings-nav-sub, .settings-nav-item .new-badge) { display: none; }
+.phone .settings-main { min-height: 0; order: 1; }
+/* Nothing to reset: the button leaves its room to the rows. */
+.phone .settings-page .settings-reset-button { order: 2; flex: none; width: auto; min-height: 44px; margin: 8px 12px; }
+.phone .settings-page .settings-reset-button:disabled { display: none; }
+.phone .settings-content { padding: 8px 8px 16px; gap: 8px; }
+.phone .settings-page .settings-section { margin: 0; padding: 0 12px; border-radius: 10px; }
+.phone .settings-section-head { margin: 0; padding: 12px 0 4px; }
+.phone .settings-section-icon, .phone .settings-section-head p, .phone .settings-page .setting-icon { display: none; }
+.phone .settings-page .setting-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.phone .settings-page :is(.setting-tile, .setting-choice, .setting-stack > .setting-sub) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 52px; margin: 0; padding: 10px 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.09); border-radius: 0; background: none; }
+.phone .settings-page .setting-grid:first-child > .setting-tile:first-child, .phone .settings-page .settings-section-head + .setting-choice, .phone .settings-page .settings-section-head + .setting-grid > :first-child:is(.setting-tile), .phone .settings-page .settings-section-head + .setting-grid > :first-child > .setting-tile:first-child { border-top: 0; }
+.phone .settings-page .setting-stack > .setting-sub { padding-left: 12px; }
+.phone .settings-page .setting-label { flex: 1 1 60%; margin: 0; }
+.phone .settings-page .settings-control { flex: none; min-width: 0; max-width: 100%; margin-left: auto; }
+.phone .setting-heading { font-size: 15px; line-height: 1.33; }
+.phone :is(.setting-desc, .setting-reason, button.setting-reason) { font-size: 13px; line-height: 1.3; }
+
+/* Under the title, edge to edge. */
+.phone .settings-page .setting-tile:has(> .settings-control > :is(.segmented-control, select:not(.visually-hidden), input[type="range"], .rock-places)) > :is(.setting-label, .settings-control),
+.phone .settings-page .setting-tile:not(:has(.switch)):has(> .settings-control > input[type="text"]:not([style*="none"], [hidden])) > :is(.setting-label, .settings-control),
+.phone .settings-page .setting-tile:has(> .settings-control > :is(input[type="number"]:not([hidden]) + input[type="number"], button + button)) > :is(.setting-label, .settings-control),
+.phone .settings-page .setting-choice > * { flex: 1 1 100%; }
+.phone .settings-page .settings-control > :is(input[type="number"]:has(+ input[type="number"]), input[type="number"] + input[type="number"], button:has(+ button), button + button) { flex: 1 1 0; width: auto; min-height: 44px; }
+.phone .settings-page .settings-control:has(> .place-kinds) { display: contents; }
+.phone .settings-page .settings-control > :is(.segmented-control, .settings-select, input[type="text"], input[type="range"]) { flex: 1 1 0; width: auto; min-width: 0; max-width: none; margin: 0; }
+.phone .settings-page .settings-control > input[type="range"] { height: 44px; margin: -6px 0; }
+.phone .settings-page :is(input[type="text"], input[type="password"], input[type="number"], .settings-select) { min-height: 44px; font-size: 16px; }
+.phone .settings-page input[type="number"] { width: 92px; }
+.phone .settings-page .settings-control > input[type="text"] { text-align: left; }
+
+/* A row that waits for something else says so; its control would only be a dead shape. */
+.phone .settings-page .settings-row-unavailable.has-reason > .settings-control:has(> :is(.segmented-control, .settings-select, input[type="range"], input[type="text"]:not([style*="none"]), input[type="number"], .rock-places)) { display: none; }
+
+/* Choices: equal parts of the whole width. mobile.js sets the columns the words need. */
+.phone .settings-page .segmented-control { display: grid; box-sizing: border-box; width: 100%; height: auto; gap: 2px; padding: 2px; border: 1px solid var(--ui-field-border); border-radius: 9px; background: var(--ui-field); }
+.phone .settings-page .segmented-control .segment { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; padding: 4px 6px; border: 0; border-radius: 7px; background: none; box-shadow: none; font-size: 14px; line-height: 1.2; text-align: center; white-space: normal; overflow-wrap: break-word; }
+.phone .settings-page .segmented-control .segment:not(.active) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.phone .settings-page .segmented-control .segment.active { background: var(--ui-accent); color: var(--ui-on-accent); }
+.phone .settings-page .segmented-control .segment[data-one-world="live"] { display: none; }
+
+.phone .settings-page .road-sample { flex: none; }
+
+/* Game mode and generation mode are choices like the others; the chosen one says what it does below them. */
+.phone .settings-page .choice-cards { position: relative; margin-bottom: 24px; }
+.phone .settings-page .choice-cards .segment { position: static; }
+.phone .choice-cards .segment :is(.icon, .choice-desc), .phone .choice-cards .segment::after { display: none; }
+.phone .choice-cards .segment .choice-title { font-size: 14px; line-height: 1.2; }
+.phone .choice-cards .segment.active .choice-title { color: var(--ui-on-accent); }
+.phone .choice-cards .segment.active .choice-desc { display: block; position: absolute; top: calc(100% + 6px); left: 0; right: 0; font-size: 13px; line-height: 1.3; font-weight: 400; text-align: left; }
+
+/* The rows with several boxes and the own mix of trees. */
+.phone .settings-page :is(.rock-places, .place-list) { display: grid; flex: 1 1 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; width: 100%; min-width: 0; }
+.phone .settings-page .rock-places label { min-height: 44px; font-size: 15px; }
+.phone .settings-page .rock-places input[type="checkbox"] { width: 20px; height: 20px; margin: 0; }
+.phone .settings-page .settings-control:has(> .tree-mix-own) { flex-wrap: wrap; }
+.phone .settings-page .settings-control > .segmented-control:has(+ .tree-mix-own) { flex-basis: 100%; }
+.phone .settings-page .setting-tile:has(.tree-mix-own) { flex-direction: row; align-items: center; }
+.phone .settings-page .tree-mix-row { grid-template-columns: minmax(0, 7em) minmax(0, 1fr) 2.2em 44px 44px; gap: 4px; min-height: 44px; margin: 0; }
+.phone .settings-page .tree-mix-row > * { min-width: 0; }
+.phone .settings-page .tree-mix-row > button { min-height: 44px; }
+.phone .settings-page .tree-mix-row input[type="range"] { width: 100%; margin: 0; }
+.phone .settings-page .tree-mix-own > select { width: 100%; }
+
+.phone .settings-page .section-more { min-height: 44px; margin: 0; padding: 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.09); border-radius: 0; font-size: 15px; font-weight: 600; text-align: left; }
+
+/* A finger's room for the switches and the question marks (both stay as small to look at). */
+.phone input.switch::after { content: ""; position: absolute; inset: -10px -2px; }
+.phone .settings-page .setting-heading > .tooltip-icon { position: relative; }
+.phone .settings-page .setting-heading > .tooltip-icon::before { content: ""; position: absolute; inset: -14px; }
+.phone .settings-page .clear-cache-button { min-width: 64px; min-height: 44px; }
+
+.phone .settings-about { display: block; padding: 4px 0 12px; border: 0; background: none; }
+.phone .settings-about-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; }
+.phone .settings-page button.settings-action-button { box-sizing: border-box; min-height: 44px; }
+.phone .settings-page .settings-about .settings-action-button { width: 100%; }
+.phone .settings-about-actions { margin: 12px 0; }
+.phone .settings-about-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.phone .settings-about-links a { display: grid; place-items: center; min-height: 44px; }
+.phone .settings-about-links img { width: 100%; height: auto; }
+
+/* ---- dialogs ---- */
+.phone .dialog { width: min(520px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
+.phone .dialog .dialog-close { width: 44px; height: 44px; margin: -4px 0; }
+.phone .dialog-header { align-items: center; padding: 8px 8px 8px 16px; }
+.phone .dialog-heading { padding: 0; }
+.phone .dialog-body { padding: 14px 16px 18px; }
+.phone .dialog-footer { flex-wrap: wrap; }
+.phone .dialog-footer-note { flex-basis: 100%; }
+.phone .tour-actions button { min-height: 44px; }
+.phone .tour-close { top: 0; right: 0; width: 44px; height: 44px; margin: 0; box-shadow: none; }
+.phone .tour-bubble:has(.tour-close) .tour-text { padding-right: 36px; }
+
+/* The credit line, in the sheet under its sentence; its place is kept while it fades. */
+.phone #map-credit { display: block; margin: 4px 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; font-size: 10px; line-height: 14px; color: #a9a9a9; cursor: pointer; opacity: 0; transition: opacity 0.4s ease; }
+.phone #map-credit.is-open { opacity: 1; }
+.phone #map-credit a { color: inherit; text-decoration: underline; }
+
+/* Bedrock unless the settings say Java: no switch in the sheet. */
+.phone .controls-box .button-block-row:has(> .format-toggle-btn):not(.mini-sizes) { display: none !important; }
+.phone #phone-format-note { margin: 2px 0 0; text-align: center; font-size: 12px; line-height: 16px; color: #d0d0d0; }
+/* The title already says which world it is. */
+.phone #mode-toggle::after { display: none; }
+.phone .leaflet-draw-tooltip { display: none !important; }
+.phone-draw-tip { position: absolute; z-index: 1000; top: 64px; left: 64px; right: 12px; margin: 0 auto; width: max-content; max-width: calc(100% - 76px); padding: 6px 10px; border-radius: 6px; background: rgba(46, 46, 46, 0.92); color: #fff; font: 13px/18px Inter, Arial, sans-serif; text-align: center; pointer-events: none; }
+.phone-draw-tip:empty { display: none; }
+
+/* Too large for the device: Start is grey, as every button that cannot be pressed. */
+.phone body.area-too-large:not(.mini-on, .infinite-on) .controls-box .start-button-wrap { background: #3a3a3a; }
+.phone body.area-too-large .controls-box .button-block .start-button:not(#mini-card *, #infinite-card *) { opacity: 1 !important; filter: none; color: #b8b8b8; }
+.phone body.area-too-large:not(.mini-on, .infinite-on) .controls-box .world-name-label { color: #b8b8b8; }
+
+/* The card's menu: three dots, not a second arrow beside the sheet's. A phone has no Live, and names only
+   Java worlds, so with Bedrock there is nothing in it. */
+.phone .card-menu-button svg { display: none; }
+.phone .card-menu-button::before { content: ""; width: 18px; height: 4px; background: radial-gradient(circle, #fff 1.6px, transparent 2px) 0 0 / 6px 4px; }
+.phone #card-menu-live, .phone body.phone-bedrock #card-menu-button { display: none; }
+.phone .card-menu .card-menu-item { min-height: 44px; }
+
+/* One hint at a time while an area is drawn. */
+.phone .leaflet-container:has(.phone-draw-tip) .bbox-hint-overlay, .phone body:has(.phone-draw-tip) .bbox-hint-overlay { display: none; }
+
+/* The number in Infinite's bar says what it is. */
+.phone body.infinite #search-box::before { content: "Seed"; align-self: center; padding-left: 12px; color: var(--map-muted); font: 14px/20px var(--map-font); }
+.phone body.infinite.map-first #city-search { padding-left: 8px; }
+.phone #infinite-card .infinite-size output small { font-size: 12px; }
+
+/* 44 px for the pop-ups' x, taken from the side away from the other button. */
+/* The credits' links far enough apart for a finger. */
+.phone #credits-modal li { padding: 4px 0; }
+.phone #credits-modal .mini-link { display: inline-block; min-height: 44px; line-height: 44px; }
+.phone .dialog .dialog-button { min-height: 44px; }
+
+/* A phone on its side: the title in the middle of the map, not of the screen; the settings' search and
+   sections in one line, so the rows keep the height. */
+.phone.phone-side body.map-first .row { left: calc((100% - var(--sheet, 300px)) / 2); }
+.phone.phone-side .settings-page:not([style*="none"]) { display: grid !important; grid-template: auto minmax(0, 1fr) auto / 220px minmax(0, 1fr); }
+.phone.phone-side .settings-search { grid-area: 1 / 1; margin: 6px 0 6px 12px; }
+.phone.phone-side .settings-nav { grid-area: 1 / 2; align-items: center; margin-right: 64px; border-bottom: 0; }
+.phone.phone-side .settings-topbar { top: 6px; }
+.phone.phone-side .settings-main { grid-area: 2 / 1 / 3 / 3; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.phone.phone-side .settings-page .settings-reset-button { grid-area: 3 / 1 / 4 / 3; }
+
+/* World format on a phone: the count of what only Java has, and on a tap its names. */
+.phone .settings-page .java-more { flex: 1 1 100%; min-height: 44px; margin: -4px 0; padding: 0; border: 0; box-shadow: none; background: none; color: var(--ui-text); font-size: 14px; font-weight: 400; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.phone .settings-page .java-more-names { flex: 1 1 100%; margin: 0; }
+.phone .settings-page .settings-control:has(> .choice-line) { flex-wrap: wrap; row-gap: 6px; }
+.phone .settings-page .settings-control > .segmented-control:has(+ .choice-line) { flex-basis: 100%; }
+.phone .settings-page .choice-line { text-align: left; }

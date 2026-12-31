@@ -490,7 +490,8 @@ $(document).ready(function () {
 
     // Initialize map
     // Quarter levels: the wheel glide below rests on one, and a framed place fits closer.
-    map = L.map('map', { zoomControl: false, zoomSnap: 0.25, scrollWheelZoom: false }).setView([50.114768, 8.687322], 4);
+    // The Mini Earth frame lays the map out on its own grid (mini-map.js).
+    map = L.map('map', Object.assign({ zoomControl: false, zoomSnap: 0.25, scrollWheelZoom: false }, window.arnisMini && window.arnisMini.mapOptions)).setView([50.114768, 8.687322], 4);
 
     // What the Explorer page lays over the map (the parent's card, logo and footer, and this page's
     // tools), so a place that is framed lands in the part left free. All zero on the Classic page.
@@ -523,28 +524,45 @@ $(document).ready(function () {
         cardRect = c && [c.left, c.top, c.right, c.bottom].every(isFinite) ? { left: c.left, top: c.top, right: c.right, bottom: c.bottom } : null;
     }
 
-    // The Explorer page's credits stay open for a few seconds or until the map is first used, then
-    // fold into an "i" that opens when pointed at or clicked (map-controls.css). Classic is as before.
+    // The credit line (under the search bar; on phones mobile.js's sheet shows a copy): each
+    // provider's is shown for five seconds the first time a start, then it fades and only the "i"
+    // stays, which opens the short credits. Esri wants its name on the map: while its pictures are
+    // on, that one word stays, a link to those credits.
     (function () {
         var credits = map.attributionControl && map.attributionControl.getContainer();
         if (!credits) return;
-        // Open from the first frame, not unfolding as the page appears.
-        credits.style.transition = 'none';
-        credits.classList.add('is-open');
-        requestAnimationFrame(function () { requestAnimationFrame(function () { credits.style.transition = ''; }); });
-        var events = ['pointerdown', 'wheel', 'keydown'];
-        var timer = null;
-        var fold = function (e) {
-            if (e && credits.contains(e.target)) return;
-            credits.classList.remove('is-open');
+        // Leaflet's own name and flag are in the credits window.
+        map.attributionControl.setPrefix(false);
+        var page = window.parent;
+        var shown = page.arnisCreditsShown || (page.arnisCreditsShown = new Set());
+        var line = L.DomUtil.create('div', 'map-credit', map.getContainer());
+        var last, timer;
+        var announce = function () {
+            var text = credits.textContent.trim();
+            if (!text || text === last || /[?&]infinite=1/.test(location.search)) return;
+            last = text;
+            var esri = /Esri/.test(text);
+            var first = !esri && !shown.has(text);
+            shown.add(text);
             clearTimeout(timer);
-            events.forEach(function (name) { map.getContainer().removeEventListener(name, fold, true); });
+            line.innerHTML = esri ? '<a href="#">Esri</a>' : credits.innerHTML;
+            line.classList.toggle('is-open', esri || first);
+            if (first) timer = setTimeout(function () { line.classList.remove('is-open'); }, 5000);
         };
-        events.forEach(function (name) { map.getContainer().addEventListener(name, fold, true); });
-        // Or on its own, once the opening has had time to be read.
-        timer = setTimeout(fold, 8000);
-        credits.addEventListener('click', function (e) {
-            if (!e.target.closest('a')) credits.classList.toggle('is-open');
+        new MutationObserver(announce).observe(credits, { childList: true, subtree: true, characterData: true });
+        announce();
+        var open = function () { if (page !== window) page.openCredits?.(credits); };
+        L.DomEvent.disableClickPropagation(line);
+        line.addEventListener('click', function (e) {
+            var link = e.target.closest('a');
+            if (!link || link.getAttribute('href') === '#') { e.preventDefault(); open(); }
+        });
+        credits.tabIndex = 0;
+        credits.setAttribute('role', 'button');
+        credits.setAttribute('aria-label', mapText('license_and_credits', 'License and Credits'));
+        credits.addEventListener('click', function (e) { e.preventDefault(); open(); });
+        credits.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
         });
     })();
 
@@ -579,23 +597,16 @@ $(document).ready(function () {
                 maxZoom: 17
             }
         },
+        // Smooth Bright and Dark keep their old keys, which users have saved.
         'stadia-bright': {
-            url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}.{ext}',
-            options: {
-                minZoom: 0,
-                maxZoom: 19,
-                attribution: '&copy; <a href="https://www.stadiamaps.com/" target="_blank">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-                ext: 'png'
-            }
+            type: 'vector',
+            style: 'https://tiles.openfreemap.org/styles/bright',
+            attribution: '&copy; <a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         },
         'stadia-dark': {
-            url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}.{ext}',
-            options: {
-                minZoom: 0,
-                maxZoom: 19,
-                attribution: '&copy; <a href="https://www.stadiamaps.com/" target="_blank">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-                ext: 'png'
-            }
+            type: 'vector',
+            style: 'https://tiles.openfreemap.org/styles/dark',
+            attribution: '&copy; <a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         },
         'openfreemap-liberty': {
             type: 'vector',
@@ -658,19 +669,12 @@ $(document).ready(function () {
     **  replaced.
     **
     */
-    // Stadia serves keyless only to http(s) pages: the Windows app, not the tauri:// one on macOS and Linux.
-    if (!/^https?:$/.test(location.protocol)) {
-        delete tileThemes['stadia-bright'];
-        delete tileThemes['stadia-dark'];
-    }
-
     var BASEMAP_FALLBACK_CHAIN = [
         'osm',
         'esri-imagery',
         'opentopomap',
-        'stadia-bright',
         'openfreemap-liberty'
-    ].filter(function (key) { return tileThemes[key]; });
+    ];
 
     // Enough failures to rule out a couple of unlucky tiles, low enough to
     // recover well inside the watchdog when the host fails fast (DNS, TLS, 4xx).
@@ -916,6 +920,7 @@ $(document).ready(function () {
 
     // Function to apply the active basemap, restarting the failover chain
     function applyBasemap() {
+        if (window.arnisMini) return; // its own picture, added by start()
         basemapAttempted = [];
 
         if (currentBody !== 'earth') {
@@ -974,6 +979,7 @@ $(document).ready(function () {
 
     var BODY_CYCLE = ['earth', 'moon', 'mars'];
     var _bodyToggleBtn = null;
+    var _bodyStretch = null;
 
     // Icon and tooltip carry the whole state: which world is selected, and
     // (in the tooltip) its block size off Earth.
@@ -1033,10 +1039,11 @@ $(document).ready(function () {
     }
 
     applyBasemap();
+    if (window.arnisMini) window.arnisMini.start(map);
 
     // Zoomed out, the map becomes a globe of the body it shows (globe.js).
     if (!window.ArnisGlobe) document.documentElement.classList.remove('globe-boot');
-    var globeView = window.ArnisGlobe ? window.ArnisGlobe.attach(map, {
+    var globeView = window.ArnisGlobe && !window.arnisMini ? window.ArnisGlobe.attach(map, {
         body: function () { return currentBody; },
         wanted: function () { return selectedEarthTheme === 'globe'; },
         shapes: globeShapes,
@@ -1394,9 +1401,9 @@ $(document).ready(function () {
         return bounds;
     }
 
-    // The world overlay's own default opacity: 70 %, or opaque for a One World in Classic.
+    // The world overlay's own default opacity: 85 %, or opaque for a One World in Classic.
     function worldBaseOpacity() {
-        return worldOverlayData && worldOverlayData.areas && !window.arnisMapFirst ? 1 : 0.7;
+        return worldOverlayData && worldOverlayData.areas && !window.arnisMapFirst ? 1 : 0.85;
     }
 
     function balanceValue() {
@@ -1427,6 +1434,8 @@ $(document).ready(function () {
 
     // The slider shows while the world overlay (or, as the balance, the cells) is on the map.
     function updateSliderVisibility() {
+        // a finished world's preview shows bare: the selection keeps its outline only
+        window.arnisPreviewShown(Boolean(worldOverlay));
         var box = document.getElementById('world-preview-slider-container');
         if (!box) return;
         var balance = balanceOn();
@@ -1617,6 +1626,10 @@ $(document).ready(function () {
         contextMenuElement.className = 'coordinate-context-menu';
         contextMenuElement.style.display = 'none';
         contextMenuElement.innerHTML = `
+            <div class="coordinate-context-menu-item" id="add-point-item">
+                <span class="add-point-pin"></span>
+                <span id="add-point-text">Add a point here</span>
+            </div>
             <div class="coordinate-context-menu-item" id="copy-coords-item">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -1663,6 +1676,13 @@ $(document).ready(function () {
             hideContextMenu();
         });
 
+        contextMenuElement.querySelector('#add-point-item').addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.arnisPoints.addAt(parseFloat(contextMenuElement.dataset.lat), parseFloat(contextMenuElement.dataset.lng));
+            hideContextMenu();
+        });
+
         // Handle click on the copy coordinates item
         var copyItem = contextMenuElement.querySelector('#copy-coords-item');
         copyItem.addEventListener('click', function(e) {
@@ -1680,6 +1700,10 @@ $(document).ready(function () {
         var menu = createContextMenu();
         fillCellActions(menu, cells || []);
         menu._area = area || null;
+        var canAdd = !!window.arnisPoints && !area;
+        menu.querySelector('#add-point-item').style.display = canAdd ? '' : 'none';
+        if (canAdd) menu.querySelector('.add-point-pin').innerHTML = window.arnisPinSvg();
+        menu.querySelector('#add-point-text').textContent = mapText('points_add_here', 'Add a point here');
         menu.querySelector('#copy-coords-item').style.display = canCopy ? '' : 'none';
         menu.querySelector('#live-teleport-item').style.display = liveCanTeleport ? '' : 'none';
         menu.querySelector('#remove-area-item').style.display = area ? '' : 'none';
@@ -1907,7 +1931,6 @@ $(document).ready(function () {
         }
         // During a live session the copied command would jump onto land not built yet.
         if (liveActive) canCopy = false;
-        var area = areaAt(e.latlng);
         // With the select tool on, a cell under the pointer: the menu acts on the picked cells (the cell
         // alone if it was not one of them).
         var cells = [];
@@ -1916,8 +1939,15 @@ $(document).ready(function () {
             if (!cellPick.has(hit)) pickCells(new Set([hit]));
             cells = Array.from(cellPick).sort(function(a, b) { return a - b; });
         }
-        if (canCopy || liveCanTeleport || area || cells.length) {
-            showContextMenu(e.originalEvent.clientX, e.originalEvent.clientY, e.latlng, canCopy, area, cells);
+        // A point can go anywhere on the flat map; a long press on a phone sets it at once.
+        var box = map.getContainer();
+        var canAdd = !!window.arnisPoints && !box.classList.contains('preview3d-on') && !box.querySelector('.leaflet-draw-toolbar-button-enabled:not(.leaflet-draw-draw-point)');
+        if (canAdd && L.Browser.mobile && !canCopy && !liveCanTeleport && !cells.length) {
+            window.arnisPoints.addAt(e.latlng.lat, e.latlng.lng);
+            return;
+        }
+        if (canCopy || liveCanTeleport || cells.length || canAdd) {
+            showContextMenu(e.originalEvent.clientX, e.originalEvent.clientY, e.latlng, canCopy, null, cells);
         }
     });
 
@@ -1926,6 +1956,30 @@ $(document).ready(function () {
         if (contextMenuElement && !contextMenuElement.contains(e.target)) {
             hideContextMenu();
         }
+    });
+
+    // "Remove this area" belongs to a plain tap on the frame itself (a drag or a long press brings nothing), flat map only.
+    // It opens beside the frame where it was tapped and closes by itself.
+    var removeTimer = 0;
+    map.on('click', function(e) {
+        var box = map.getContainer();
+        if (cellTool || box.classList.contains('preview3d-on') || box.querySelector('.leaflet-draw-toolbar-button-enabled')) return;
+        var p = e.containerPoint, reach = L.Browser.mobile ? 18 : 8;
+        var area = areaLayers().filter(function(layer) {
+            var ll = layer.getLatLngs ? layer.getLatLngs() : [];
+            while (Array.isArray(ll[0])) ll = ll[0];
+            return ll.some(function(a, i) {
+                return L.LineUtil.pointToSegmentDistance(p, map.latLngToContainerPoint(a), map.latLngToContainerPoint(ll[(i + 1) % ll.length])) <= reach;
+            });
+        }).pop();
+        if (!area) return;
+        var at = e.originalEvent;
+        setTimeout(function() {   // after the document's own "a click closes the menu"
+            showContextMenu(at.clientX + 14, at.clientY + 14, e.latlng, false, area, []);
+            contextMenuElement.querySelector('#live-teleport-item').style.display = 'none';
+            clearTimeout(removeTimer);
+            removeTimer = setTimeout(hideContextMenu, 4000);
+        }, 0);
     });
 
     map.on('movestart', hideContextMenu);
@@ -2798,6 +2852,50 @@ $(document).ready(function () {
     })();
 
     // Leaflet.draw's own hints while a shape is being drawn.
+    // The area while drawing, in km² (Leaflet.draw would say hectares).
+    L.GeometryUtil.readableArea = function (m2) {
+        var km2 = m2 / 1e6;
+        return (km2 < 10 ? km2.toFixed(2) : Math.round(km2).toLocaleString('en')) + ' km²';
+    };
+    // Phones: the hint sits under the title, never off the screen beside the finger.
+    var drawTip = null, drawTipTimer = 0;
+    map.on('draw:drawstart', function () {
+        if (!document.documentElement.classList.contains('phone')) return;
+        drawTip = L.DomUtil.create('div', 'phone-draw-tip', map.getContainer());
+        var fill = function () {
+            var tip = document.querySelector('.leaflet-draw-tooltip');
+            var html = tip ? tip.innerHTML : '';
+            html = html.replace(/Click (to|the) /, 'Tap $1 ').replace('Release mouse to finish drawing.', 'Lift your finger to finish.').replace('Click and drag to draw rectangle.', 'Drag a finger to draw.');
+            if (drawTip.innerHTML !== html) drawTip.innerHTML = html;
+        };
+        fill();
+        drawTipTimer = setInterval(fill, 100);
+    });
+    map.on('draw:drawstop', function () {
+        clearInterval(drawTipTimer);
+        if (drawTip) drawTip.remove();
+        drawTip = null;
+    });
+
+    // Mini on a phone: the frame turns red while it is dragged, as soon as the area is too large.
+    var paintSize = function () {
+        if (!window.arnisWorldKm2 || !window.parent.arnisPhoneMaxKm2) return;
+        if (!window.parent.document.documentElement.classList.contains('phone')) return;
+        requestAnimationFrame(function () {
+            map.eachLayer(function (l) {
+                if (!(l instanceof L.Polygon) || !(l.options.color === '#fecc44' || l.arnisTooLarge)) return;
+                var over = window.arnisWorldKm2(l.getBounds()) > window.parent.arnisPhoneMaxKm2;
+                if (over === Boolean(l.arnisTooLarge)) return;
+                l.arnisTooLarge = over;
+                var color = over ? '#e53935' : '#fecc44';
+                l.setStyle({ color: color, fillColor: color });
+            });
+        });
+    };
+    ['mousemove', 'touchmove', 'mouseup', 'touchend'].forEach(function (name) {
+        map.getContainer().addEventListener(name, paintSize, { capture: true, passive: true });
+    });
+
     function localizeDrawHints() {
         var h = L.drawLocal.draw.handlers;
         h.polygon.tooltip.start = mapText('map_shape_start', 'Click to place the first corner.');
@@ -2864,6 +2962,12 @@ $(document).ready(function () {
                 note: cellPick.size ? cellCount(cellPick.size) : ''
             };
         }
+        if (c.contains('leaflet-draw-draw-point')) {
+            return {
+                name: mapText('map_tool_point', 'Point'),
+                desc: mapText('map_tool_point_desc', 'Click the map to set a point: start there, take what is around it, or keep it.')
+            };
+        }
         if (c.contains('leaflet-draw-draw-marker')) {
             return {
                 name: mapText('map_tool_spawn', 'Spawn point'),
@@ -2901,7 +3005,12 @@ $(document).ready(function () {
     }
 
     function showToolTip(btn) {
-        var d = describeTool(btn);
+        if (window.arnisMini) return; // short names beside the tools instead (mini-map.js)
+        // The point tool opens a bubble: nothing over it, and on touch a tap goes straight there.
+        if (btn.classList.contains('leaflet-draw-draw-point') &&
+            (btn.getAttribute('aria-expanded') === 'true' || window.matchMedia('(hover: none)').matches)) return hideToolTip();
+        // The planet button only says which one; its choices open in a bubble (stretch.js).
+        var d = btn.id === 'body-toggle-btn' && _bodyStretch ? { name: _bodyStretch.title() } : describeTool(btn);
         if (!d) {
             hideToolTip();
             return;
@@ -2911,9 +3020,11 @@ $(document).ready(function () {
         var name = document.createElement('strong');
         name.textContent = d.name;
         var desc = document.createElement('span');
-        desc.textContent = d.desc;
         toolTip.appendChild(name);
-        toolTip.appendChild(desc);
+        if (d.desc) {
+            desc.textContent = d.desc;
+            toolTip.appendChild(desc);
+        }
         if (d.note) {
             var note = document.createElement('span');
             note.className = 'map-tool-tip-note';
@@ -2983,6 +3094,13 @@ $(document).ready(function () {
     function refreshToolLabel(btn) {
         if (!btn) return;
         btn.removeAttribute('title');
+        // It shows the current planet's icon (stretch.js).
+        if (btn.id === 'body-toggle-btn' && _bodyStretch) {
+            _bodyStretch.render();
+            if (btn === toolTipFor) showToolTip(btn);
+            return;
+        }
+        if (window.arnisMini && btn.dataset.label) return;
         var d = describeTool(btn);
         if (d) btn.setAttribute('aria-label', d.note ? d.name + '. ' + d.note : d.name);
         if (btn === toolTipFor) showToolTip(btn);
@@ -3024,7 +3142,7 @@ $(document).ready(function () {
         localizeDrawHints();
         document.querySelectorAll('.leaflet-draw-toolbar a').forEach(refreshToolLabel);
         var search = document.getElementById('city-search');
-        if (search) search.placeholder = mapText('map_search_placeholder', 'Search for a city...');
+        if (search && !search.dataset.own) search.placeholder = mapText('map_search_placeholder', 'Search for a city...');
     }
     window.refreshMapToolLabels = refreshMapToolLabels;
 
@@ -3184,7 +3302,8 @@ $(document).ready(function () {
             return {
                 name: mapText('align_streets', 'Align to Streets'),
                 desc: mapText('align_streets_desc', 'Turns the world so most buildings line up with the block grid.'),
-                note: _rotationLocked ? mapText('map_tool_rotation_one_world', 'Off in One World mode.') : _turn.rotationBlocked
+                note: window.arnisMini ? 'Off for Mini Earth worlds.'
+                    : _rotationLocked ? mapText('map_tool_rotation_one_world', 'Off in One World mode.') : _turn.rotationBlocked
             };
         }
         if (_turn.alignBlocked) {
@@ -3418,8 +3537,38 @@ $(document).ready(function () {
     }
     renderBboxHint();
     window.renderBboxHint = renderBboxHint;
-    if (areaToolLearned()) hintDiv.style.display = 'none';
-    map.getContainer().appendChild(hintDiv);
+    // Shown the first time Arnis is opened and never again: five seconds that count only while it
+    // can be read, then it fades. A tool, a bubble or the sheet ends it at once.
+    (function () {
+        var seen;
+        try { seen = localStorage.getItem('arnis-hint-seen'); } catch (e) { /* shown again */ }
+        if (seen || areaToolLearned()) return;
+        map.getContainer().appendChild(hintDiv);
+        var page = window.parent.document.documentElement;
+        var read = 0;
+        var retire = function () {
+            clearInterval(timer);
+            try { localStorage.setItem('arnis-hint-seen', '1'); } catch (e) { /* shown again */ }
+            hintDiv.classList.add('is-gone');
+            setTimeout(function () { hintDiv.remove(); }, 400);
+        };
+        hintDiv.style.visibility = 'hidden';
+        var opened = Date.now();
+        var timer = setInterval(function () {
+            // not beside Pip or the data question, and on a first start not before they had their turn
+            var parent = window.parent.document, consent;
+            try { consent = localStorage.getItem('telemetry-consent'); } catch (e) { consent = ''; }
+            var asking = parent.querySelector('.prompt-card:not([hidden]), .tour') || (consent === null && Date.now() - opened < 15000);
+            hintDiv.style.visibility = asking ? 'hidden' : '';
+            if (asking) return;
+            if (['sheet-open', 'bubble-open'].some(function (c) { return page.classList.contains(c); })) return retire();
+            if (window.frameElement?.offsetHeight === 0) return;
+            if (getComputedStyle(hintDiv).display === 'none' || getComputedStyle(hintDiv).visibility === 'hidden') return;
+            try { localStorage.setItem('arnis-hint-seen', '1'); } catch (e) { /* shown again */ }
+            if ((read += 200) >= 5000) retire();
+        }, 200);
+        document.addEventListener('pointerdown', function (e) { if (e.target.closest?.('.leaflet-draw')) retire(); }, true);
+    })();
 
     // Add world preview button to the edit toolbar after drawControl is added
     addWorldPreviewToEditToolbar();
@@ -3474,14 +3623,41 @@ $(document).ready(function () {
         L.DomEvent
             .on(btn, 'mousedown dblclick', L.DomEvent.stopPropagation)
             .on(btn, 'click', L.DomEvent.stop)
-            .on(btn, 'click', function () {
-                // A live session plays Earth until it ends.
-                if (liveActive) return;
-                var i = BODY_CYCLE.indexOf(currentBody);
-                switchBody(BODY_CYCLE[(i + 1) % BODY_CYCLE.length]);
-            });
+            .on(btn, 'click', L.DomEvent.preventDefault);
 
         _bodyToggleBtn = btn;
+        var bodyIcon = function (inner) {
+            return '<svg viewBox="0 0 24 24" aria-hidden="true">' + inner + '</svg>';
+        };
+        var globe = function (marks) { return '<circle cx="12" cy="12" r="9"/>' + marks; };
+        var planets = {
+            earth: globe('<path style="fill:currentColor;stroke:none" d="M4.6 7.6 8.4 4.6l3 .9-.4 2.8-2.8.8-.6 2.8-2.6-.6-1-1.6ZM10.6 11.8l4-.4 2.8 2.2-1.4 3.2-2.4 2.4-1-3-2-1.8ZM15.6 5.2l3 2.6-1.4 1.6-2.4-1.2Z"/>'),
+            moon: globe('<circle cx="9.2" cy="9.2" r="2"/><circle cx="15.2" cy="13.6" r="1.4"/><circle cx="9.8" cy="15.8" r="1"/>'),
+            mars: globe('<path d="M5.6 7.4Q12 10.8 18.4 7.4M7.4 15.4 16.4 13.8"/>')
+        };
+        // Closed, the button's own sign goes round the chosen planet: an orbit with its satellite.
+        var inOrbit = function (planet) {
+            return '<g transform="translate(12 12) scale(.72) translate(-12 -12)" style="stroke-width:2.3">' + planet + '</g>' +
+                '<path d="M14.8 1.9A10.5 10.5 0 0 1 22.1 9.2M9.2 22.1A10.5 10.5 0 0 1 1.9 14.8"/><circle style="fill:currentColor;stroke:none" cx="19.8" cy="4.2" r="2"/>';
+        };
+        _bodyStretch = window.arnisStretch({
+            trigger: btn,
+            words: function () {
+                return {
+                    label: mapText('map_tool_planet', 'Planet'),
+                    earth: mapText('body_earth', 'Earth'),
+                    moon: mapText('body_moon', 'Moon'),
+                    mars: mapText('body_mars', 'Mars')
+                };
+            },
+            choices: BODY_CYCLE.map(function (id) {
+                return { id: id, icon: bodyIcon(planets[id]), closed: bodyIcon(inOrbit(planets[id])) };
+            }),
+            current: function () { return currentBody; },
+            // A live session plays Earth until it ends.
+            blocked: function () { return liveActive; },
+            choose: switchBody
+        });
         syncBodyToggleButton();
     })();
 
@@ -3826,6 +4002,79 @@ $(document).ready(function () {
         }, 6000);
     }
 
+    // What the point card (points.js) does with a place: these are the start point and the
+    // square round a place. Arnis Infinite has no area to take.
+    window.arnisArea = {
+        setStart: function (lat, lon) {
+            if (liveActive) return;
+            map.fire('draw:created', { layer: L.marker([lat, lon], { icon: customMarkerIcon }), layerType: 'marker' });
+        },
+        start: function () {
+            return drawnItems.getLayers().filter(function (l) { return l instanceof L.Marker; })[0];
+        },
+        clearStart: function () {
+            var marker = window.arnisArea.start();
+            if (liveActive || !marker) return;
+            drawnItems.removeLayer(marker);
+            syncSelection();
+        },
+        sides: [1000, 2000, 4000, 8000]
+    };
+    if (!/[?&]infinite=1/.test(location.search)) {
+        window.arnisArea.around = function (lat, lon, metres) {
+            if (window.arnisMini) return window.arnisMini.around(L.latLng(lat, lon), metres);
+            var half = (metres || 2000) / 2 / 111320;
+            var wide = half / Math.max(Math.cos(lat * Math.PI / 180), 0.01);
+            applyBboxFromParent([lat - half, lon - wide, lat + half, lon + wide]);
+        };
+    }
+
+    // One "Point" tool where the card is there: choosing it arms the map for points.js, any
+    // other tool puts it away. Without the card the start point tool stays as it was.
+    window.addEventListener('load', function addPointTool() {
+        var bar = document.querySelector('.leaflet-draw-toolbar.leaflet-draw-toolbar-top');
+        var marker = bar && bar.querySelector('.leaflet-draw-draw-marker');
+        if (!marker || !window.arnisPoints) return;
+        var btn = L.DomUtil.create('a', 'leaflet-draw-draw-point');
+        btn.href = '#';
+        btn.setAttribute('role', 'button');
+        btn.setAttribute('aria-pressed', 'false');
+        bar.insertBefore(btn, marker);
+        document.body.classList.add('has-point-tool');
+        var on = false;
+        // points.js owns the tool; here the button shows it and the other tools are put away.
+        window.arnisArea.armed = function (next) {
+            on = next;
+            btn.classList.toggle('leaflet-draw-toolbar-button-enabled', on);
+            btn.setAttribute('aria-pressed', String(on));
+            map.getContainer().style.cursor = on ? 'crosshair' : '';
+            if (!on) return;
+            var active = drawControl._toolbars.draw._activeMode;
+            if (active) active.handler.disable();
+            setCellTool(false);
+            if (_angleToolActive) stopAngleTool();
+        };
+        window.arnisArea.release = function () { window.arnisPoints.deactivate(); };
+        window.arnisPoints.bind(btn);
+        btn.setAttribute('aria-haspopup', 'menu');
+        L.DomEvent
+            .on(btn, 'click mousedown dblclick', L.DomEvent.stopPropagation)
+            .on(btn, 'click', L.DomEvent.preventDefault)
+            .on(btn, 'click', function (e) { window.arnisPoints.tool(btn, e.detail === 0); });
+        document.addEventListener('click', function (e) {
+            var tool = e.target.closest && e.target.closest('.leaflet-draw-toolbar a');
+            if (tool && tool !== btn) window.arnisPoints.deactivate();
+        }, true);
+        map.on('draw:drawstart', function () { window.arnisPoints.deactivate(); });
+        if (window.arnisMini) {
+            btn.dataset.label = mapText('map_tool_point', 'Point');
+            btn.setAttribute('aria-label', btn.dataset.label);
+            btn.classList.add('mini-first');
+        } else {
+            refreshToolLabel(btn);
+        }
+    });
+
     map.on('draw:created', function (e) {
         var area = isArea(e.layer);
         var adding = area && _drawing && _addToSelection && !_shapesLocked && areaLayers().length > 0;
@@ -3897,14 +4146,7 @@ $(document).ready(function () {
             drawnItems.removeLayer(l);
         });
 
-        // No area left: the hint only comes back for someone who has never
-        // selected one.
         var areas = areaLayers();
-        if (!areas.length && !areaToolLearned()) {
-            var hint = document.querySelector('.bbox-hint-overlay');
-            if (hint) hint.style.display = '';
-        }
-
         syncSelection();
         if (areas.length) {
             map.fitBounds(bounds.getBounds(), framing());
@@ -3918,6 +4160,10 @@ $(document).ready(function () {
     map.on('draw:edited', function (e) {
         syncSelection();
         map.fitBounds(bounds.getBounds(), framing());
+    });
+
+    if (window.arnisMini) window.arnisMini.tools(map, function (b) {
+        window.arnisSelectBounds([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]);
     });
 
     // Note: leaflet.draw's edit and delete modes are both disabled (always-on
@@ -3988,6 +4234,25 @@ $(document).ready(function () {
 
 });
 
+// The selection's fill goes while the preview lies under it, and is back when the preview goes
+// off or the area changes.
+var toldSelection = '';
+var bareSelection = null;
+function fillSelection() {
+    var bare = bareSelection !== null && bareSelection === toldSelection;
+    // a turned selection is already faded by the turn preview: leave it so
+    if (!bare && turnLayer) return;
+    var areas = typeof window.arnisAreaLayers === 'function' ? window.arnisAreaLayers() : [];
+    areas.forEach(function (l) {
+        if (l.setStyle) l.setStyle({ fillOpacity: bare ? 0 : window.arnisPieceStyle.selectionFill });
+    });
+}
+window.arnisPreviewShown = function (shown) {
+    if (!shown) bareSelection = null;
+    else if (bareSelection === null) bareSelection = toldSelection;
+    fillSelection();
+};
+
 function notifyBboxUpdate() {
     var shapes = typeof window.arnisSelectionShapes === 'function' ? window.arnisSelectionShapes() : null;
     var bboxText = document.getElementById('boxbounds').textContent;
@@ -3998,6 +4263,8 @@ function notifyBboxUpdate() {
         bboxText = window.arnisShapesRect(shapes).map(function (v) { return v.toFixed(6); }).join(' ');
     }
     window.parent.postMessage({ bboxText: bboxText, shapes: shapes }, '*');
+    toldSelection = bboxText + JSON.stringify(shapes);
+    fillSelection();
     refreshShapesRect();
 }
 

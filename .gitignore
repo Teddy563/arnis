@@ -90,3 +90,10 @@ __pycache__/
 # Blockbench views of the vehicle models, written by assets/vehicles/build.py
 assets/vehicles/out/*.bbmodel
 assets/vehicles/review.bbmodel
+
+# the bundled web generator: made by tools/preview3d_bundle.py before a build, not committed
+/src/gui/preview3d/engine/wasm/
+
+# world icons that show game textures: never committed (src/build.rs falls back)
+/assets/local/
+/assets/arnis-live.jar

@@ -599,6 +599,7 @@ mod tests {
                     shop: BayLayout::plan(len, SHOP_RHYTHM),
                     stepped: true,
                     loggia: false,
+                    treads: None,
                 })
                 .collect()
         };

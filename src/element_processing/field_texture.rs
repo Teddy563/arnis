@@ -2,6 +2,7 @@
 
 use super::area_layout::{cell_hash, mix, Frame};
 use crate::block_definitions::*;
+use crate::climate::Climate;
 use crate::ground_generation::value_noise_01;
 use crate::land_cover::coord_hash;
 use crate::osm_parser::{ProcessedNode, ProcessedWay};
@@ -81,9 +82,9 @@ impl FieldPreset {
         // Weights in CROPS order: wheat, potatoes, carrots, beetroots, sunflowers, pumpkins, fallow.
         let (strip_m, length_m, weights) = match self {
             FieldPreset::Classic => return None,
-            FieldPreset::Smallholding => ((20.0, 45.0), 200.0, [22, 18, 18, 14, 10, 10, 8]),
-            FieldPreset::Patchwork => ((45.0, 100.0), 400.0, [40, 15, 15, 8, 10, 5, 7]),
-            FieldPreset::Prairie => ((120.0, 250.0), 1000.0, [60, 8, 6, 4, 12, 2, 8]),
+            FieldPreset::Smallholding => ((20.0, 45.0), 200.0, [22, 18, 18, 14, 10, 10, 8, 0]),
+            FieldPreset::Patchwork => ((45.0, 100.0), 400.0, [40, 15, 15, 8, 10, 5, 7, 0]),
+            FieldPreset::Prairie => ((120.0, 250.0), 1000.0, [60, 8, 6, 4, 12, 2, 8, 0]),
         };
         Some(Params {
             strip_m,
@@ -95,6 +96,8 @@ impl FieldPreset {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Crop {
+    /// A crop the regional style sows where its country grows it.
+    Regional(crate::nature_region::fields::Sown),
     Wheat,
     Potatoes,
     Carrots,
@@ -102,9 +105,11 @@ pub enum Crop {
     Sunflowers,
     Pumpkins,
     Fallow,
+    /// Only where `--field-crops climate` sows them.
+    Melons,
 }
 
-const CROPS: [Crop; 7] = [
+const CROPS: [Crop; 8] = [
     Crop::Wheat,
     Crop::Potatoes,
     Crop::Carrots,
@@ -112,6 +117,7 @@ const CROPS: [Crop; 7] = [
     Crop::Sunflowers,
     Crop::Pumpkins,
     Crop::Fallow,
+    Crop::Melons,
 ];
 
 const TILLED: [Crop; 4] = [Crop::Wheat, Crop::Potatoes, Crop::Carrots, Crop::Beetroots];
@@ -125,13 +131,30 @@ const TEXTURE_NOISE: i32 = 6;
 struct Params {
     strip_m: (f64, f64),
     length_m: f64,
-    weights: [u32; 7],
+    weights: [u32; 8],
 }
 
 impl Params {
     fn strip_blocks(&self, scale: f64, roll: u64) -> f64 {
         let t = (roll % 1000) as f64 / 1000.0;
         ((self.strip_m.0 + t * (self.strip_m.1 - self.strip_m.0)) * scale).max(MIN_STRIP_BLOCKS)
+    }
+
+    /// The same strips, sown as farms in `climate` would.
+    fn in_climate(mut self, climate: Climate) -> Self {
+        // Weights in CROPS order, the preset's own share of fallow and flowers aside.
+        let [.., sunflowers, pumpkins, fallow, _] = self.weights;
+        self.weights = match climate {
+            Climate::Temperate => [45, 15, 12, 13, sunflowers, pumpkins, fallow, 0],
+            Climate::Boreal | Climate::Tundra => [20, 40, 15, 25, 0, 0, fallow, 0],
+            Climate::TropicalSavanna => [25, 15, 15, 0, 0, 0, fallow, 25],
+            Climate::HotSteppe | Climate::ColdSteppe | Climate::DryContinental => {
+                [65, 0, 0, 15, 0, 0, 2 * fallow, 10]
+            }
+            Climate::HotDesert | Climate::ColdDesert => [60, 0, 15, 0, 0, 0, fallow, 25],
+            Climate::IceCap => [0, 0, 0, 0, 0, 0, 1, 0],
+        };
+        self
     }
 
     fn plot(&self, key: u64, rows_along_x: bool) -> Plot {
@@ -180,6 +203,7 @@ pub const PLOT_PLANTS: &[Block] = &[
     DEAD_BUSH,
     HAY_BALE,
     PUMPKIN,
+    MELON,
     SUNFLOWER_LOWER,
     WHEAT,
     WHEAT_YOUNG,
@@ -214,6 +238,57 @@ pub fn place_cover(editor: &mut WorldEditor, cover: Cover, x: i32, ground_y: i32
 }
 
 impl Plot {
+    /// A plot of `crop`, a quarter of them sown later than the rest.
+    pub fn sown(crop: Crop, seed: u64, rows_along_x: bool) -> Self {
+        Self {
+            crop,
+            young: seed.is_multiple_of(4),
+            seed: mix(seed ^ 0xF10E),
+            rows_along_x,
+        }
+    }
+
+    /// This plot as its country sows it, or with the crop its field is tagged with.
+    pub fn in_country(
+        self,
+        map: Option<&crate::nature_region::NatureMap>,
+        tagged: Option<Crop>,
+        x: i32,
+        z: i32,
+    ) -> Self {
+        let crop = map.and_then(|m| {
+            tagged.or_else(|| crate::nature_region::fields::sown(m, self.seed, x, z))
+        });
+        Plot {
+            crop: crop.unwrap_or(self.crop),
+            ..self
+        }
+    }
+
+    /// `in_country` for a field the map draws: the crop it names, and a wheat plot stays
+    /// wheat whatever the country's table would sow there.
+    pub fn on_mapped_field(
+        self,
+        map: Option<&crate::nature_region::NatureMap>,
+        tagged: Option<Crop>,
+        x: i32,
+        z: i32,
+    ) -> Self {
+        let wheat = (self.crop == Crop::Wheat).then_some(Crop::Wheat);
+        self.in_country(map, tagged.or(wheat), x, z)
+    }
+
+    fn cell(&self, x: i32, z: i32) -> crate::nature_region::fields::Cell {
+        let (along, across) = if self.rows_along_x { (x, z) } else { (z, x) };
+        crate::nature_region::fields::Cell {
+            along,
+            across,
+            seed: self.seed,
+            noise: value_noise_01(x, z, TEXTURE_NOISE),
+            roll: coord_hash(x ^ 0x0C20_9A11, z) % 100,
+        }
+    }
+
     fn on_row(&self, x: i32, z: i32) -> bool {
         (if self.rows_along_x { z } else { x }).rem_euclid(2) == 0
     }
@@ -236,7 +311,7 @@ impl Plot {
                     COARSE_DIRT
                 }
             }
-            Crop::Pumpkins => {
+            Crop::Pumpkins | Crop::Melons => {
                 if n < 0.42 {
                     COARSE_DIRT
                 } else {
@@ -252,6 +327,7 @@ impl Plot {
                     COARSE_DIRT
                 }
             }
+            Crop::Regional(sown) => sown.surface(&self.cell(x, z)),
         }
     }
 
@@ -279,7 +355,8 @@ impl Plot {
                 GRASS_BLOCK if roll < 25 => single(GRASS),
                 _ => None,
             },
-            Crop::Pumpkins => match (surface, roll) {
+            Crop::Pumpkins | Crop::Melons => match (surface, roll) {
+                (GRASS_BLOCK, 0..=5) if self.crop == Crop::Melons => single(MELON),
                 (GRASS_BLOCK, 0..=5) => single(PUMPKIN),
                 (GRASS_BLOCK, 6..=25) => single(GRASS),
                 (GRASS_BLOCK, 26) => single(DEAD_BUSH),
@@ -294,6 +371,7 @@ impl Plot {
                 (_, 15..=16) => single(FERN),
                 _ => None,
             },
+            Crop::Regional(sown) => sown.cover(surface, &self.cell(x, z)),
         }
     }
 
@@ -360,7 +438,10 @@ impl FieldLayout {
         let scale = sane_scale(scale);
         let (along, across) = (frame.along, frame.across);
         let (ea, ec) = (frame.along_range, frame.across_range);
-        let width = params.strip_blocks(scale, mix(id ^ 0x5717_1D7A));
+        let width = params.strip_blocks(
+            scale,
+            mix(crate::deterministic_rng::seeded_v2(id) ^ 0x5717_1D7A),
+        );
         let length = (params.length_m * scale).max(MIN_LENGTH_BLOCKS);
         let n_across = (((ec.1 - ec.0) / width).round() as i64).max(1);
         let n_along = (((ea.1 - ea.0) / length).round() as i64).max(1);
@@ -381,6 +462,18 @@ impl FieldLayout {
         })
     }
 
+    /// Sown for the climate at the field's middle; `climate_at` is asked for that place.
+    pub fn in_climate(mut self, climate_at: impl FnOnce(i32, i32) -> Option<Climate>) -> Self {
+        let along = self.along_min + self.length * self.n_along as f64 / 2.0;
+        let across = self.across_min + self.strip * self.n_across as f64 / 2.0;
+        let x = self.along.0 * along + self.across.0 * across;
+        let z = self.along.1 * along + self.across.1 * across;
+        if let Some(climate) = climate_at(x.round() as i32, z.round() as i32) {
+            self.params = self.params.in_climate(climate);
+        }
+        self
+    }
+
     pub fn plot_at(&self, x: i32, z: i32) -> Plot {
         let (fx, fz) = (x as f64, z as f64);
         let a = self.across.0 * fx + self.across.1 * fz - self.across_min;
@@ -391,7 +484,9 @@ impl FieldLayout {
                 Some((strip, shift)) if strip == i => shift,
                 _ => {
                     // Each strip is cut at its own offset, so long fields brick, not checker.
-                    let t = (mix(self.id ^ (i as u64).wrapping_mul(0x9E37)) % 1000) as f64;
+                    let t = (mix(crate::deterministic_rng::seeded_v2(self.id)
+                        ^ (i as u64).wrapping_mul(0x9E37))
+                        % 1000) as f64;
                     let shift = (0.3 + 0.4 * t / 1000.0) * self.length;
                     self.last_strip.set(Some((i, shift)));
                     shift
@@ -448,6 +543,16 @@ impl CroplandGrid {
     }
 
     pub fn plot_at(&self, x: i32, z: i32) -> Plot {
+        self.plot_in(x, z, |_, _| None)
+    }
+
+    /// As `plot_at`, sown for the climate `climate_at` gives the middle of the cell's block.
+    pub fn plot_in(
+        &self,
+        x: i32,
+        z: i32,
+        climate_at: impl FnOnce(i32, i32) -> Option<Climate>,
+    ) -> Plot {
         let key = (x.div_euclid(self.block), z.div_euclid(self.block));
         let b = match self.last_block.get() {
             Some(b) if b.key == key => b,
@@ -472,9 +577,12 @@ impl CroplandGrid {
                 return plot;
             }
         }
-        let plot = self
-            .params
-            .plot(cell_hash(b.hash, i64::from(strip), 0), b.rows_along_x);
+        let half = self.block / 2;
+        let params = match climate_at(key.0 * self.block + half, key.1 * self.block + half) {
+            Some(climate) => self.params.in_climate(climate),
+            None => self.params,
+        };
+        let plot = params.plot(cell_hash(b.hash, i64::from(strip), 0), b.rows_along_x);
         self.last_plot.set(Some(((b.hash, strip), plot)));
         plot
     }
@@ -484,6 +592,21 @@ impl CroplandGrid {
 mod tests {
     use super::*;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn climate_changes_the_crops_but_not_the_strips() {
+        let grid = CroplandGrid::new(FieldPreset::Patchwork, 1.0).unwrap();
+        let sown = |climate: Climate| -> HashSet<Crop> {
+            let grid = CroplandGrid::new(FieldPreset::Patchwork, 1.0).unwrap();
+            (-200..200)
+                .map(|i| grid.plot_in(i * 61, i * 17, |_, _| Some(climate)).crop)
+                .collect()
+        };
+        assert!(!sown(Climate::Boreal).contains(&Crop::Sunflowers));
+        assert!(sown(Climate::TropicalSavanna).contains(&Crop::Melons));
+        assert_eq!(sown(Climate::IceCap), HashSet::from([Crop::Fallow]));
+        assert!((0..200).all(|x| grid.plot_at(x * 13, 5).crop != Crop::Melons));
+    }
 
     // Closed rectangle `w` across and `l` long, centred at (cx, cz), long side at `deg`.
     fn rect(cx: f64, cz: f64, w: f64, l: f64, deg: f64) -> Vec<ProcessedNode> {
@@ -660,7 +783,8 @@ mod tests {
     fn every_crop_appears() {
         let p = FieldPreset::Patchwork.params().unwrap();
         let seen: HashSet<_> = (0..5_000).map(|k| p.plot(mix(k), true).crop).collect();
-        assert_eq!(seen.len(), CROPS.len());
+        // Melons grow only by climate.
+        assert_eq!(seen.len(), CROPS.len() - 1);
     }
 
     #[test]
@@ -751,5 +875,34 @@ mod tests {
         }
         p.crop = Crop::Fallow;
         assert_eq!(p.cover(MUD, 3, 4), None);
+    }
+
+    #[test]
+    fn a_mapped_wheat_field_keeps_its_wheat_and_a_named_crop_wins() {
+        let area =
+            crate::coordinate_system::cartesian::XZBBox::rect_from_min_max(0, 0, 63, 63).unwrap();
+        let map = crate::nature_region::NatureMap::of_town(46.056, 25.09, &area);
+        let plot = |seed| Plot {
+            crop: Crop::Wheat,
+            young: false,
+            seed,
+            rows_along_x: true,
+        };
+        let maize = crate::nature_region::fields::tagged(
+            &[("crop".to_string(), "maize".to_string())].into(),
+        );
+        let mut resown = 0;
+        for seed in 0..64 {
+            resown += i32::from(plot(seed).in_country(Some(&map), None, 8, 8).crop != Crop::Wheat);
+            assert_eq!(
+                plot(seed).on_mapped_field(Some(&map), None, 8, 8).crop,
+                Crop::Wheat
+            );
+            assert_eq!(
+                Some(plot(seed).on_mapped_field(Some(&map), maize, 8, 8).crop),
+                maize
+            );
+        }
+        assert!(resown > 0, "the table sows other crops here");
     }
 }

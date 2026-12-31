@@ -67,6 +67,8 @@ pub struct Ground {
     rotation_mask: Option<RotationMask>,
     /// Minecraft Y at/above which terrain is snow-capped; `i32::MAX` disables it.
     snow_threshold_y: i32,
+    /// Where snow lies on each mountain (`SnowRelief`), on Earth with a world frame.
+    snow_relief: Option<Arc<crate::terrain_surface::SnowRelief>>,
     /// Metres below the snow line where alpine ground starts.
     alpine_band_m: f64,
     /// Climate at the bbox center, driving arid/polar surface palettes and biomes.
@@ -86,6 +88,12 @@ pub struct Ground {
     /// With a water option on, the road and path surfaces at grade line waterways are piped
     /// under (`pipe_channels_under_roads`).
     roads_at_grade: Option<crate::floodfill_cache::CoordinateBitmap>,
+    /// What grows here by country (`--regional-style`).
+    nature: std::sync::OnceLock<Arc<crate::nature_region::NatureMap>>,
+    /// The water's biomes, in a regional run with the vanilla bed.
+    water_biomes: std::sync::OnceLock<Arc<crate::water_biomes::WaterBiomes>>,
+    /// The falls and dams of the area, with it too, in the grids' cells.
+    falls: Option<Arc<crate::falls::Falls>>,
 }
 
 pub(crate) type Geo = Box<dyn Fn(f64, f64) -> (f64, f64) + Send + Sync>;
@@ -103,6 +111,8 @@ pub struct GroundFrame {
     pub carve_depth: crate::water_detail::CarveDepth,
     /// In a piece of a job, the whole job's bbox.
     pub anchor: Option<LLBBox>,
+    /// A Server Earth storey: the grid is read in that storey's frame.
+    pub storey: Option<crate::storeys::Frame>,
 }
 
 impl GroundFrame {
@@ -114,6 +124,7 @@ impl GroundFrame {
             affine: AffinePolicy::Fit,
             carve_depth: Default::default(),
             anchor: None,
+            storey: None,
         }
     }
 
@@ -123,6 +134,7 @@ impl GroundFrame {
             return Self::local();
         }
         let projection = spec.mercator(bbox);
+        crate::mini_earth::set_projection(projection);
         let (world_w, world_h) = match spec.transformer(bbox) {
             Ok((_, rect)) => (
                 (rect.max_x() - rect.min_x() + 1) as usize,
@@ -130,20 +142,29 @@ impl GroundFrame {
             ),
             Err(_) => return Self::local(),
         };
+        let storey = args.storey_run.as_ref().map(|r| r.frame());
         match &args.one_world_run {
             Some(run) => Self {
                 world_dims: Some((world_w, world_h)),
                 mercator: Some(projection),
-                pad_blocks: crate::one_world::ground_pad_blocks(args.scale) as usize,
-                affine: match run.elevation {
-                    Some(affine) => AffinePolicy::Fixed(affine),
-                    None => AffinePolicy::FitWithHeadroom,
+                pad_blocks: crate::one_world::ground_pad_blocks(args.scale).max(
+                    // Homes of every chunk within the strip of an area chunk.
+                    storey.map_or(0, |f| f.pad_blocks),
+                ) as usize,
+                affine: match (storey, run.elevation) {
+                    (Some(f), _) => AffinePolicy::Unclamped(f.affine0),
+                    (None, Some(affine)) => AffinePolicy::Fixed(affine),
+                    (None, None) => AffinePolicy::FitWithHeadroom,
                 },
                 carve_depth: Default::default(),
-                anchor: run.unit.as_ref().and_then(|u| {
-                    let job = XZBBox::rect_from_min_max(u.job[0], u.job[1], u.job[2], u.job[3]);
-                    crate::projection::llbbox_for_rect(&projection, &job.ok()?).ok()
-                }),
+                // Per-run choices (climate, biome latitude, tree pack, snow line) are taken over
+                // the world cell holding the run, not the run's own bbox, so neighbouring jobs
+                // in one cell make the same ones and their seams match.
+                anchor: match &run.unit {
+                    Some(u) => anchor_cell(&projection, u.job),
+                    None => run.own.and_then(|(r, _)| anchor_cell(&projection, r)),
+                },
+                storey,
             },
             None => Self {
                 world_dims: Some((world_w, world_h)),
@@ -152,6 +173,7 @@ impl GroundFrame {
                 affine: AffinePolicy::Fit,
                 carve_depth: Default::default(),
                 anchor: None,
+                storey: None,
             },
         }
     }
@@ -177,7 +199,7 @@ impl GroundFrame {
             Some(proj) => {
                 let (x0, z0) = self.origin(bbox);
                 let geo: Geo = Box::new(move |gx, gz| {
-                    (
+                    crate::mini_earth::real_place(
                         proj.lat_for_z(f64::from(z0) + gz),
                         proj.lon_for_x(f64::from(x0) + gx),
                     )
@@ -188,7 +210,9 @@ impl GroundFrame {
                 let (top, left) = (bbox.max().lat(), bbox.min().lng());
                 let (dlat, dlon) = (top - bbox.min().lat(), bbox.max().lng() - left);
                 let (w, h) = (world_w.max(1) as f64, world_h.max(1) as f64);
-                let geo: Geo = Box::new(move |gx, gz| (top - gz / h * dlat, left + gx / w * dlon));
+                let geo: Geo = Box::new(move |gx, gz| {
+                    crate::mini_earth::real_place(top - gz / h * dlat, left + gx / w * dlon)
+                });
                 (geo, (0, 0))
             }
         }
@@ -268,6 +292,23 @@ impl GroundFrame {
     }
 }
 
+/// Side in blocks of the world cells per-run choices are taken over (8 bundles).
+pub const ANCHOR_CELL_BLOCKS: i32 = 8192;
+
+/// The world cell of `ANCHOR_CELL_BLOCKS` holding the centre of rect `[x0, z0, x1, z1]`.
+fn anchor_cell(
+    proj: &crate::projection::web_mercator::WebMercatorProjection,
+    [x0, z0, x1, z1]: [i32; 4],
+) -> Option<LLBBox> {
+    let c = ANCHOR_CELL_BLOCKS;
+    let (cx, cz) = (
+        (x0 + (x1 - x0) / 2).div_euclid(c) * c,
+        (z0 + (z1 - z0) / 2).div_euclid(c) * c,
+    );
+    let cell = XZBBox::rect_from_min_max(cx, cz, cx + c - 1, cz + c - 1).ok()?;
+    crate::projection::llbbox_for_rect(proj, &cell).ok()
+}
+
 struct FetchPlan {
     /// Metres per cell fixed by the One World frame, so every area smooths with the same
     /// sigma; None measures the bbox.
@@ -288,12 +329,13 @@ impl FetchPlan {
 }
 
 /// Climatic snow line in metres by absolute latitude, piecewise-linear through
-/// the cited anchors: equator 4500, subtropics (25 deg) 5700, mid-latitudes
-/// (46 deg) 3000, poles 0. Source: Wikipedia "Snow line".
-fn latitude_snow_line(lat_deg: f64) -> f64 {
+/// the cited anchors: subtropics (25 deg) 5700, mid-latitudes (46 deg) 3000,
+/// poles 0 (Wikipedia "Snow line"). The equator is put at 5500 rather than the cited
+/// 4500, so tropical peaks stay mostly bare, as Kilimanjaro's dry summit is today.
+pub(crate) fn latitude_snow_line(lat_deg: f64) -> f64 {
     let a = lat_deg.abs().min(90.0);
     if a <= 25.0 {
-        4500.0 + (5700.0 - 4500.0) * (a / 25.0)
+        5500.0 + (5700.0 - 5500.0) * (a / 25.0)
     } else if a <= 46.0 {
         5700.0 + (3000.0 - 5700.0) * ((a - 25.0) / (46.0 - 25.0))
     } else {
@@ -307,7 +349,7 @@ fn latitude_snow_line(lat_deg: f64) -> f64 {
 /// Snow line in metres at a point: the latitude curve, lowered where the climate grid
 /// puts it lower, as it does where cool summers or heavy snowfall keep glaciers low.
 /// The grid's summer rule fits no tropical mountain, so it fades out below 30 degrees.
-fn snow_line_meters(lat_deg: f64, lon_deg: f64) -> f64 {
+pub(crate) fn snow_line_meters(lat_deg: f64, lon_deg: f64) -> f64 {
     let by_lat = latitude_snow_line(lat_deg);
     let Some(climate) = crate::climate::climatic_snow_line_m(lat_deg, lon_deg) else {
         return by_lat;
@@ -318,7 +360,7 @@ fn snow_line_meters(lat_deg: f64, lon_deg: f64) -> f64 {
 
 /// Metres below the snow line where alpine ground starts: down to the treeline, within
 /// 500 and 1000 metres of the snow line.
-fn alpine_band_meters(lat_deg: f64, lon_deg: f64, snow_line_m: f64) -> f64 {
+pub(crate) fn alpine_band_meters(lat_deg: f64, lon_deg: f64, snow_line_m: f64) -> f64 {
     crate::climate::tree_line_m(lat_deg, lon_deg)
         .map_or(crate::ground_decoration::ALPINE_BAND_METRES, |tree| {
             (snow_line_m - tree).clamp(500.0, crate::ground_decoration::ALPINE_BAND_METRES)
@@ -358,7 +400,29 @@ impl Ground {
         self.ground_level
     }
 
-    #[cfg(test)]
+    /// A storey's area `(min_x, min_z, max_x, max_z)` in world blocks and the chunk heights its
+    /// grid sampled, `None` when the grid is thinned and has none.
+    #[allow(clippy::type_complexity)]
+    pub fn storey_area(&self) -> Option<((i32, i32, i32, i32), &crate::elevation::HomeSamples)> {
+        let homes = self
+            .elevation_data
+            .as_ref()?
+            .storey
+            .as_ref()?
+            .homes
+            .as_ref()?;
+        let (x, z) = self.origin;
+        Some((
+            (
+                x,
+                z,
+                x + self.world_width as i32 - 1,
+                z + self.world_height as i32 - 1,
+            ),
+            homes,
+        ))
+    }
+
     pub fn new_flat(ground_level: i32) -> Self {
         Self {
             elevation_enabled: false,
@@ -372,6 +436,7 @@ impl Ground {
             world_height: 0,
             rotation_mask: None,
             snow_threshold_y: i32::MAX,
+            snow_relief: None,
             alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
             climate: crate::climate::Climate::Temperate,
             climate_field: None,
@@ -382,6 +447,9 @@ impl Ground {
             origin: (0, 0),
             anchor: None,
             roads_at_grade: None,
+            nature: Default::default(),
+            water_biomes: Default::default(),
+            falls: None,
         }
     }
 
@@ -439,6 +507,7 @@ impl Ground {
             world_height: world_h,
             rotation_mask: None,
             snow_threshold_y: i32::MAX,
+            snow_relief: None,
             alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
             climate: crate::climate::Climate::classify(frame.anchor.as_ref().unwrap_or(bbox)),
             climate_field: None,
@@ -448,6 +517,9 @@ impl Ground {
             origin: frame.origin(bbox),
             anchor: frame.anchor,
             roads_at_grade: None,
+            nature: Default::default(),
+            water_biomes: Default::default(),
+            falls: None,
         }
     }
 
@@ -469,6 +541,7 @@ impl Ground {
             world_height,
             rotation_mask: None,
             snow_threshold_y: i32::MAX,
+            snow_relief: None,
             alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
             climate: crate::climate::Climate::Temperate,
             climate_field: None,
@@ -479,6 +552,9 @@ impl Ground {
             origin: (0, 0),
             anchor: None,
             roads_at_grade: None,
+            nature: Default::default(),
+            water_biomes: Default::default(),
+            falls: None,
         }
     }
 
@@ -506,6 +582,7 @@ impl Ground {
             world_height,
             rotation_mask: None,
             snow_threshold_y: i32::MAX,
+            snow_relief: None,
             alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
             climate: crate::climate::Climate::Temperate,
             climate_field: None,
@@ -516,6 +593,9 @@ impl Ground {
             origin: (0, 0),
             anchor: None,
             roads_at_grade: None,
+            nature: Default::default(),
+            water_biomes: Default::default(),
+            falls: None,
         }
     }
 
@@ -555,8 +635,11 @@ impl Ground {
                 ground_level: 0,
                 soft_top: None,
                 extended_ceiling: false,
+                raised: Vec::new(),
+                laid: Vec::new(),
                 raised_for: None,
                 halo: None,
+                storey: None,
             }),
             land_cover: None,
             canopy: None,
@@ -565,6 +648,7 @@ impl Ground {
             world_height,
             rotation_mask: None,
             snow_threshold_y: i32::MAX,
+            snow_relief: None,
             alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
             climate: crate::climate::Climate::Temperate,
             climate_field: None,
@@ -575,6 +659,9 @@ impl Ground {
             origin: (0, 0),
             anchor: None,
             roads_at_grade: None,
+            nature: Default::default(),
+            water_biomes: Default::default(),
+            falls: None,
         }
     }
 
@@ -612,6 +699,21 @@ impl Ground {
                 canopy_height
                     .then(|| scope.spawn(|| canopy::fetch_canopy_data(bbox, grid_w, grid_h))),
             );
+            // The snow relief reads its own coarse tiles, so it loads beside the rest.
+            let relief_job = frame.mercator.filter(|_| body.is_earth()).map(|proj| {
+                let (x0, z0) = frame.origin(&requested_bbox);
+                let (x1, z1) = (x0 + world_w as i32, z0 + world_h as i32);
+                scope.spawn(move || {
+                    crate::terrain_surface::SnowRelief::build(&proj, (x0, z0), (x1, z1))
+                        .map(Arc::new)
+                })
+            });
+            // One World: water judged whole only when narrower than the margin (seams match);
+            // set before the land cover's shoreline pass reads it.
+            if frame.pad_blocks > 0 && plan.pad > 0 {
+                crate::elevation::postprocess::WHOLE_WATER_MAX
+                    .store(plan.pad, std::sync::atomic::Ordering::Relaxed);
+            }
             let mut land_cover = if body.is_earth() {
                 let lc = land_cover::fetch_land_cover_data(bbox, grid_w, grid_h, plan.m_per_cell);
                 if lc.is_some() {
@@ -676,9 +778,17 @@ impl Ground {
                 }),
             ) {
                 Ok(mut elevation_data) => {
+                    if let Some(f) = &frame.storey {
+                        elevation_data.storey = Some(crate::elevation::StoreyGrid {
+                            shift: f.shift,
+                            clamp: f.clamp,
+                            homes: None,
+                        });
+                        // One block a metre: this storey's frame sits `shift` blocks lower.
+                        elevation_data.min_height_m += f64::from(f.shift);
+                    }
                     let at = frame.anchor.as_ref().unwrap_or(&requested_bbox);
-                    let lat = (at.min().lat() + at.max().lat()) / 2.0;
-                    let lon = (at.min().lng() + at.max().lng()) / 2.0;
+                    let (lat, lon) = crate::mini_earth::centre(at);
                     let snow_line_m = snow_line_meters(lat, lon);
                     // Must use the base the scaler actually settled on: snow_threshold_for
                     // inverts that exact affine, so a mismatched base misplaces every snow cap.
@@ -690,6 +800,12 @@ impl Ground {
                     };
                     let alpine_band_m = alpine_band_meters(lat, lon, snow_line_m);
                     let mut canopy = canopy_job.into_data();
+                    // `--mini-earth`: the tree heights of `canopy.bin`.
+                    if let Some(grid) =
+                        crate::mini_earth::get().and_then(|m| m.canopy_grid(bbox, grid_w, grid_h))
+                    {
+                        canopy = Some(CanopyData::from_grid(grid, grid_w, grid_h));
+                    }
                     // Providers sample equal latitude steps.
                     if frame.mercator.is_some() {
                         let (top, bottom) = (bbox.max().lat(), bbox.min().lat());
@@ -702,6 +818,9 @@ impl Ground {
                         }
                     }
                     let (final_w, final_h) = plan.final_dims;
+                    if let (Some(origin), true) = (plan.origin, frame.storey.is_some()) {
+                        elevation_data.sample_homes(origin);
+                    }
                     let mut water_rim = None;
                     if plan.pad > 0 {
                         elevation_data.crop(plan.pad, plan.pad, final_w, final_h);
@@ -726,6 +845,7 @@ impl Ground {
                         world_height: final_h,
                         rotation_mask: None,
                         snow_threshold_y,
+                        snow_relief: relief_job.and_then(|h| h.join().ok()).flatten(),
                         alpine_band_m,
                         climate: crate::climate::Climate::classify(
                             frame.anchor.as_ref().unwrap_or(&requested_bbox),
@@ -740,6 +860,9 @@ impl Ground {
                         origin: frame.origin(&requested_bbox),
                         anchor: frame.anchor,
                         roads_at_grade: None,
+                        nature: Default::default(),
+                        water_biomes: Default::default(),
+                        falls: None,
                     }
                 }
                 Err(e) => {
@@ -769,6 +892,7 @@ impl Ground {
                         world_height: 0,
                         rotation_mask: None,
                         snow_threshold_y: i32::MAX,
+                        snow_relief: None,
                         alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
                         climate: crate::climate::Climate::classify(
                             frame.anchor.as_ref().unwrap_or(&requested_bbox),
@@ -784,6 +908,9 @@ impl Ground {
                         origin: frame.origin(&requested_bbox),
                         anchor: frame.anchor,
                         roads_at_grade: None,
+                        nature: Default::default(),
+                        water_biomes: Default::default(),
+                        falls: None,
                     }
                 }
             }
@@ -797,9 +924,39 @@ impl Ground {
         self.snow_threshold_y
     }
 
-    /// Metres below the snow line where alpine ground starts.
-    pub fn alpine_band_m(&self) -> f64 {
-        self.alpine_band_m
+    /// `snow_threshold_y` at a world block: from the world-fixed lattice where there is one, so
+    /// two jobs agree at their seam; the job's own value (anchor cell) without it.
+    pub fn snow_threshold_at(&self, x: i32, z: i32) -> i32 {
+        let line = match (
+            self.snow_threshold_y,
+            &self.snow_relief,
+            self.elevation_affine(),
+        ) {
+            (i32::MAX | i32::MIN, ..) | (_, None, _) | (_, _, None) => self.snow_threshold_y,
+            (_, Some(relief), Some(affine)) => {
+                affine.y_for_metres(relief.climate_at(x, z).0).round() as i32
+            }
+        };
+        let alt = crate::mini_earth::alt_at(x, z);
+        match self.elevation_affine() {
+            Some(affine) if alt != 0.0 && line != i32::MAX && line != i32::MIN => affine
+                .y_for_metres(affine.metres_at(f64::from(line)) - alt)
+                .round()
+                as i32,
+            _ => line,
+        }
+    }
+
+    /// `alpine_band_m` at a world block, as `snow_threshold_at`.
+    pub fn alpine_band_at(&self, x: i32, z: i32) -> f64 {
+        self.snow_relief
+            .as_ref()
+            .map_or(self.alpine_band_m, |r| r.climate_at(x, z).1)
+    }
+
+    /// Where snow lies on each mountain, when the run has a world frame on Earth.
+    pub(crate) fn snow_relief(&self) -> Option<Arc<crate::terrain_surface::SnowRelief>> {
+        self.snow_relief.clone()
     }
 
     /// Climate at the bbox center (Temperate keeps the existing surface/biome behaviour).
@@ -840,6 +997,19 @@ impl Ground {
         Some(self.climate_field.as_ref()?.lat(coord))
     }
 
+    /// Latitude and longitude under a ground coordinate, where climate is read per position.
+    pub fn position(&self, coord: XZPoint) -> Option<(f64, f64)> {
+        Some(self.climate_field.as_ref()?.position(coord))
+    }
+
+    pub fn set_water_biomes(&self, map: crate::water_biomes::WaterBiomes) {
+        let _ = self.water_biomes.set(Arc::new(map));
+    }
+
+    pub fn water_biomes(&self) -> Option<&crate::water_biomes::WaterBiomes> {
+        self.water_biomes.get().map(|m| &**m)
+    }
+
     /// Body this world is on; Earth keeps every existing behaviour.
     #[inline(always)]
     pub fn body(&self) -> CelestialBody {
@@ -850,6 +1020,14 @@ impl Ground {
     #[inline]
     pub fn ecoregion(&self, coord: XZPoint) -> Option<Ecoregion> {
         self.ecoregions.as_ref()?.at(coord)
+    }
+
+    pub fn set_nature(&self, map: crate::nature_region::NatureMap) {
+        let _ = self.nature.set(Arc::new(map));
+    }
+
+    pub fn nature(&self) -> Option<&Arc<crate::nature_region::NatureMap>> {
+        self.nature.get()
     }
 
     pub fn ecoregion_map(&self) -> Option<&EcoMap> {
@@ -1129,6 +1307,55 @@ impl Ground {
         }
     }
 
+    /// Marks the river water by rivers' lines, from the map and the land cover read around
+    /// the job: a tidal river mapped by coastline has nothing but its line. With
+    /// `--regional-style on` the shore follows the coastlines read with them, and lakes
+    /// and streams get a level surface.
+    pub fn mark_rivers_around(
+        &mut self,
+        args: &Args,
+        around: Option<RiversAround>,
+        elements: &mut Vec<ProcessedElement>,
+        xzbbox: &XZBBox,
+    ) {
+        let dims = self.world_dims();
+        let Some(lc) = self.land_cover.as_mut() else {
+            return;
+        };
+        let regional = args.regional_style == crate::regional_style::RegionalStyle::On;
+        let channels = crate::element_processing::waterways::ChannelShape {
+            scale: args.scale,
+            width_cap: args.water.water_detail.channel_width_cap(args.scale),
+            roads_at_grade: self.roads_at_grade.as_ref(),
+        };
+        if let Some(around) = around.as_ref().filter(|_| regional) {
+            let terrain = self
+                .elevation_data
+                .as_mut()
+                .map(|d| (d.heights.as_mut_slice(), d.blocks_per_meter));
+            let coast = &around.2;
+            crate::land_cover::coast::follow_coast(
+                lc, terrain, dims, coast, elements, xzbbox, channels,
+            );
+        }
+        if let Some(d) = self.elevation_data.as_mut().filter(|_| regional) {
+            crate::land_cover::coast::follow_ferries(lc, &mut d.heights, dims, elements, xzbbox);
+            crate::land_cover::streams::level_lakes(&mut d.heights, dims, elements, xzbbox);
+            crate::land_cover::streams::level_streams(
+                lc,
+                &mut d.heights,
+                dims,
+                elements,
+                xzbbox,
+                channels,
+            );
+        }
+        let Some(around) = around else {
+            return;
+        };
+        crate::land_cover::river_water::mark_river_water(lc, dims, xzbbox, &around.0, &around.1);
+    }
+
     /// Return ESA water no OSM water accounts for to land where OSM maps streets and buildings.
     pub fn drop_unmapped_water(
         &mut self,
@@ -1136,6 +1363,8 @@ impl Ground {
         xzbbox: &XZBBox,
         scale: f64,
         channel_width_cap: Option<i32>,
+        region_halo: Option<i32>,
+        latitude: &dyn Fn(i32) -> f64,
     ) {
         let (world_width, world_height) = self.world_dims();
         let Ground {
@@ -1152,6 +1381,10 @@ impl Ground {
             width_cap: channel_width_cap,
             roads_at_grade: roads_at_grade.as_ref(),
         };
+        let floor = elevation_data.as_ref().map(|d| {
+            let sea_y = f64::from(d.ground_level) - d.min_height_m * d.blocks_per_meter;
+            crate::land_cover::unmapped_water::town_floor(sea_y, d.blocks_per_meter)
+        });
         let terrain = elevation_data
             .as_mut()
             .map(|d| (d.heights.as_mut_slice(), d.blocks_per_meter));
@@ -1164,6 +1397,36 @@ impl Ground {
             xzbbox,
             scale,
             channels,
+            region_halo,
+            &crate::land_cover::unmapped_water::Sun { latitude, floor },
+        );
+    }
+
+    /// The unmapped water checker, a no-op unless `MW_WATER_REPORT` is set.
+    pub fn report_water(
+        &self,
+        elements: &[ProcessedElement],
+        xzbbox: &XZBBox,
+        scale: f64,
+        channel_width_cap: Option<i32>,
+    ) {
+        let Some(lc) = self.land_cover.as_ref() else {
+            return;
+        };
+        crate::land_cover::unmapped_water::report_water(
+            lc,
+            self.elevation_data
+                .as_ref()
+                .map(|d| (d.heights.as_slice(), d.blocks_per_meter)),
+            self.world_dims(),
+            elements,
+            xzbbox,
+            scale,
+            crate::element_processing::waterways::ChannelShape {
+                scale,
+                width_cap: channel_width_cap,
+                roads_at_grade: None,
+            },
         );
     }
 
@@ -1191,6 +1454,7 @@ impl Ground {
             elements,
             xzbbox,
             &|kind, id| crate::landmarks::builds(args, kind, id),
+            args.one_world_run.as_ref().map(|r| r.halo_blocks(xzbbox)),
         );
     }
 
@@ -1201,6 +1465,7 @@ impl Ground {
         xzbbox: &XZBBox,
         scale: f64,
         channel_width_cap: Option<i32>,
+        regional: bool,
     ) {
         let (world_width, world_height) = self.world_dims();
         let Ground {
@@ -1229,7 +1494,44 @@ impl Ground {
             xzbbox,
             scale,
             channels,
+            regional,
         );
+    }
+
+    /// Gathers the falls, weirs and dams the heights smear (`--regional-style on`).
+    pub fn gather_falls(&mut self, elements: &[ProcessedElement], xzbbox: &XZBBox, args: &Args) {
+        if args.regional_style != crate::regional_style::RegionalStyle::On {
+            return;
+        }
+        let dims = self.world_dims();
+        let (Some(lc), Some(data)) = (self.land_cover.as_mut(), self.elevation_data.as_mut())
+        else {
+            return;
+        };
+        let channels = crate::element_processing::waterways::ChannelShape {
+            scale: args.scale,
+            width_cap: args.water.water_detail.channel_width_cap(args.scale),
+            roads_at_grade: self.roads_at_grade.as_ref(),
+        };
+        let has_model = |kind, id| crate::landmarks::builds(args, kind, id);
+        self.falls = crate::falls::gather(
+            lc,
+            &mut data.heights,
+            dims,
+            elements,
+            xzbbox,
+            channels,
+            &has_model,
+        )
+        .map(Arc::new);
+        if self.falls.is_some() {
+            // A pool at the foot of a fall ends in a step of its own.
+            self.square_water_steps(elements, xzbbox);
+        }
+    }
+
+    pub fn falls(&self) -> Option<&Arc<crate::falls::Falls>> {
+        self.falls.as_ref()
     }
 
     /// Last land cover pass, once the OSM and bridge repairs have moved the water: returns
@@ -1264,7 +1566,28 @@ impl Ground {
         }
     }
 
+    /// Lays the one-block steps of a water's surface along the chunks' borders.
+    pub fn square_water_steps(&mut self, elements: &[ProcessedElement], xzbbox: &XZBBox) {
+        if let (Some(lc), Some(data)) = (self.land_cover.as_ref(), self.elevation_data.as_mut()) {
+            if (lc.width, lc.height) == (data.world_width, data.world_height)
+                && data.heights.len() == lc.height
+                && data.heights.iter().all(|r| r.len() == lc.width)
+            {
+                land_cover::calm_steps::square_steps(lc, &mut data.heights, elements, xzbbox);
+            }
+        }
+    }
+
     /// Reclassify cells under bridges to the surrounding class, sinking new water.
+    /// One level across every wide river, once its shore stands (`--regional-style on`).
+    pub fn level_rivers(&mut self) {
+        if let (Some(lc), Some(data)) = (self.land_cover.as_ref(), self.elevation_data.as_mut()) {
+            if (lc.width, lc.height) == (data.world_width, data.world_height) {
+                land_cover::streams::level_rivers(lc, &mut data.heights);
+            }
+        }
+    }
+
     pub fn apply_bridge_land_cover_repair(
         &mut self,
         elements: &[ProcessedElement],
@@ -1289,11 +1612,20 @@ impl Ground {
             xzbbox,
             scale,
         );
+        crate::land_cover::bridge_passage::apply_bridge_water_passage(
+            lc,
+            &mut data.heights,
+            world_width,
+            world_height,
+            elements,
+            xzbbox,
+            scale,
+        );
     }
 
-    /// Local block bbox (min_x, min_z, max_x, max_z) covering all LC_WATER cells,
+    /// Local block bbox (min_x, min_z, max_x, max_z) covering all land-cover and mapped water,
     /// derived from the land-cover grid; None if no land cover or no water.
-    pub fn lc_water_block_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+    pub fn water_block_bounds(&self) -> Option<(i32, i32, i32, i32)> {
         let (lc, data) = match (&self.land_cover, &self.elevation_data) {
             (Some(lc), Some(data)) => (lc, data),
             _ => return None,
@@ -1302,7 +1634,7 @@ impl Ground {
         let mut any = false;
         for (z, row) in lc.grid.iter().enumerate() {
             for (x, &c) in row.iter().enumerate() {
-                if c == land_cover::LC_WATER {
+                if c == land_cover::LC_WATER || lc.inland_water.mapped(x, z) {
                     gx0 = gx0.min(x);
                     gx1 = gx1.max(x);
                     gz0 = gz0.min(z);
@@ -1342,6 +1674,11 @@ impl Ground {
     fn lc_cell(&self, coord: XZPoint) -> Option<(&land_cover::LandCoverData, usize, usize)> {
         let lc = self.land_cover.as_ref()?;
         let (world_w, world_h) = self.world_dims();
+        // A cell a block: the ratios below lead back to the same column.
+        if (lc.width, lc.height) == (world_w, world_h) {
+            let at = |v: i32, n: usize| v.clamp(0, n as i32 - 1) as usize;
+            return Some((lc, at(coord.x, world_w), at(coord.z, world_h)));
+        }
         let x_ratio = (coord.x as f64 / (world_w - 1).max(1) as f64).clamp(0.0, 1.0);
         let z_ratio = (coord.z as f64 / (world_h - 1).max(1) as f64).clamp(0.0, 1.0);
         let x = ((x_ratio * (lc.width - 1) as f64).round() as usize).min(lc.width - 1);
@@ -1378,6 +1715,20 @@ impl Ground {
     pub fn inland_water_mapped(&self, coord: XZPoint) -> bool {
         self.lc_cell(coord)
             .is_some_and(|(lc, x, z)| lc.inland_water.get(x, z))
+    }
+
+    /// `inland_water_mapped` for water beds and their biome: the same in every job.
+    #[inline]
+    pub fn inland_water_near(&self, coord: XZPoint) -> bool {
+        self.lc_cell(coord)
+            .is_some_and(|(lc, x, z)| lc.inland_water.near(x, z))
+    }
+
+    /// Whether OSM itself maps water at this cell, bays and docks included.
+    #[inline]
+    pub fn water_mapped(&self, coord: XZPoint) -> bool {
+        self.lc_cell(coord)
+            .is_some_and(|(lc, x, z)| lc.inland_water.mapped(x, z))
     }
 
     /// Highest Y of the sea surface, `None` without terrain; water above it is inland.
@@ -1432,20 +1783,20 @@ impl Ground {
         }
 
         const STEP: i32 = 4;
-        let east = self.level(XZPoint::new(coord.x + STEP, coord.z));
-        let west = self.level(XZPoint::new(coord.x - STEP, coord.z));
-        let north = self.level(XZPoint::new(coord.x, coord.z - STEP));
-        let south = self.level(XZPoint::new(coord.x, coord.z + STEP));
+        let east = self.land_level(XZPoint::new(coord.x + STEP, coord.z));
+        let west = self.land_level(XZPoint::new(coord.x - STEP, coord.z));
+        let north = self.land_level(XZPoint::new(coord.x, coord.z - STEP));
+        let south = self.land_level(XZPoint::new(coord.x, coord.z + STEP));
 
         let max_val = east.max(west).max(north).max(south);
         let min_val = east.min(west).min(north).min(south);
         // Saturate: pathological CLI input (e.g. very negative ground_level)
         // can push max - min past i32::MAX.
         let raw = max_val.saturating_sub(min_val);
-        let correction = match &self.elevation_data {
-            Some(d) => d.slope_correction * d.soft_top_stretch(min_val.saturating_add(raw / 2)),
-            None => 1.0,
-        };
+        if raw == 0 {
+            return 0;
+        }
+        let correction = self.slope_units(coord, min_val.saturating_add(raw / 2));
         (raw as f64 * correction).round() as i32
     }
 
@@ -1460,15 +1811,16 @@ impl Ground {
 
         const STEP: i32 = 4;
         let samples = [
-            self.level_exact(XZPoint::new(coord.x + STEP, coord.z)),
-            self.level_exact(XZPoint::new(coord.x - STEP, coord.z)),
-            self.level_exact(XZPoint::new(coord.x, coord.z - STEP)),
-            self.level_exact(XZPoint::new(coord.x, coord.z + STEP)),
+            self.land_level_exact(XZPoint::new(coord.x + STEP, coord.z)),
+            self.land_level_exact(XZPoint::new(coord.x - STEP, coord.z)),
+            self.land_level_exact(XZPoint::new(coord.x, coord.z - STEP)),
+            self.land_level_exact(XZPoint::new(coord.x, coord.z + STEP)),
         ];
         let max_val = samples.iter().copied().fold(f64::MIN, f64::max);
         let min_val = samples.iter().copied().fold(f64::MAX, f64::min);
         let raw = max_val - min_val;
-        let slope = (raw * self.slope_units(((min_val + max_val) * 0.5).round() as i32)).max(0.0);
+        let slope =
+            (raw * self.slope_units(coord, ((min_val + max_val) * 0.5).round() as i32)).max(0.0);
         (slope, (samples[0] - samples[1], samples[3] - samples[2]))
     }
 
@@ -1492,23 +1844,21 @@ impl Ground {
             (-DIAGONAL, DIAGONAL),
             (-DIAGONAL, -DIAGONAL),
         ];
-        let center = self.level_exact(coord);
+        let center = self.land_level_exact(coord);
         let mean = ring
             .iter()
-            .map(|&(dx, dz)| self.level_exact(XZPoint::new(coord.x + dx, coord.z + dz)))
+            .map(|&(dx, dz)| self.land_level_exact(XZPoint::new(coord.x + dx, coord.z + dz)))
             .sum::<f64>()
             / ring.len() as f64;
         // Slope units count the rise over four blocks, the ring sits twice as far.
-        (mean - center) * 0.5 * self.slope_units(center.round() as i32)
+        (mean - center) * 0.5 * self.slope_units(coord, center.round() as i32)
     }
 
     /// Converts a block-space height difference into the `8 * tan(incline)`
     /// units the slope thresholds are written in.
-    fn slope_units(&self, y: i32) -> f64 {
-        match &self.elevation_data {
-            Some(d) => d.slope_correction * d.soft_top_stretch(y),
-            None => 1.0,
-        }
+    fn slope_units(&self, coord: XZPoint, y: i32) -> f64 {
+        let stretch = |d: &ElevationData| d.soft_top_stretch(y);
+        self.slope_correction(coord) * self.elevation_data.as_ref().map_or(1.0, stretch)
     }
 
     pub fn elevation_affine(&self) -> Option<ElevationAffine> {
@@ -1518,11 +1868,17 @@ impl Ground {
         self.elevation_data.as_ref().map(|d| d.affine())
     }
 
-    /// Turns a height step in blocks over a run in blocks into the real incline.
-    pub(crate) fn slope_correction(&self) -> f64 {
-        self.elevation_data
-            .as_ref()
-            .map_or(1.0, |d| d.slope_correction)
+    /// Turns a height step in blocks over a run in blocks into the real incline at a place. The
+    /// one of the elevation data takes a block for as wide everywhere, which reads the hills of
+    /// the tropics much too steep on the Mercator map; the regional style knows how wide it is.
+    pub(crate) fn slope_correction(&self, coord: XZPoint) -> f64 {
+        match (&self.elevation_data, self.nature()) {
+            (None, _) => 1.0,
+            (Some(d), Some(map)) if d.blocks_per_meter > 0.0 => {
+                1.0 / (map.block_metres(coord) * d.blocks_per_meter)
+            }
+            (Some(d), _) => d.slope_correction,
+        }
     }
 
     /// Vertical blocks per real-world metre, 1.0 without elevation (or with zero
@@ -1544,10 +1900,35 @@ impl Ground {
 
         let data: &ElevationData = self.elevation_data.as_ref().unwrap();
         if let Some(h) = data.beyond(coord.x, coord.z) {
-            return f64::from(h).round() as i32;
+            return data.to_block(f64::from(h));
         }
         let (x_ratio, z_ratio) = self.get_data_coordinates(coord, data);
         self.interpolate_height(x_ratio, z_ratio, data)
+    }
+
+    /// Raises (or with a negative amount, lowers) the ground of the given columns of the area.
+    /// Columns that share one cell of the height grid move it once, by their mean.
+    pub(crate) fn shift_columns(&mut self, moves: &[((i32, i32), f64)]) {
+        let Some(data) = self.elevation_data.as_mut() else {
+            return;
+        };
+        let cell = |v: i32, world: usize, cells: usize| {
+            (v >= 0 && (v as usize) < world).then(|| v as usize * (cells - 1) / (world - 1).max(1))
+        };
+        let mut by_cell: std::collections::BTreeMap<(usize, usize), (f64, u32)> =
+            Default::default();
+        for &((x, z), by) in moves {
+            let i = cell(x, data.world_width, data.width);
+            let j = cell(z, data.world_height, data.height);
+            if let (Some(i), Some(j)) = (i, j) {
+                let sum = by_cell.entry((j, i)).or_default();
+                sum.0 += by;
+                sum.1 += 1;
+            }
+        }
+        for ((j, i), (by, n)) in by_cell {
+            data.heights[j][i] += (by / f64::from(n)) as f32;
+        }
     }
 
     /// `level` before rounding to a whole block.
@@ -1556,12 +1937,203 @@ impl Ground {
         match &self.elevation_data {
             Some(data) if self.elevation_enabled => {
                 if let Some(h) = data.beyond(coord.x, coord.z) {
-                    return f64::from(h);
+                    return data.to_frame(f64::from(h));
                 }
                 let (x_ratio, z_ratio) = self.get_data_coordinates(coord, data);
-                Self::interpolate_height_exact(x_ratio, z_ratio, data)
+                data.to_frame(Self::interpolate_height_exact(x_ratio, z_ratio, data))
             }
             _ => f64::from(self.ground_level),
+        }
+    }
+
+    /// How many blocks the bank of a built water was raised here, or its water lowered.
+    #[inline(always)]
+    fn raised(&self, coord: XZPoint) -> f32 {
+        let Some(data) = self
+            .elevation_data
+            .as_ref()
+            .filter(|d| !d.raised.is_empty())
+        else {
+            return 0.0;
+        };
+        let inside = coord.x >= 0 && coord.z >= 0 && (coord.x as usize) < data.width;
+        let at = || coord.z as usize * data.width + coord.x as usize;
+        if inside {
+            data.raised.get(at()).copied().unwrap_or(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether the ground was raised here for the bank of a built water: land, however soft the
+    /// shore of the land cover is.
+    pub(crate) fn is_built_bank(&self, coord: XZPoint) -> bool {
+        self.raised(coord) > 0.0
+    }
+
+    /// `level` and `level_exact` without the raised banks: how steep the land is does not
+    /// change with a wall at the water.
+    #[inline(always)]
+    fn land_level(&self, coord: XZPoint) -> i32 {
+        if self.raised(coord) != 0.0 {
+            self.land_level_exact(coord).round() as i32
+        } else {
+            self.level(coord)
+        }
+    }
+
+    #[inline(always)]
+    fn land_level_exact(&self, coord: XZPoint) -> f64 {
+        self.level_exact(coord) - f64::from(self.raised(coord))
+    }
+
+    /// The elevation grid's size where a cell of it is a block.
+    pub(crate) fn height_grid(&self) -> Option<(usize, usize)> {
+        let d = self
+            .elevation_data
+            .as_ref()
+            .filter(|_| self.elevation_enabled)?;
+        ((d.width, d.height) == (d.world_width, d.world_height)).then_some((d.width, d.height))
+    }
+
+    /// Makes water of the cells (x, z, level), a cell a block.
+    pub(crate) fn flood(&mut self, cells: impl Iterator<Item = (i32, i32, i32)>) {
+        let Some((width, height)) = self.height_grid() else {
+            return;
+        };
+        let shift = self
+            .elevation_data
+            .as_ref()
+            .map_or(0.0, |d| d.to_frame(0.0));
+        let (Some(lc), Some(data)) = (self.land_cover.as_mut(), self.elevation_data.as_mut())
+        else {
+            return;
+        };
+        if (lc.width, lc.height) != (width, height) {
+            return;
+        }
+        for (x, z, level) in cells {
+            if x >= 0 && z >= 0 && (x as usize) < width && (z as usize) < height {
+                lc.grid[z as usize][x as usize] = land_cover::LC_WATER;
+                data.heights[z as usize][x as usize] = (f64::from(level) - shift) as f32;
+            }
+        }
+        lc.water_distance = land_cover::compute_water_distance(&lc.grid, width, height);
+        lc.invalidate_water_blend_grid();
+    }
+
+    fn is_laid(&self, coord: XZPoint) -> bool {
+        let Some(data) = self.elevation_data.as_ref().filter(|d| !d.laid.is_empty()) else {
+            return false;
+        };
+        let inside = coord.x >= 0 && coord.z >= 0 && (coord.x as usize) < data.width;
+        let i = || coord.z as usize * data.width + coord.x as usize;
+        inside
+            && data
+                .laid
+                .get(i() / 64)
+                .is_some_and(|w| w >> (i() % 64) & 1 != 0)
+    }
+
+    /// `flood` for the water of a lined bed, whose levels hold as they are.
+    pub(crate) fn lay(&mut self, cells: impl Iterator<Item = (i32, i32, i32)>) {
+        let Some((width, height)) = self.height_grid() else {
+            return;
+        };
+        let mut laid = vec![0u64; (width * height).div_ceil(64)];
+        let cells = cells.inspect(|&(x, z, _)| {
+            if x >= 0 && z >= 0 && (x as usize) < width && (z as usize) < height {
+                let i = z as usize * width + x as usize;
+                laid[i / 64] |= 1 << (i % 64);
+            }
+        });
+        self.flood(cells);
+        if let Some(data) = self.elevation_data.as_mut() {
+            data.laid = laid;
+        }
+    }
+
+    /// Makes land of the cells (x, z) at the foot of a built bank, a cell a block.
+    pub(crate) fn dry(&mut self, cells: impl Iterator<Item = (i32, i32)>) {
+        let Some((width, height)) = self.height_grid() else {
+            return;
+        };
+        let (Some(lc), Some(data)) = (self.land_cover.as_mut(), self.elevation_data.as_mut())
+        else {
+            return;
+        };
+        if (lc.width, lc.height) != (width, height) {
+            return;
+        }
+        if data.raised.is_empty() {
+            data.raised = vec![0.0; width * height];
+        }
+        for (x, z) in cells {
+            if x >= 0 && z >= 0 && (x as usize) < width && (z as usize) < height {
+                lc.grid[z as usize][x as usize] = land_cover::LC_GRASSLAND;
+                // A bank, whatever the map has there.
+                data.raised[z as usize * width + x as usize] = 1e-6;
+            }
+        }
+        lc.water_distance = land_cover::compute_water_distance(&lc.grid, width, height);
+        lc.invalidate_water_blend_grid();
+    }
+
+    /// Raises the land to `levels`, a cell a block, where it is lower, and lowers what is `water`
+    /// to them where it is higher; NaN leaves either. What is raised is land, whatever the land
+    /// cover has there.
+    /// The land that is `even` comes down to them too, by less than a block.
+    pub(crate) fn reshape(
+        &mut self,
+        levels: &[f32],
+        water: impl Fn(usize) -> bool,
+        even: impl Fn(usize) -> bool,
+    ) {
+        let Some((width, height)) = self.height_grid() else {
+            return;
+        };
+        let mut raised = vec![0.0f32; width * height];
+        let mut evened: Vec<(usize, f32)> = Vec::new();
+        for (i, &level) in levels.iter().enumerate().filter(|l| l.1.is_finite()) {
+            let at = XZPoint::new((i % width) as i32, (i / width) as i32);
+            let up = f64::from(level) - self.level_exact(at);
+            raised[i] = if water(i) {
+                if up <= -0.5 {
+                    up as f32
+                } else {
+                    0.0
+                }
+            } else {
+                // Bumps of the heights beside the wall go: its crown is even.
+                if even(i) && (-1.0..0.0).contains(&up) {
+                    evened.push((i, up as f32));
+                }
+                // Land that is high enough already is a built bank all the same.
+                up.max(1e-6) as f32
+            };
+        }
+        let data = self.elevation_data.as_mut().expect("has a height grid");
+        for (i, &up) in raised.iter().enumerate().filter(|r| *r.1 != 0.0) {
+            data.heights[i / width][i % width] += up;
+            if let Some(lc) = self.land_cover.as_mut().filter(|_| up > 0.0) {
+                if let Some(c) = lc
+                    .grid
+                    .get_mut(i / width)
+                    .and_then(|r| r.get_mut(i % width))
+                {
+                    // No sand on a bank with a wall; what a town paves, its quay does.
+                    if matches!(*c, land_cover::LC_WATER | land_cover::LC_BEACH) {
+                        *c = land_cover::LC_GRASSLAND;
+                    }
+                }
+            }
+        }
+        for (i, down) in evened {
+            data.heights[i / width][i % width] += down;
+        }
+        data.raised = raised;
+        if let Some(lc) = self.land_cover.as_mut() {
+            lc.invalidate_water_blend_grid();
         }
     }
 
@@ -1573,6 +2145,18 @@ impl Ground {
     pub fn water_level(&self, coord: XZPoint) -> i32 {
         let center = self.level(coord);
         if !self.elevation_enabled {
+            return center;
+        }
+        // A lined bed's steps are where they belong too.
+        if self.is_laid(coord) {
+            return center;
+        }
+        // A gathered fall has its brink where it belongs.
+        if self
+            .falls
+            .as_ref()
+            .is_some_and(|f| f.brinks.contains(coord.x, coord.z))
+        {
             return center;
         }
         // Check if terrain is steep here; if flat, no snapping needed
@@ -1645,7 +2229,7 @@ impl Ground {
     /// Bilinearly interpolates height value from the elevation grid
     #[inline(always)]
     fn interpolate_height(&self, x_ratio: f64, z_ratio: f64, data: &ElevationData) -> i32 {
-        Self::interpolate_height_exact(x_ratio, z_ratio, data).round() as i32
+        data.to_block(Self::interpolate_height_exact(x_ratio, z_ratio, data))
     }
 
     #[inline(always)]
@@ -1691,6 +2275,7 @@ impl Ground {
             data.world_width = world_width;
             data.world_height = world_height;
             data.halo = None;
+            self.falls = None;
         }
     }
 
@@ -1923,6 +2508,30 @@ pub fn generate_ground_data(
     })
 }
 
+/// The ground of a wider area round a run's own, for what the run reads past its margin. Leaves
+/// alone what `generate_ground_data` settles for the world from the run's own.
+pub fn ground_around(args: &Args, bbox: &LLBBox) -> Ground {
+    let mut frame = GroundFrame::from_args(args, bbox);
+    frame.carve_depth = args.water.carve_depth(args.scale);
+    let (height, taller) = height_choice(args);
+    crate::world_editor::common::keeping_terrain_top(|| {
+        Ground::new_enabled(
+            bbox,
+            args.scale,
+            args.height_multiplier,
+            args.ground_level,
+            height,
+            taller,
+            args.aws_only_elevation,
+            false,
+            args.canopy_height,
+            args.body,
+            &frame,
+            &crate::elevation::PeakSource::none(),
+        )
+    })
+}
+
 /// Laser data on the grid the canopy map is sampled on, so the two line up. None
 /// unless the run asks for a laser feature it can have and a source covers the area.
 fn fetch_survey(args: &Args, bbox: &LLBBox) -> Option<crate::survey::SurveyData> {
@@ -1993,7 +2602,20 @@ fn generate_ground_layers(
         // the out-of-bbox filler chunks both key off that base, so pin them to it now.
         let floor = area_floor_for(&ground, args);
         crate::world_editor::set_base_chunk_y(plain_level(&ground, args, floor));
-        crate::world_editor::set_terrain_floor_y(floor);
+        // A One World with the tall floor keeps one bedrock plane for the whole world, at the
+        // dimension floor: a floor from this piece's own lowest point would step against its
+        // neighbours' and leave void under the seam.
+        crate::world_editor::set_terrain_floor_y(
+            if args.one_world_run.is_some()
+                && (args.disable_height_limit
+                    || args.cell_run.is_some()
+                    || args.storey_run.is_some())
+            {
+                crate::world_editor::min_y()
+            } else {
+                floor
+            },
+        );
         // A grass plane around a lunar crater would be the most visible thing in it.
         crate::world_editor::set_base_chunk_block(filler_block_for(args.body));
         if args.debug {
@@ -2002,6 +2624,13 @@ fn generate_ground_layers(
             ground.save_canopy_debug_image("canopy_debug");
         }
         return ground;
+    }
+    // The Infinite City has no real place to look up.
+    if args.infinite_city {
+        crate::world_editor::set_base_chunk_y(args.ground_level);
+        crate::world_editor::set_terrain_floor_y(args.ground_level);
+        crate::world_editor::set_base_chunk_block(filler_block_for(args.body));
+        return Ground::new_flat(args.ground_level);
     }
     println!("{} Fetching land cover...", "[3/7]".bold());
     let mut ground = Ground::new_flat_with_land_cover(
@@ -2362,6 +2991,98 @@ pub fn settle_build_height(
     Ok(())
 }
 
+/// River lines, banks and coastlines past an area.
+pub type RiversAround = (
+    Vec<Vec<(i32, i32)>>,
+    crate::land_cover::river_water::Banks,
+    Vec<Vec<(i32, i32)>>,
+);
+
+/// The rivers' lines, the banks and the coastlines around a job, in world blocks, read `READ_PAST_M` past it. `--prewarm` calls it too, to cache what an offline run will read.
+pub fn rivers_around(args: &Args, bbox: &LLBBox) -> Option<RiversAround> {
+    use crate::coordinate_system::geographic::LLPoint;
+    use crate::land_cover::river_water::{Banks, REACH_M, READ_PAST_M};
+    if args.water.water_bed != crate::water_depth::WaterBed::Vanilla
+        || args.no_tile_archive
+        || args.osm_tiles_url.is_empty()
+        || args.file.is_some()
+        // It would read ESA WorldCover at the made-up coordinates.
+        || crate::mini_earth::on()
+        || args.rotation != 0.0
+    {
+        return None;
+    }
+    let past = READ_PAST_M;
+    let lat = past / 111_320.0;
+    let lng = lat / bbox.min().lat().to_radians().cos().max(0.1);
+    let read = || -> Result<_, String> {
+        let wide = LLBBox::new(
+            bbox.min().lat() - lat,
+            bbox.min().lng() - lng,
+            bbox.max().lat() + lat,
+            bbox.max().lng() + lng,
+        )?;
+        let data = crate::osm_tiles::fetch_rivers_from_tiles(wide, &args.osm_tiles_url, args.scale)
+            .map_err(|e| e.to_string())?;
+        let projection = crate::projection::ProjectionSpec::from_args(args);
+        let (to_world, xzbbox) = projection.transformer(bbox)?;
+        let block = |(lat, lng): (f64, f64)| {
+            let at = to_world.transform_point(LLPoint::new(lat, lng).ok()?);
+            Some((at.x, at.z))
+        };
+        let lines = |key, value| -> Vec<Vec<(i32, i32)>> {
+            data.way_lines(key, value)
+                .into_iter()
+                .map(|line| line.into_iter().filter_map(block).collect())
+                .collect()
+        };
+        let pad = (past * args.scale).ceil() as i32;
+        let mut banks = Banks::new(
+            (xzbbox.min_x() - pad, xzbbox.min_z() - pad),
+            (xzbbox.max_x() + pad, xzbbox.max_z() + pad),
+            REACH_M * args.scale,
+        );
+        // The banks' lattice in degrees.
+        let (xs, zs) = banks.centres();
+        let (lats, lngs): (Vec<f64>, Vec<f64>) = match projection.kind {
+            crate::projection::ProjectionKind::WebMercator => {
+                let m = projection.mercator(bbox);
+                (
+                    zs.iter().map(|&z| m.lat_for_z(f64::from(z))).collect(),
+                    xs.iter().map(|&x| m.lon_for_x(f64::from(x))).collect(),
+                )
+            }
+            // Rows and columns run even in degrees.
+            crate::projection::ProjectionKind::Local => {
+                let (a, b) = (
+                    block((bbox.max().lat(), bbox.min().lng())).ok_or("corner")?,
+                    block((bbox.min().lat(), bbox.max().lng())).ok_or("corner")?,
+                );
+                let along = |v: i32, from: i32, to: i32, d0: f64, d1: f64| {
+                    d0 + (d1 - d0) * f64::from(v - from) / f64::from((to - from).max(1))
+                };
+                (
+                    zs.iter()
+                        .map(|&z| along(z, a.1, b.1, bbox.max().lat(), bbox.min().lat()))
+                        .collect(),
+                    xs.iter()
+                        .map(|&x| along(x, a.0, b.0, bbox.min().lng(), bbox.max().lng()))
+                        .collect(),
+                )
+            }
+        };
+        banks.land = crate::land_cover::raw_land(&lats, &lngs).ok_or("no land cover")?;
+        let coast = lines("natural", "coastline");
+        for line in &coast {
+            banks.draw_coast(line);
+        }
+        Ok((lines("waterway", "river"), banks, coast))
+    };
+    read()
+        .inspect_err(|e| eprintln!("Warning: rivers past this area not read: {e}"))
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2418,8 +3139,11 @@ mod tests {
                 ground_level: 0,
                 soft_top: None,
                 extended_ceiling: false,
+                raised: Vec::new(),
+                laid: Vec::new(),
                 raised_for: None,
                 halo: None,
+                storey: None,
             }),
             land_cover: None,
             canopy: None,
@@ -2428,6 +3152,7 @@ mod tests {
             world_height: h,
             rotation_mask: None,
             snow_threshold_y: i32::MAX,
+            snow_relief: None,
             alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
             climate: crate::climate::Climate::Temperate,
             climate_field: None,
@@ -2438,6 +3163,9 @@ mod tests {
             origin: (0, 0),
             anchor: None,
             roads_at_grade: None,
+            nature: Default::default(),
+            water_biomes: Default::default(),
+            falls: None,
         }
     }
 
@@ -2570,7 +3298,7 @@ mod tests {
 
     #[test]
     fn snow_line_follows_latitude() {
-        assert!((latitude_snow_line(0.0) - 4500.0).abs() < 1.0);
+        assert!((latitude_snow_line(0.0) - 5500.0).abs() < 1.0);
         assert!((latitude_snow_line(25.0) - 5700.0).abs() < 1.0);
         assert!((latitude_snow_line(46.0) - 3000.0).abs() < 1.0);
         assert!(latitude_snow_line(90.0).abs() < 1.0);
@@ -2615,6 +3343,37 @@ mod tests {
     }
 
     #[test]
+    fn two_job_anchors_read_the_same_snow_line_at_a_block() {
+        use crate::terrain_surface::SnowRelief;
+        // Two jobs: other anchor cells (other scalar thresholds), other lattice extents.
+        let job = |scalar: i32, i0: i32, w: usize| {
+            let mut g = ground_with(vec![vec![0.0; 2]; 2]);
+            g.snow_threshold_y = scalar;
+            g.snow_relief = Some(Arc::new(SnowRelief::for_test(i0, 0, w, 4)));
+            g
+        };
+        let (a, b) = (job(111, 0, 40), job(222, 10, 40));
+        let mut seen = std::collections::BTreeSet::new();
+        for x in (1500..4000).step_by(97) {
+            assert_eq!(
+                a.snow_threshold_at(x, 300),
+                b.snow_threshold_at(x, 300),
+                "x {x}"
+            );
+            assert_eq!(a.alpine_band_at(x, 300), b.alpine_band_at(x, 300));
+            seen.insert(a.snow_threshold_at(x, 300));
+        }
+        assert!(
+            seen.len() > 5,
+            "the line follows the position, not one value: {seen:?}"
+        );
+        // Without a lattice the job's own value stands.
+        let mut c = ground_with(vec![vec![0.0; 2]; 2]);
+        c.snow_threshold_y = 111;
+        assert_eq!(c.snow_threshold_at(2000, 300), 111);
+    }
+
+    #[test]
     fn snow_threshold_inverts_the_scale() {
         let ed = |min_m: f64, bpm: f64| ElevationData {
             heights: vec![vec![0.0; 2]; 2],
@@ -2628,8 +3387,11 @@ mod tests {
             ground_level: 0,
             soft_top: None,
             extended_ceiling: false,
+            raised: Vec::new(),
+            laid: Vec::new(),
             raised_for: None,
             halo: None,
+            storey: None,
         };
         // A 3000 m snow line at 0.1 block/m from min 0 m, ground 64 => Y 364.
         assert_eq!(snow_threshold_for(&ed(0.0, 0.1), 3000.0, 64), 364);
@@ -2962,6 +3724,26 @@ pub(crate) mod test_support {
     }
 
     /// Flat ground at `level`, its land cover water where `water` says and grassland elsewhere.
+    /// A sea at level 0 with a river the map knows as inland water.
+    pub(crate) fn ground_with_sea_and_river(
+        width: usize,
+        height: usize,
+        water: impl Fn(usize, usize) -> bool,
+        river: impl Fn(usize, usize) -> bool,
+    ) -> Ground {
+        let mut ground = ground_with_water(width, height, 0.0, water);
+        let lc = ground.land_cover.as_mut().expect("has land cover");
+        let mut inland = land_cover::InlandWater::new(width, height);
+        for z in 0..height {
+            for x in (0..width).filter(|&x| river(x, z)) {
+                inland.set(x, z);
+            }
+        }
+        inland.set_near(inland.clone());
+        lc.inland_water = inland;
+        ground
+    }
+
     pub(crate) fn ground_with_water(
         width: usize,
         height: usize,
@@ -3027,8 +3809,11 @@ pub(crate) mod test_support {
                 ground_level: 0,
                 soft_top: None,
                 extended_ceiling: false,
+                raised: Vec::new(),
+                laid: Vec::new(),
                 raised_for: None,
                 halo: None,
+                storey: None,
             }),
             land_cover: Some(land_cover),
             canopy: None,
@@ -3037,6 +3822,7 @@ pub(crate) mod test_support {
             world_height,
             rotation_mask: None,
             snow_threshold_y: i32::MAX,
+            snow_relief: None,
             alpine_band_m: crate::ground_decoration::ALPINE_BAND_METRES,
             climate: crate::climate::Climate::Temperate,
             climate_field: None,
@@ -3047,7 +3833,86 @@ pub(crate) mod test_support {
             origin: (0, 0),
             anchor: None,
             roads_at_grade: None,
+            nature: Default::default(),
+            water_biomes: Default::default(),
+            falls: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod storey_tests {
+    use super::*;
+    use crate::coordinate_system::cartesian::XZPoint;
+    use crate::elevation::StoreyGrid;
+
+    /// One grid of heights (storey 0 frame) read in a storey.
+    fn in_storey(shift: i32, heights: Vec<Vec<f32>>) -> Ground {
+        let mut g = Ground::new_elevation_test(heights.clone(), heights[0].len(), heights.len());
+        g.elevation_data.as_mut().unwrap().storey = Some(StoreyGrid {
+            shift,
+            clamp: (-57, 330),
+            homes: None,
+        });
+        g
+    }
+
+    #[test]
+    fn a_storey_reads_the_same_grid_shifted_and_clamped() {
+        // 255.5 is a half, 700 and -300 lie out of any range
+        let row = vec![255.5f32, 236.5, 300.0, 700.0, -300.0, 12.5];
+        let grids = |shift| in_storey(shift, vec![row.clone(), row.clone()]);
+        let at = |g: &Ground, x: i32| g.level(XZPoint::new(x, 0));
+        let (g0, g1, g2) = (grids(0), grids(236), grids(472));
+        // the same value rounds the same in every storey: one shift apart exactly
+        for x in [0, 1, 2] {
+            assert_eq!(at(&g0, x) - at(&g1, x), 236, "x {x}");
+        }
+        assert_eq!((at(&g0, 0), at(&g1, 0)), (256, 20));
+        assert_eq!(
+            (at(&g0, 5), at(&g1, 5)),
+            (13, -57),
+            "12.5 - 236 is under the range"
+        );
+        assert_eq!(
+            at(&g0, 3),
+            330,
+            "above: clamped past the ceiling, stone to 319"
+        );
+        assert_eq!(at(&g1, 3), 330, "700 - 236 is still above");
+        assert_eq!(at(&g2, 2), -57, "300 - 472 = -172 is a cloud");
+        assert_eq!(at(&g0, 4), -57, "far below is the cloud");
+        // the unclamped height stays exact for slopes
+        assert_eq!(g1.level_exact(XZPoint::new(3, 0)), 464.0);
+    }
+
+    #[test]
+    fn chunk_homes_are_the_grid_at_each_chunk_centre() {
+        // 40 x 24 cells whose cell (0, 0) is block (-20, 5): chunk centres are 16 cx + 8
+        let mut g = in_storey(0, vec![vec![0.0; 40]; 24]);
+        let data = g.elevation_data.as_mut().unwrap();
+        for (z, row) in data.heights.iter_mut().enumerate() {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = (x * 100 + z) as f32;
+            }
+        }
+        data.sample_homes((-20, 5));
+        let h = g
+            .elevation_data
+            .as_ref()
+            .unwrap()
+            .storey
+            .as_ref()
+            .unwrap()
+            .homes
+            .clone()
+            .unwrap();
+        // x -20..=19: centres -8 (cx -1) and 8 (cx 0); z 5..=28: centres 8 (cz 0) and 24 (cz 1)
+        assert_eq!((h.cx0, h.cz0, h.w, h.h), (-1, 0, 2, 2));
+        assert_eq!(
+            h.y,
+            vec![1200.0 + 3.0, 2800.0 + 3.0, 1200.0 + 19.0, 2800.0 + 19.0]
+        );
     }
 }
 
@@ -3064,6 +3929,7 @@ mod frame_tests {
             affine: AffinePolicy::Fit,
             carve_depth: Default::default(),
             anchor: None,
+            storey: None,
         }
     }
 
@@ -3178,13 +4044,15 @@ mod frame_tests {
             area_id: 4,
             piece: None,
             unit,
+            own: None,
         };
         let own = XZBBox::rect_from_min_max(-32, -32, 543, 543).unwrap();
         let bbox = llbbox_for_rect(&proj, &own).unwrap();
-        let job = XZBBox::rect_from_min_max(-1024, -1024, 1023, 1023).unwrap();
+        // The world cell of 8192 blocks holding the job's centre block (-1, -1).
+        let cell = XZBBox::rect_from_min_max(-8192, -8192, -1, -1).unwrap();
         args.one_world_run = Some(run(Some(lease)));
         let anchor = GroundFrame::from_args(&args, &bbox).anchor.unwrap();
-        assert_eq!(anchor, llbbox_for_rect(&proj, &job).unwrap());
+        assert_eq!(anchor, llbbox_for_rect(&proj, &cell).unwrap());
         // A run that is not a piece keeps its own bbox.
         args.one_world_run = Some(run(None));
         assert!(GroundFrame::from_args(&args, &bbox).anchor.is_none());

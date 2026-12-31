@@ -12,6 +12,10 @@ const ROW_SPACING_M: f64 = 8.0;
 const CROWN_RADIUS_M: f64 = 5.0;
 /// Seen mapped trees needed before their median stands in for the unseen ones.
 const TYPICAL_MIN_SEEN: usize = 10;
+/// Side in blocks of the world cells of the local median. An area built in pieces reads the
+/// same trees for a column as one built whole while the halo is wider than a cell.
+const TYPICAL_CELL: i32 = 64;
+const TYPICAL_CELL_MIN_SEEN: usize = 3;
 
 pub struct MappedTree {
     pub kind: TreeType,
@@ -209,6 +213,7 @@ pub struct MappedTrunks {
     radius: i32,
     /// Median crown top in metres of the mapped trees the canopy map sees.
     typical_height_m: Option<f64>,
+    cell_height_m: HashMap<(i32, i32), u8>,
 }
 
 impl MappedTrunks {
@@ -239,24 +244,42 @@ impl MappedTrunks {
             trunks,
             radius,
             typical_height_m: None,
+            cell_height_m: HashMap::new(),
         }
     }
 
     /// Records the median crown top `crown` reads around the trunks it sees. The
     /// map misses many street trees (half of Berlin's, most of Tokyo's), so the
     /// unseen ones take the height of their seen neighbours, not a random one.
+    /// One median for the whole job, and one per world cell (`height_near_m`).
     pub fn measure_typical_height(&mut self, crown: impl Fn(i32, i32) -> Option<u8>) {
-        let mut seen: Vec<u8> = self
-            .trunks
-            .iter()
-            .filter_map(|&(_, _, x, z)| crown(x, z))
-            .collect();
-        if seen.len() < TYPICAL_MIN_SEEN {
-            return;
+        let median = |seen: &mut Vec<u8>, min: usize| {
+            (seen.len() >= min).then(|| {
+                let mid = seen.len() / 2;
+                *seen.select_nth_unstable(mid).1
+            })
+        };
+        let mut seen = Vec::new();
+        let mut cells: HashMap<(i32, i32), Vec<u8>> = HashMap::new();
+        for &(_, _, x, z) in &self.trunks {
+            if let Some(h) = crown(x, z) {
+                seen.push(h);
+                let cell = (x.div_euclid(TYPICAL_CELL), z.div_euclid(TYPICAL_CELL));
+                cells.entry(cell).or_default().push(h);
+            }
         }
-        let mid = seen.len() / 2;
-        let (_, median, _) = seen.select_nth_unstable(mid);
-        self.typical_height_m = Some(f64::from(*median));
+        self.typical_height_m = median(&mut seen, TYPICAL_MIN_SEEN).map(f64::from);
+        self.cell_height_m = cells
+            .into_iter()
+            .filter_map(|(c, mut v)| Some((c, median(&mut v, TYPICAL_CELL_MIN_SEEN)?)))
+            .collect();
+    }
+
+    /// The median of the seen trees in the world cell of (x, z): it does not depend on the
+    /// extent of the job, as `typical_height_m` does.
+    pub fn height_near_m(&self, x: i32, z: i32) -> Option<f64> {
+        let cell = (x.div_euclid(TYPICAL_CELL), z.div_euclid(TYPICAL_CELL));
+        self.cell_height_m.get(&cell).map(|&h| f64::from(h))
     }
 
     pub fn typical_height_m(&self) -> Option<f64> {
@@ -283,6 +306,25 @@ impl MappedTrunks {
                     (tx - x).abs() <= reach && (tz - z).abs() <= reach && stands(tx, tz)
                 })
         })
+    }
+
+    /// Blocks from the mapped tree at (x, z) to the next one, where that is at most `reach`.
+    pub fn gap_to_next(&self, x: i32, z: i32, reach: i32) -> Option<i32> {
+        let r = self.radius;
+        let cells = |v: i32| (v - reach).div_euclid(r)..=(v + reach).div_euclid(r);
+        let (from, to) = (*cells(z).start(), *cells(z).end());
+        let near = cells(x).flat_map(|gx| {
+            let start = self.trunks.partition_point(|t| (t.0, t.1) < (gx, from));
+            self.trunks[start..]
+                .iter()
+                .take_while(move |t| (t.0, t.1) <= (gx, to))
+        });
+        // A trunk a block off is the same tree mapped twice, or this one moved.
+        near.map(|&(_, _, tx, tz)| f64::from(tx - x).hypot(f64::from(tz - z)))
+            .filter(|&d| d >= 2.0)
+            .map(|d| d.round() as i32)
+            .min()
+            .filter(|&d| d <= reach)
     }
 
     /// Where each mapped trunk stands.
@@ -424,6 +466,27 @@ mod tests {
         let mut sparse = MappedTrunks::collect(&trees, 1.0);
         sparse.measure_typical_height(|x, _| (x < 50).then_some(15));
         assert_eq!(sparse.typical_height_m(), None);
+    }
+
+    #[test]
+    fn a_cells_height_is_the_same_whatever_else_the_job_holds() {
+        let node = |i: i32| {
+            ProcessedElement::Node(ProcessedNode {
+                id: i as u64,
+                tags: tags(&[("natural", "tree")]).into(),
+                x: i * 10,
+                z: 0,
+            })
+        };
+        let crown = |x: i32, _| Some(if x < 64 { 7 } else { 20 });
+        let height = |n: i32| {
+            let mut t = MappedTrunks::collect(&(0..n).map(node).collect::<Vec<_>>(), 1.0);
+            t.measure_typical_height(crown);
+            (t.height_near_m(5, 5), t.height_near_m(300, 5))
+        };
+        assert_eq!(height(7).0, Some(7.0));
+        assert_eq!(height(40), (Some(7.0), Some(20.0)));
+        assert_eq!(height(7).1, None);
     }
 
     #[test]

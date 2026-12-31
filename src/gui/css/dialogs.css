@@ -529,3 +529,10 @@
     grid-column: 1;
   }
 }
+
+/* The map's short credits. */
+.dialog.credits-short { width: min(420px, calc(100vw - 24px)); max-height: min(520px, calc(100vh - 24px)); }
+.credits-short ul { margin: 0 0 12px; padding-left: 18px; }
+.credits-short .mini-link { cursor: pointer; }
+body.infinite-on .credits-short .credits-map { display: none; }
+.dialog.credits-short.dialog { width: min(420px, calc(100vw - 24px)); }

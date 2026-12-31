@@ -142,6 +142,24 @@ pub fn watch_web_process(window: &tauri::WebviewWindow) {
     }
 }
 
+/// The web view's own menu (Back, Reload) must not open over the program: a reload loses the
+/// selection. Text fields keep it, for copy and paste. Debug builds keep all of it.
+#[cfg(target_os = "linux")]
+pub fn no_browser_menu(window: &tauri::WebviewWindow) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let done = window.with_webview(|webview| {
+        use webkit2gtk::{HitTestResultExt, WebViewExt};
+        webview
+            .inner()
+            .connect_context_menu(|_, _, _, hit| !hit.context_is_editable());
+    });
+    if let Err(e) = done {
+        eprintln!("Warning: could not switch the window's browser menu off ({e}).");
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn web_process_failed_start(
     reason: webkit2gtk::WebProcessTerminationReason,

@@ -58,7 +58,11 @@ assert.equal(ctx.readOneWorldRestore()[mode.id], undefined);
 
 let attempts = 0;
 const started = [];
+// Our Live also picks a server kind and asks about its download and a server left running.
+ctx.liveServerChoice = () => ({ server: 'vanilla', blinear: false });
+ctx.confirmLiveDownload = async () => ({ ok: true });
 ctx.invoke = async (cmd, params) => {
+  if (cmd === 'gui_live_leftover') return null;
   if (cmd === 'gui_live_info') return ++attempts < 3
     ? { error: 'Manifest unavailable', versions: [] }
     : { error: null, versions: ['1.21.4', '1.21.5'], default_version: '1.21.5' };

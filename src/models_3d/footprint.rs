@@ -386,6 +386,14 @@ pub(crate) fn walls_among(
     kept
 }
 
+/// Whether at least half of `element`'s columns are among `drawn`.
+pub(crate) fn mostly_in(element: &ProcessedElement, drawn: &HashSet<(i32, i32)>) -> bool {
+    Standing::of(element).is_some_and(|own| {
+        let hit = drawn.iter().filter(|&&c| own.holds(c)).count();
+        2.0 * hit as f64 >= own.area.size + own.walls.len() as f64 / 2.0 + 1.0
+    })
+}
+
 /// The ground of the buildings a drawing replaces, their courtyards left out.
 pub(crate) struct Grounds(Vec<Standing>);
 

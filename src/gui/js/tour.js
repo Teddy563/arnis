@@ -262,12 +262,12 @@ function rectOf(spec) {
 }
 
 const STEPS = [
-  { target: { frame: '#search-box' }, key: 'tour_search', fallback: 'Find a place: search for your town, or drag the globe and scroll to zoom in.' },
+  { target: { frame: '#search-box' }, key: 'tour_search', fallback: 'Find a place: search for your town, or drag the globe and scroll to zoom in.', phoneKey: 'tour_search_phone', phoneFallback: 'Find a place: search for your town, or move the globe with a finger and spread two fingers to zoom in.' },
   { target: { frame: '.leaflet-draw-draw-rectangle' }, key: 'tour_area', fallback: 'Pick this tool and drag a box over the map. Everything inside the box becomes your Minecraft world.' },
   { target: { frame: '.leaflet-draw-draw-polyline' }, key: 'tour_turn', fallback: 'The compass switches on Align to Streets: it turns your world so most buildings line up with the blocks, with straight walls instead of jagged ones.' },
-  { target: { frame: '.leaflet-draw-draw-marker' }, key: 'tour_spawn', fallback: 'Pick the pin, then click where in your area you want to start playing. Without one, you start at the edge of the area.' },
-  { target: { page: '.controls-box .button-block' }, key: 'tour_start', fallback: 'Choose Java or Bedrock, then press Start Generation. The finished world lands in your Minecraft saves.' },
-  { target: { page: '.card-side' }, key: 'tour_settings', fallback: 'Buildings, trees and game rules are in the settings. The arrow under the gear starts Live mode: a world that grows around you as you play.' },
+  { target: { frame: '.leaflet-draw-draw-point, .leaflet-draw-draw-marker' }, key: 'tour_spawn', fallback: 'The pin marks places: choose Add a point, click the map, then press Start on its card to begin playing there. Without a start, you start at the edge of the area.' },
+  { target: { page: '.controls-box .button-block' }, key: 'tour_start', fallback: 'Choose Java or Bedrock, then press Start Generation. The finished world lands in your Minecraft saves.', phoneKey: 'tour_start_phone', phoneFallback: 'Press Start Generation. Bedrock or Java: you choose that in the settings, under World format.' },
+  { target: { page: '.card-side' }, key: 'tour_settings', fallback: 'Buildings, trees and game rules are in the settings. The arrow under the gear starts Live mode: a world that grows around you as you play.', phoneKey: 'tour_settings_phone', phoneFallback: 'Buildings, trees and game rules are in the settings.' },
 ];
 
 const MARGIN = 14;
@@ -358,7 +358,9 @@ export function createTour({ text, onEnd, onChange, returning = false }) {
       );
     } else if (step < STEPS.length) {
       const line = document.createElement('p');
-      line.textContent = t(STEPS[step].key, STEPS[step].fallback);
+      const s = STEPS[step];
+      const phone = s.phoneKey && window.arnisPhone?.on;
+      line.textContent = t(phone ? s.phoneKey : s.key, phone ? s.phoneFallback : s.fallback);
       body.append(line);
       // Where in the tour: a dot per step, the current one lit.
       const dots = document.createElement('span');
@@ -443,6 +445,8 @@ export function createTour({ text, onEnd, onChange, returning = false }) {
     bubble.classList.remove('is-on');
     step = next;
     if (step >= 0) remember('started');
+    // On a phone the last steps are about what the open sheet holds (mobile.js).
+    window.arnisPhone?.showSheet(Boolean(STEPS[step]?.target.page));
     await new Promise((r) => setTimeout(r, pip.reduced ? 0 : 160));
     // Closed meanwhile (Esc, the cross, a world started): Pip is already on its way out.
     if (!open) {

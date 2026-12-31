@@ -21,7 +21,8 @@ use crate::land_cover::unmapped_water::{
     fill_closed, is_extra_water_area, is_highway_area, is_land_area, refill_dropped,
 };
 use crate::land_cover::{
-    compute_water_distance, nearest_land_class, LandCoverData, LC_BARE, LC_BUILT_UP, LC_WATER,
+    compute_water_distance, nearest_land_class, LandCoverData, LC_BARE, LC_BUILT_UP, LC_GRASSLAND,
+    LC_TREE_COVER, LC_WATER,
 };
 use crate::osm_parser::{
     ProcessedElement, ProcessedMemberRole, ProcessedNode, ProcessedRelation, ProcessedWay,
@@ -37,8 +38,72 @@ const POOL_MARGIN_BLOCKS: f64 = 2.0;
 /// A pool window past this many cells is a broken outline, not a pool.
 const MAX_POOL_WINDOW_CELLS: usize = 1 << 20;
 
+/// Past a mapped bank ESA water no wider than twice this is no water of its own, in metres.
+const STRAY_HALF_M: f64 = 25.0;
+/// How far past the bank, and from a street or a house, it goes back to land, in metres.
+const STRAY_REACH_M: f64 = 45.0;
+
+/// The strips of ESA water between a mapped water area and the streets and houses behind its
+/// bank: the map has the bank, so they are land however far they reach past it. Open water, and
+/// what lies by a mapped channel, dock or marina in `wet`, stays.
+fn stray_strips(
+    water: &[u64],
+    area: &[u64],
+    wet: &[u64],
+    land: &[u64],
+    size: (usize, usize),
+    cells_per_meter: f64,
+) -> Vec<u64> {
+    let cells = |m: f64| (m * cells_per_meter).round().max(1.0) as i32;
+    let and_not =
+        |a: &[u64], b: &[u64]| -> Vec<u64> { a.iter().zip(b).map(|(a, b)| a & !b).collect() };
+    let wet = and_not(wet, area);
+    let left = and_not(&and_not(water, area), &wet);
+    let mut other: Vec<u64> = left.iter().map(|w| !w).collect();
+    if let (Some(last), used @ 1..) = (other.last_mut(), size.0 * size.1 % 64) {
+        *last &= (1 << used) - 1;
+    }
+    let core = and_not(&left, &dilate(&other, &left, size, cells(STRAY_HALF_M)));
+    let open = dilate(&core, &left, size, cells(2.0 * STRAY_HALF_M));
+    let reach = cells(STRAY_REACH_M);
+    let by_wet = dilate(&wet, water, size, reach);
+    let by_area = dilate(area, water, size, reach);
+    let by_land = dilate(land, &left, size, reach);
+    (0..left.len())
+        .map(|w| left[w] & by_area[w] & (by_land[w] | land[w]) & !(core[w] | open[w] | by_wet[w]))
+        .collect()
+}
+
+fn clear_greens(
+    grid: &mut [Vec<u8>],
+    elements: &[ProcessedElement],
+    map: &GridMap,
+    xzbbox: &XZBBox,
+) {
+    let mut greens = vec![0u64; (map.width * map.height).div_ceil(64)];
+    let mut rings = Vec::new();
+    for elem in elements {
+        if let ProcessedElement::Way(way) = elem {
+            if way.tags.get("landuse").is_some_and(|v| v == "grass") {
+                fill_closed(&mut greens, way, map, xzbbox);
+                rings.push(way.nodes.iter().map(|n| (n.x, n.z)).collect());
+            }
+        }
+    }
+    crate::mini_earth::set_clearings(rings);
+    for (z, row) in grid.iter_mut().enumerate() {
+        for (x, class) in row.iter_mut().enumerate() {
+            let i = z * map.width + x;
+            if *class == LC_TREE_COVER && greens[i / 64] >> (i % 64) & 1 == 1 {
+                *class = LC_GRASSLAND;
+            }
+        }
+    }
+}
+
 /// `channels` draws line waterways as their drawing does. `terrain`, the heights on the land
-/// cover's grid and their blocks per metre, gets back the ground leveled under a square.
+/// cover's grid and their blocks per metre, gets back the ground leveled under a square. With
+/// `strays` (`--regional-style on`) `stray_strips` go back to land too.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_osm_land_override(
     land_cover: &mut LandCoverData,
@@ -49,6 +114,7 @@ pub fn apply_osm_land_override(
     xzbbox: &XZBBox,
     scale: f64,
     channels: ChannelShape,
+    strays: bool,
 ) {
     let width = land_cover.width;
     let height = land_cover.height;
@@ -66,6 +132,10 @@ pub fn apply_osm_land_override(
         ox: 0.0,
         oz: 0.0,
     };
+    // `--mini-earth`: a mapped `landuse=grass` in a wood is a clearing, and takes no trees.
+    if crate::mini_earth::on() {
+        clear_greens(&mut land_cover.grid, elements, &map, xzbbox);
+    }
     let band = band_cells(land_cover.cells_per_meter);
     let squares = paved_squares(elements, &map, xzbbox, scale, band);
     if let Some(squares) = &squares {
@@ -87,7 +157,8 @@ pub fn apply_osm_land_override(
     // Structures that carry a road out over water, which do not, and fountains.
     let mut over_water = vec![0u64; n.div_ceil(64)];
     // Marinas, which hold a square to the band.
-    let mut enclosed = vec![0u64; if squares.is_some() { n.div_ceil(64) } else { 0 }];
+    let encloses = squares.is_some() || strays;
+    let mut enclosed = vec![0u64; if encloses { n.div_ceil(64) } else { 0 }];
     let mut any_area = false;
     let mut any_land = squares.is_some();
     // Pools, handled each on its own window below.
@@ -108,7 +179,7 @@ pub fn apply_osm_land_override(
                     }
                     continue;
                 }
-                if squares.is_some() && is_extra_water_area(&way.tags) {
+                if encloses && is_extra_water_area(&way.tags) {
                     fill_closed(&mut enclosed, way, &map, xzbbox);
                 }
                 if is_fountain(&way.tags) {
@@ -154,7 +225,7 @@ pub fn apply_osm_land_override(
                     }
                     continue;
                 }
-                if squares.is_some() && is_extra_water_area(&rel.tags) {
+                if encloses && is_extra_water_area(&rel.tags) {
                     fill_rings(&mut enclosed, &relation_rings(rel, xzbbox), &map);
                 }
                 let target = if is_dock(&rel.tags) {
@@ -189,6 +260,20 @@ pub fn apply_osm_land_override(
         for (l, o) in land.iter_mut().zip(over_water.iter()) {
             *l &= !o;
         }
+        let strips = (strays && any_area && any_land).then(|| {
+            let wet: Vec<u64> = (0..land.len())
+                .map(|w| water_line[w] | enclosed[w])
+                .collect();
+            let size = (width, height);
+            stray_strips(
+                &water,
+                &water_area,
+                &wet,
+                &land,
+                size,
+                land_cover.cells_per_meter,
+            )
+        });
         drop(over_water);
 
         // Water within `band` steps of ESA land: the rim the classification may have got wrong.
@@ -212,13 +297,15 @@ pub fn apply_osm_land_override(
         };
 
         let radius = band + 2;
+        let deep = (2.0 * STRAY_REACH_M * land_cover.cells_per_meter).ceil() as i32;
         for (w, &rim) in rim.iter().enumerate() {
             let mapped = water_area[w] | water_line[w];
             let on_square = match (&squares, &square_reach) {
                 (Some(s), Some(reach)) => s[w] & (rim | (reach[w] & !enclosed[w])),
                 _ => 0,
             };
-            let mut cells = !mapped & (on_square | (rim & (past_outline[w] | land[w])));
+            let strip = strips.as_ref().map_or(0, |s| s[w]);
+            let mut cells = !mapped & (on_square | (rim & (past_outline[w] | land[w])) | strip);
             while cells != 0 {
                 let bit = cells.trailing_zeros() as usize;
                 let idx = w * 64 + bit;
@@ -226,6 +313,10 @@ pub fn apply_osm_land_override(
                 let (x, z) = (idx % width, idx / width);
                 if on_square >> bit & 1 != 0 {
                     changes.push((x as u32, z as u32, LC_BUILT_UP));
+                    paved.push(idx as u32);
+                } else if strip >> bit & 1 != 0 {
+                    let c = nearest_land_class(grid, width, height, x, z, radius.max(deep));
+                    changes.push((x as u32, z as u32, c.unwrap_or(LC_BUILT_UP)));
                     paved.push(idx as u32);
                 } else if let Some(c) = nearest_land_class(grid, width, height, x, z, radius) {
                     changes.push((x as u32, z as u32, c));
@@ -366,7 +457,7 @@ pub(super) fn paved_squares(
 }
 
 /// Cells inside OSM's water areas.
-pub(super) fn mapped_water_areas(
+pub(crate) fn mapped_water_areas(
     elements: &[ProcessedElement],
     map: &GridMap,
     xzbbox: &XZBBox,
@@ -619,16 +710,16 @@ pub(super) fn water_bits(grid: &[Vec<u8>], width: usize, height: usize) -> Vec<u
     bits
 }
 
-pub(super) struct GridMap {
-    pub(super) min_x: i32,
-    pub(super) min_z: i32,
-    pub(super) sx: f64,
-    pub(super) sz: f64,
-    pub(super) width: usize,
-    pub(super) height: usize,
+pub(crate) struct GridMap {
+    pub(crate) min_x: i32,
+    pub(crate) min_z: i32,
+    pub(crate) sx: f64,
+    pub(crate) sz: f64,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     /// Grid cell at the map's own (0, 0), for a window into the grid.
-    pub(super) ox: f64,
-    pub(super) oz: f64,
+    pub(crate) ox: f64,
+    pub(crate) oz: f64,
 }
 
 impl GridMap {
@@ -712,7 +803,7 @@ fn pool_changes(
 
 /// Even-odd scanline fill of rings given in world coordinates into a grid bitset.
 /// Spans are inclusive, matching the fill in `osm_water_override`.
-pub(super) fn fill_rings(bits: &mut [u64], rings: &[Vec<ProcessedNode>], map: &GridMap) {
+pub(crate) fn fill_rings(bits: &mut [u64], rings: &[Vec<ProcessedNode>], map: &GridMap) {
     let (gw, gh) = (map.width, map.height);
     let mut rows: HashMap<usize, Vec<f64>> = HashMap::new();
     for ring in rings {
@@ -756,7 +847,7 @@ pub(super) fn fill_rings(bits: &mut [u64], rings: &[Vec<ProcessedNode>], map: &G
 }
 
 /// Stamp the cells a channel `width` blocks wide draws (`channel_cells`) into a grid bitset.
-pub(super) fn stamp_channel(
+pub(crate) fn stamp_channel(
     bits: &mut [u64],
     nodes: &[ProcessedNode],
     width: i32,
@@ -781,7 +872,7 @@ pub(super) fn stamp_channel(
 }
 
 /// Stamp a polyline of the given half width (in world blocks) into a grid bitset.
-pub(super) fn stamp_line(
+pub(crate) fn stamp_line(
     bits: &mut [u64],
     nodes: &[ProcessedNode],
     half_width: i32,
@@ -790,6 +881,23 @@ pub(super) fn stamp_line(
 ) {
     let half_width = half_width.clamp(0, MAX_WATERWAY_WIDTH);
     let (w, h) = (map.width as i64, map.height as i64);
+    let mut columns: Vec<usize> = Vec::new();
+    let mut fill = |x0: i32, x1: i32, z0: i32, z1: i32| {
+        columns.clear();
+        columns.extend(
+            (x0..=x1)
+                .map(|x| map.gx(x).round() as i64)
+                .filter(|gx| (0..w).contains(gx))
+                .map(|gx| gx as usize),
+        );
+        for z in z0..=z1 {
+            let gz = map.gz(z).round() as i64;
+            if (0..h).contains(&gz) {
+                let row = gz as usize * map.width;
+                columns.iter().for_each(|gx| set_bit(bits, row + gx));
+            }
+        }
+    };
     for pair in nodes.windows(2) {
         let (x1, z1, x2, z2) = (pair[0].x, pair[0].z, pair[1].x, pair[1].z);
         if x1.max(x2).saturating_add(half_width) < xzbbox.min_x()
@@ -799,21 +907,30 @@ pub(super) fn stamp_line(
         {
             continue;
         }
+        let mut last: Option<(i32, i32)> = None;
         for (bx, _, bz) in bresenham_line(x1, 0, z1, x2, 0, z2) {
-            for dz in -half_width..=half_width {
-                for dx in -half_width..=half_width {
-                    let gx = map.gx(bx.saturating_add(dx)).round() as i64;
-                    let gz = map.gz(bz.saturating_add(dz)).round() as i64;
-                    if gx >= 0 && gz >= 0 && gx < w && gz < h {
-                        set_bit(bits, gz as usize * map.width + gx as usize);
+            let (x0, x1) = (bx.saturating_sub(half_width), bx.saturating_add(half_width));
+            let (z0, z1) = (bz.saturating_sub(half_width), bz.saturating_add(half_width));
+            // One step on, only the side it moved to is new.
+            match last.map(|(x, z)| (bx - x, bz - z)) {
+                Some((dx @ -1..=1, dz @ -1..=1)) => {
+                    if dx != 0 {
+                        let x = if dx > 0 { x1 } else { x0 };
+                        fill(x, x, z0, z1);
+                    }
+                    if dz != 0 {
+                        let z = if dz > 0 { z1 } else { z0 };
+                        fill(x0, x1, z, z);
                     }
                 }
+                _ => fill(x0, x1, z0, z1),
             }
+            last = Some((bx, bz));
         }
     }
 }
 
-pub(super) fn relation_rings(rel: &ProcessedRelation, xzbbox: &XZBBox) -> Vec<Vec<ProcessedNode>> {
+pub(crate) fn relation_rings(rel: &ProcessedRelation, xzbbox: &XZBBox) -> Vec<Vec<ProcessedNode>> {
     let mut outer: Vec<Vec<ProcessedNode>> = Vec::new();
     let mut inner: Vec<Vec<ProcessedNode>> = Vec::new();
     for member in &rel.members {
@@ -836,7 +953,7 @@ pub(super) fn relation_rings(rel: &ProcessedRelation, xzbbox: &XZBBox) -> Vec<Ve
         .collect()
 }
 
-pub(super) fn is_ring_closed(nodes: &[ProcessedNode]) -> bool {
+pub(crate) fn is_ring_closed(nodes: &[ProcessedNode]) -> bool {
     if nodes.len() < 3 {
         return false;
     }
@@ -875,7 +992,7 @@ pub(super) fn is_water_area_relation(rel: &ProcessedRelation) -> bool {
         )
 }
 
-pub(super) fn is_building(tags: &HashMap<String, String>) -> bool {
+pub(crate) fn is_building(tags: &HashMap<String, String>) -> bool {
     // The laser's sheds give no land: where one stands on water it is a boat.
     if tags.get("source").map(String::as_str) == Some("garden_detail") {
         return false;
@@ -907,7 +1024,7 @@ pub(crate) fn over_water_half_width(way: &ProcessedWay, scale: f64) -> Option<i3
 }
 
 /// Half width of a road or rail line that only stands on land, or None for anything else.
-pub(super) fn land_line_half_width(way: &ProcessedWay, scale: f64) -> Option<i32> {
+pub(crate) fn land_line_half_width(way: &ProcessedWay, scale: f64) -> Option<i32> {
     let tags = &way.tags;
     if tags
         .get("tunnel")
@@ -936,12 +1053,12 @@ pub(super) fn land_line_half_width(way: &ProcessedWay, scale: f64) -> Option<i32
 }
 
 #[inline(always)]
-pub(super) fn get_bit(mask: &[u64], idx: usize) -> bool {
+pub(crate) fn get_bit(mask: &[u64], idx: usize) -> bool {
     (mask[idx >> 6] >> (idx & 63)) & 1 != 0
 }
 
 #[inline(always)]
-pub(super) fn set_bit(mask: &mut [u64], idx: usize) {
+pub(crate) fn set_bit(mask: &mut [u64], idx: usize) {
     mask[idx >> 6] |= 1u64 << (idx & 63);
 }
 
@@ -1004,6 +1121,7 @@ mod tests {
             bbox,
             1.0,
             ChannelShape::default(),
+            false,
         );
     }
 
@@ -1018,6 +1136,49 @@ mod tests {
         run(&mut lc, &bbox, &elements);
         assert_eq!(lc.grid[30][32], LC_GRASSLAND);
         assert_eq!(lc.grid[30][50], LC_WATER);
+    }
+
+    #[test]
+    fn a_strip_of_water_behind_a_mapped_bank_is_land_up_to_the_houses() {
+        // Two metres a cell: a river mapped to x = 10, ESA's water on to the houses at 28.
+        let river = || {
+            let ring = [(-5, -5), (10, -5), (10, 65), (-5, 65), (-5, -5)];
+            let ring = ring
+                .iter()
+                .enumerate()
+                .map(|(k, &(x, z))| node(k as u64 % 4, x, z));
+            way(2, ring.collect(), &[("natural", "water")])
+        };
+        let house = || area(3, (28, 10, 40, 50), &[("building", "yes")]);
+        let run = |wide: usize, strays: bool, more: Vec<ProcessedElement>| {
+            let (mut lc, bbox) = grid_from(|x, _| if x < wide { LC_WATER } else { LC_GRASSLAND });
+            lc.cells_per_meter = 0.5;
+            let mut heights: Vec<Vec<f32>> =
+                vec![(0..60).map(|x| if x < wide { 0.0 } else { 3.0 }).collect(); 60];
+            let elements: Vec<_> = [river(), house()].into_iter().chain(more).collect();
+            apply_osm_land_override(
+                &mut lc,
+                Some((&mut heights, 1.0)),
+                60,
+                60,
+                &elements,
+                &bbox,
+                1.0,
+                ChannelShape::default(),
+                strays,
+            );
+            (lc.grid[30].clone(), heights[30].clone())
+        };
+        let (before, _) = run(28, false, vec![]);
+        assert_eq!(before[19], LC_WATER, "past the band of 15 m");
+        let (grid, heights) = run(28, true, vec![]);
+        assert!(grid[..10].iter().all(|&c| c == LC_WATER));
+        assert!(grid[11..].iter().all(|&c| c != LC_WATER), "{grid:?}");
+        assert!(heights[24] > 1.0, "still a pit: {heights:?}");
+        // Open water past the outline stays, and so does a dock.
+        assert_eq!(run(60, true, vec![]).0[24], LC_WATER);
+        let dock = area(4, (18, 5, 26, 55), &[("waterway", "dock")]);
+        assert_eq!(run(28, true, vec![dock]).0[22], LC_WATER);
     }
 
     #[test]
@@ -1434,6 +1595,7 @@ mod tests {
             &bbox,
             1.0,
             ChannelShape::default(),
+            false,
         );
         assert_eq!(lc.grid[30][36], LC_BUILT_UP);
         assert!(
@@ -1528,6 +1690,7 @@ mod tests {
             &bbox,
             1.0,
             ChannelShape::default(),
+            false,
         );
         assert_eq!(lc.grid[30][30], LC_BUILT_UP);
         assert!(heights[30][30] > 3.0, "still sunk at {}", heights[30][30]);

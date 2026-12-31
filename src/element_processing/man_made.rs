@@ -472,6 +472,10 @@ fn generate_water_well(editor: &mut WorldEditor, element: &ProcessedElement) {
         return;
     };
     let pump = element.tags().get("pump").is_some_and(|p| p != "no");
+    water_well(editor, x, z, pump);
+}
+
+fn water_well(editor: &mut WorldEditor, x: i32, z: i32, pump: bool) {
     let base = editor.get_absolute_y(x, 0, z);
     if pump {
         for y in 1..=2 {

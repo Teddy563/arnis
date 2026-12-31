@@ -679,41 +679,26 @@
   bottom: 58px;
 }
 
-/* The Explorer page's credits: a box in the controls' style, laid out at full size and clipped
-   down to its "i" while folded, so opening reveals it without the text reflowing. Open at first,
-   it folds after a few seconds or once the map is used, and opens when pointed at, focused or
-   clicked (bbox.js). Bottom-right, level with the search bar, clear of the footer. */
+/* The credits: the round "i" bottom right opens them; the line itself is .map-credit below. */
 .map-first.map-first .leaflet-container .leaflet-control-attribution {
   position: relative;
   box-sizing: border-box;
-  max-width: min(520px, calc(50vw - 182px));
-  min-height: 24px;
+  width: 24px;
+  height: 24px;
   margin: 0 12px 17px 0;
-  padding: 3px 28px 3px 10px;
-  border: 1px solid var(--map-border);
-  border-radius: 9px;
-  background: var(--map-surface);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
-  backdrop-filter: blur(10px) saturate(120%);
-  color: var(--map-muted);
-  font-family: var(--map-font);
-  font-size: 11px;
-  line-height: 16px;
-  cursor: pointer;
-  clip-path: inset(calc(100% - 24px) 0 0 calc(100% - 24px) round 12px);
-  transition: clip-path 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  padding: 0;
+  background: none;
+  color: transparent;
+  font-size: 0;
 }
 
-.map-first .leaflet-control-attribution a {
-  color: var(--map-text);
-}
+.map-first .leaflet-control-attribution > * { display: none; }
 
-/* The folded "i": its own ring, centred in the 24 px corner that stays visible. */
 .map-first .leaflet-control-attribution::after {
   content: "i";
   position: absolute;
-  right: -1px;
-  bottom: -1px;
+  right: 0;
+  bottom: 0;
   box-sizing: border-box;
   width: 24px;
   height: 24px;
@@ -723,25 +708,17 @@
   color: var(--map-text);
   font: 700 12px/22px Georgia, "Times New Roman", serif;
   text-align: center;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
-.map-first.map-first .leaflet-container .leaflet-control-attribution.is-open,
-.map-first.map-first .leaflet-container .leaflet-control-attribution:hover,
-.map-first.map-first .leaflet-container .leaflet-control-attribution:focus-within {
-  clip-path: inset(0 round 9px);
-  cursor: auto;
-}
+.map-first .leaflet-control-attribution:focus-visible::after { outline: 2px solid #fecc44; }
 
-.map-first .leaflet-control-attribution.is-open::after,
-.map-first .leaflet-control-attribution:hover::after,
-.map-first .leaflet-control-attribution:focus-within::after {
-  border-color: transparent;
-  background: transparent;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .map-first.map-first .leaflet-container .leaflet-control-attribution {
-    transition: none;
-  }
-}
+/* Under the search bar, left with its words: white with a soft dark shadow, no box. The bar stands
+   a little higher so that the line has its place whether it shows or not. */
+html:not(.phone) body:not(.infinite) #search-container { bottom: 24px; }
+.map-credit { position: absolute; z-index: 800; left: 23px; bottom: 6px; max-width: calc(100% - 90px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 10px/14px var(--map-font); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.85), 0 0 8px rgba(0, 0, 0, 0.6); cursor: pointer; opacity: 0; visibility: hidden; transition: opacity 0.4s ease, visibility 0s 0.4s; }
+.map-credit.is-open { opacity: 1; visibility: visible; transition: none; }
+.map-credit a { color: inherit; text-decoration: underline; }
+.phone .map-credit { display: none; }
+@media (prefers-reduced-motion: reduce) { .map-credit { transition: none; } }

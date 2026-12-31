@@ -45,10 +45,13 @@ impl WaterPlan {
         if self.water.contains(&p) {
             return true;
         }
-        y >= shape.floor()
-            && y <= shape.surf(x, z)
-            && !shape.is_cave(x, y, z)
-            && !self.carved.contains(&p)
+        // A geode at the edge looks a block past the world, where there is no ground.
+        let top = if shape.world().contains(x, z) {
+            shape.surf(x, z)
+        } else {
+            shape.floor()
+        };
+        y >= shape.floor() && y <= top && !shape.is_cave(x, y, z) && !self.carved.contains(&p)
     }
 }
 

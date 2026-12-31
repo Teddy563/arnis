@@ -35,6 +35,7 @@ fn world_turned(rotation: f64) -> Args {
         "arnis".to_string(),
         format!("--bbox={BBOX}"),
         format!("--rotation={rotation}"),
+        "--published-models".to_string(),
     ])
 }
 
@@ -647,9 +648,9 @@ fn a_drawing_with_a_block_beyond_the_table_goes_only_into_a_world_that_takes_it(
 fn bedrock_checks_the_drawings_file_as_well_as_its_listed_blocks() {
     let _floor = floor();
     let origin = r#""origin": [0, 0, 0]"#;
-    let named = format!(r#"{origin}, "turns": "any", "blocks": ["bricks", "pale_oak_door"]"#);
+    let named = format!(r#"{origin}, "turns": "any", "blocks": ["bricks", "cherry_door"]"#);
     for (state, expected) in [
-        ("minecraft:pale_oak_door[facing=east,half=lower]", 1),
+        ("minecraft:cherry_door[facing=east,half=lower]", 1),
         ("minecraft:purpur_pillar", 0), // the file disagrees with the listing
     ] {
         let file = house(state);
@@ -1801,6 +1802,7 @@ fn a_pieces_views_are_its_single_runs_parse_and_its_rings_go_by_its_generators_i
         scale: 1.0,
         clip_pad: crate::one_world::CLIP_PAD_BLOCKS,
         model_footprints: true,
+        whole_areas: false,
     };
     let proj = spec.mercator(&llbbox());
     let mut raw: Vec<String> = Vec::new();
@@ -2110,6 +2112,7 @@ fn one_world() -> Args {
         area_id: 0,
         piece: None,
         unit: None,
+        own: None,
     });
     args
 }
@@ -2565,10 +2568,10 @@ fn a_placed_drawing_keeps_the_same_buildings_downloaded_model_out() {
     let schem = floor_of(size, columns.filter(|&(x, z)| rim(x) || rim(z)));
     let (home, _) = serve_files(vec![schem.clone()]);
     let entry = entry_with(&[("way", 7)], Some((&schem, size, [0, 0, 0])), None, &home)
-        .replace("\"Q1\"", "\"Q35525\"");
+        .replace("\"Q1\"", "\"Q866535\"");
     let list = list_of(&[entry], &home);
     let corners = [(ax, az), (ax + 20, az), (ax + 20, az + 20), (ax, az + 20)];
-    let house = [("building", "yes"), (ENTRY, "Q35525")];
+    let house = [("building", "yes"), (ENTRY, "Q866535")];
     let beside = [(ax + 40, az), (ax + 50, az), (ax + 50, az + 9)];
     // The first corner counts twice, so the middle is 10 blocks from the anchor both ways.
     let around = [
@@ -2583,7 +2586,7 @@ fn a_placed_drawing_keeps_the_same_buildings_downloaded_model_out() {
         node_at(20, (ax + 10, az + 9), &[("wikidata", "Q866533")]),
         node_at(21, (ax + 20, az + 4), &[("wikidata", "Q866533")]),
         ProcessedElement::Way(ring_way(22, &around, &[("wikidata", "Q866533")])),
-        node_at(23, (ax + 70, az), &[("wikidata", "Q35525")]),
+        node_at(23, (ax + 70, az), &[("wikidata", "Q866535")]),
         node_at(24, (ax + 30, az + 9), &[("wikidata", "Q866533")]),
         ProcessedElement::Way(ring_way(25, &beside, &[("wikidata", "Q866533")])),
         node_at(26, (ax + 10, az + 9), &[("amenity", "bench")]),
@@ -2721,7 +2724,7 @@ fn an_entry_that_gives_way_to_a_built_in_landmark_says_so_once() {
             ground: &|_, _| 0,
             job: None,
         };
-        let own = landmarks::prescan(&elements, &xzbbox, llbbox(), args, None);
+        let own = landmarks::prescan(&elements, &xzbbox, llbbox(), args, None, None);
         let taken = own.suppressed().contains(&("way", CHELSEA));
         let before = own.placement_count();
         let (after, held) = Run::new().prescan_after(&list, job, &world, own);

@@ -312,7 +312,8 @@ pub fn build() -> PalettizedSchematic {
 
 fn column(m: &mut Model, x: i32, z: i32, s: &Spot) {
     let d = s.d;
-    if d < -5.0 {
+    // Nothing past the cornice's overhang: the surroundings come from the map.
+    if d < -1.0 {
         return;
     }
     let outer = s.standing() || s.valadier();
@@ -385,15 +386,10 @@ fn column(m: &mut Model, x: i32, z: i32, s: &Spot) {
     }
 }
 
-/// The paving round the building, stepping down outward over a masonry footing.
-fn pavement(m: &mut Model, x: i32, z: i32, s: &Spot) {
-    let top = if s.d >= -2.0 {
-        0
-    } else {
-        (s.d + 2.0).floor() as i32
-    };
-    m.fill(x, z, -4, top - 1, b(STONE_BRICKS));
-    m.set(x, top, z, b(SMOOTH_STONE));
+/// The paving where the outer ring is gone, over a masonry footing.
+fn pavement(m: &mut Model, x: i32, z: i32, _s: &Spot) {
+    m.fill(x, z, -4, -1, b(STONE_BRICKS));
+    m.set(x, 0, z, b(SMOOTH_SANDSTONE));
 }
 
 /// Entablatures and the crowning cornice, standing proud of the outer face up to `top`.
@@ -487,7 +483,7 @@ fn ring2(m: &mut Model, x: i32, z: i32, s: &Spot) {
             11 => (!face && a < hw, None),
             23..=28 if top > 34 => (a < hw, None),
             29 if top > 34 => (a < 1.0, None),
-            25 | 26 => (a < 1.0, None),
+            24..=27 => (a < 1.0, None),
             35..=40 => (a < 1.0, None),
             _ => (false, None),
         };
@@ -496,7 +492,14 @@ fn ring2(m: &mut Model, x: i32, z: i32, s: &Spot) {
         }
         let part = match narrow {
             Some(hw) if face && a < hw => haunch(s, SMOOTH_SANDSTONE_STAIRS, SMOOTH_SANDSTONE),
-            _ if exposed && y > 18 => b(BRICK),
+            _ if exposed && y > 18 => {
+                // Travertine piers with brick panels between them.
+                if s.off_pier() < 1.3 {
+                    b(SMOOTH_SANDSTONE)
+                } else {
+                    b(TERRACOTTA)
+                }
+            }
             _ => b(SMOOTH_SANDSTONE),
         };
         m.set(x, y, z, part);
@@ -702,7 +705,22 @@ fn half_columns(m: &mut Model) {
     for arch in NORTH.0.ceil() as i32..=last {
         for k in [-0.25, 0.0, 0.25] {
             let (x, z) = m.cell(f64::from(arch) + k, -0.5);
-            m.set(x, 44, z, Part::SlabTop(CUT_SANDSTONE_SLAB));
+            // A corbel that touches no wall (a bay corner off the mass) would hang in the air: skip it.
+            let held = [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+                (0, -1, 0),
+                (0, 1, 0),
+            ]
+            .iter()
+            .any(|&(dx, dy, dz)| {
+                Model::index(x + dx, 44 + dy, z + dz).is_some_and(|i| m.cells[i] != 0)
+            });
+            if held {
+                m.set(x, 44, z, Part::SlabTop(CUT_SANDSTONE_SLAB));
+            }
         }
     }
 }
@@ -715,6 +733,10 @@ fn cross(m: &mut Model) {
     for k in [-1.0, 1.0] {
         let (cx, cz) = m.cell(60.0 + k / bay, PODIUM - 1.5);
         m.set(cx, 9, cz, b(DARK_OAK_LOG));
+        // Rounding can put the arm only diagonal to the post: add the cell between.
+        if cx != x && cz != z {
+            m.set(cx, 9, z, b(DARK_OAK_LOG));
+        }
     }
 }
 

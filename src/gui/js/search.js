@@ -29,6 +29,7 @@ var citySearch = {
             clearTimeout(self.searchTimeout);
             var query = $(this).val().trim();
             
+            if (self.typedPlace(query)) return;
             if (query.length >= 3) {
                 self.searchTimeout = setTimeout(function() {
                     self.performSearch(query);
@@ -66,6 +67,7 @@ var citySearch = {
     performSearch: function(query) {
         var self = this;
         query = query || $('#city-search').val().trim();
+        if (this.typedPlace(query)) return;
         
         if (query.length < 2) {
             return;
@@ -78,6 +80,9 @@ var citySearch = {
         }
         
         this.showLoading();
+        
+        // The Mini Earth's own places (mini-map.js).
+        if (window.arnisMini) return self.displayResults(window.arnisMini.search(query));
         
         // Use Nominatim geocoding service
         var url = 'https://nominatim.openstreetmap.org/search';
@@ -120,6 +125,24 @@ var citySearch = {
         });
     },
     
+    // Typed coordinates, "45.879, 22.901" or block "386 277"; whole numbers can be both, and both are offered.
+    typedPlace: function(query) {
+        var m = window.arnisPoints && query.match(/^\s*x?\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*z?\s*(-?\d+(?:\.\d+)?)\s*$/i);
+        if (!m) return false;
+        var self = this, a = +m[1], b = +m[2], found = [];
+        clearTimeout(this.searchTimeout);
+        if (!window.arnisMini && !/[xz]/i.test(query) && Math.abs(a) <= 90 && Math.abs(b) <= 180) {
+            found.push({ lat: a, lon: b, display_name: a.toFixed(6) + ', ' + b.toFixed(6), typed: true });
+        }
+        var whole = Number.isInteger(a) && Number.isInteger(b);
+        (whole ? window.arnisPoints.fromBlocks(a, b) : Promise.resolve(null)).then(function(at) {
+            if ($('#city-search').val().trim() !== query) return;
+            if (at) found.push({ lat: at.lat, lon: at.lng, display_name: 'X ' + a + '  Z ' + b, typed: true });
+            self.displayResults(found);
+        });
+        return true;
+    },
+
     showLoading: function() {
         $('#search-results').html('<div class="search-loading"></div>').show();
         $('#search-results .search-loading').text(window.mapText('map_search_searching', 'Searching...'));
@@ -141,6 +164,13 @@ var citySearch = {
     displayResults: function(results) {
         var self = this;
         var $results = $('#search-results');
+        // saved points come first
+        var query = $('#city-search').val().trim();
+        if (window.arnisPoints && query && !(results[0] && results[0].typed)) {
+            results = window.arnisPoints.find(query).map(function(p) {
+                return { lat: p.lat, lon: p.lon, display_name: p.name, point: p.id };
+            }).concat(results);
+        }
         
         if (results.length === 0) {
             $results.html('<div class="search-no-results"></div>').show();
@@ -174,6 +204,12 @@ var citySearch = {
                 acts += '<button type="button" class="search-select-area search-use-outline" data-index="' + index + '"></button>';
             }
             if (acts) html += '<div class="search-result-actions">' + acts + '</div>';
+            if (window.arnisPoints && !result.point) {
+                html += '<button type="button" class="search-add-point" data-index="' + index + '" title="' + self.escapeHtml(window.mapText('points_add', 'Add a point')) + '">' +
+                    window.arnisPinSvg() + '</button>';
+            }
+            // a saved point of the map shows its pin where the others offer one
+            if (result.point && window.arnisPinFor) html += '<span class="search-point-pin">' + window.arnisPinFor(result.point) + '</span>';
             html += '</div>';
         });
         
@@ -193,8 +229,24 @@ var citySearch = {
             self.hideResults();
         });
         
+        $results.find('.search-add-point').attr('aria-label', window.mapText('points_add', 'Add a point')).on('click', function(e) {
+            e.stopPropagation();
+            var r = results[$(this).data('index')];
+            var at = [parseFloat(r.lat), parseFloat(r.lon)];
+            self.goToLocation(at[0], at[1]);
+            window.arnisPoints.addAt(at[0], at[1], r.typed ? '' : r.display_name.split(',')[0], !!r.typed);
+            self.hideResults();
+        });
+
         // Bind click events to results
         $('.search-result-item').on('click', function() {
+            var picked = results[$(this).data('index')];
+            if (picked.point) {
+                window.arnisFlyTo ? window.arnisFlyTo({ lat: picked.lat, lng: picked.lon, zoom: 16 }) : map.panTo([picked.lat, picked.lon]);
+                window.arnisPoints.open(picked.point);
+                $('#city-search').val('');
+                return self.hideResults();
+            }
             var lat = parseFloat($(this).data('lat'));
             var lon = parseFloat($(this).data('lon'));
             var name = $(this).find('.search-result-name').text();
@@ -248,6 +300,19 @@ var citySearch = {
     },
 
     goToLocation: function(lat, lon, name) {
+        // With the points tool a picked place is only shown; its pin button keeps it.
+        if (window.arnisPoints) {
+            if (window.arnisMini) map.panTo([lat, lon]);
+            else window.arnisFlyTo({ lat: lat, lng: lon, zoom: 12 });
+            $('#city-search').val('');
+            return;
+        }
+        // Mini Earth: a picked place is chosen, a square round it.
+        if (window.arnisMini) {
+            window.arnisMini.around(L.latLng(lat, lon));
+            $('#city-search').val('');
+            return;
+        }
         if (typeof map !== 'undefined' && map) {
             // Clear existing bbox selection and spawn points
             if (typeof drawnItems !== 'undefined' && drawnItems) {

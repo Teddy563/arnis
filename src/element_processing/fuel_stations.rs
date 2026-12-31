@@ -820,7 +820,7 @@ fn draw_canopy(
             let (bx, bz) = at(-1.0);
             editor.set_block_absolute(CAULDRON, bx, base + 1, bz, Some(&[SMOOTH_STONE_SLAB]), None);
             // A car filling up on either side now and then.
-            if axis_aligned {
+            if axis_aligned && editor.streets().is_none() {
                 for side in [-3.0, 3.0] {
                     k += 1;
                     if !mix(seed, k).is_multiple_of(3) {

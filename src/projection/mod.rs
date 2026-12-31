@@ -63,10 +63,11 @@ pub struct ProjectionSpec {
     pub clip_pad: i32,
     /// The parser leaves 3D model footprints as mapped: a One World that places models.
     pub model_footprints: bool,
+    /// The parser notes how large an area is before it cuts it: the regional style is on.
+    pub whole_areas: bool,
 }
 
 impl ProjectionSpec {
-    #[cfg(test)]
     pub fn local(scale: f64) -> Self {
         Self {
             kind: ProjectionKind::Local,
@@ -74,10 +75,14 @@ impl ProjectionSpec {
             scale,
             clip_pad: 0,
             model_footprints: false,
+            whole_areas: false,
         }
     }
 
     pub fn from_args(args: &crate::args::Args) -> Self {
+        // The parser is handed no options but these.
+        crate::element_processing::regional_streets::switch(args.regional_style);
+        let whole_areas = args.regional_style == crate::regional_style::RegionalStyle::On;
         match &args.one_world_run {
             Some(run) => Self {
                 kind: ProjectionKind::WebMercator,
@@ -85,6 +90,7 @@ impl ProjectionSpec {
                 scale: args.scale,
                 clip_pad: crate::one_world::CLIP_PAD_BLOCKS,
                 model_footprints: args.use_3d,
+                whole_areas,
             },
             None => Self {
                 kind: args.projection,
@@ -92,7 +98,24 @@ impl ProjectionSpec {
                 scale: args.scale,
                 clip_pad: 0,
                 model_footprints: false,
+                whole_areas,
             },
+        }
+    }
+
+    /// The latitude of a block row. A local projection's rows count from its own area, so it
+    /// gives the area's middle for all; no area, the equator.
+    pub fn latitude_of_row(&self, llbbox: Option<LLBBox>) -> impl Fn(i32) -> f64 {
+        let mercator = llbbox
+            .filter(|_| self.kind == ProjectionKind::WebMercator)
+            .map(|b| self.mercator(&b));
+        let middle = llbbox.map_or(0.0, |b| (b.min().lat() + b.max().lat()) / 2.0);
+        let lon = llbbox.map_or(0.0, |b| (b.min().lng() + b.max().lng()) / 2.0);
+        move |z| {
+            let lat = mercator
+                .as_ref()
+                .map_or(middle, |m| m.lat_for_z(f64::from(z)));
+            crate::mini_earth::real_place(lat, lon).0
         }
     }
 
@@ -308,6 +331,7 @@ mod tests {
             scale: 0.7,
             clip_pad: 0,
             model_footprints: false,
+            whole_areas: false,
         };
         let (_, again) = spec.transformer(&eff).unwrap();
         assert_eq!(
@@ -377,6 +401,7 @@ mod tests {
             scale: 1.0,
             clip_pad: 64,
             model_footprints: false,
+            whole_areas: false,
         };
         let rect = XZBBox::rect_from_min_max(-160, 0, 159, 319).unwrap();
         let clip = spec.clip_bbox(&rect);

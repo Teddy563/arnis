@@ -5,6 +5,10 @@ use crate::projection::web_mercator::{mercator_lat_deg, mercator_y_m};
 /// Fractional source row for output row `gz`, when rows sampled at equal
 /// latitude steps are re-spaced to equal Mercator steps over the same span.
 pub fn mercator_source_row(lat_top: f64, lat_bottom: f64, rows: usize, gz: usize) -> f64 {
+    // Rows sampled at Mercator steps already (One World): nothing to re-space.
+    if crate::elevation::providers::mercator_rows() {
+        return gz as f64;
+    }
     if rows < 2 {
         return 0.0;
     }

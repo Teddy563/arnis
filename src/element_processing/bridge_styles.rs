@@ -181,7 +181,7 @@ fn centroid_xz(way: &ProcessedWay) -> (i32, i32) {
     ((sx / n) as i32, (sz / n) as i32)
 }
 
-fn point_in_polygon(x: i32, z: i32, poly: &[(i32, i32)]) -> bool {
+pub(crate) fn point_in_polygon(x: i32, z: i32, poly: &[(i32, i32)]) -> bool {
     let n = poly.len();
     if n < 3 {
         return false;
@@ -204,16 +204,39 @@ fn point_in_polygon(x: i32, z: i32, poly: &[(i32, i32)]) -> bool {
 }
 
 pub fn resolve_bridge_style(tags: &HashMap<String, String>) -> BridgeStyle {
-    resolve_bridge_style_from_pair(
-        tags.get("bridge:structure").map(String::as_str),
-        tags.get("bridge").map(String::as_str),
-    )
+    let structure = tags.get("bridge:structure").map(String::as_str);
+    let bridge = tags.get("bridge").map(String::as_str);
+    match resolve_bridge_style_from_pair(structure, bridge) {
+        BridgeStyle::Beam if structure.is_none() && masonry(tags) => BridgeStyle::Arch,
+        style => style,
+    }
+}
+
+/// A bridge of stone or brick, which stands on arches even when its structure is not mapped:
+/// by its material, or, with none mapped, a historic one older than iron bridges got common.
+fn masonry(tags: &HashMap<String, String>) -> bool {
+    let tag = |k: &str| tags.get(k).map(String::as_str);
+    if !matches!(tag("bridge"), Some("yes" | "viaduct" | "humpback")) {
+        return false;
+    }
+    match tag("bridge:material").or_else(|| tag("material")) {
+        Some("stone" | "masonry" | "sandstone" | "granite" | "limestone" | "brick" | "bricks") => {
+            true
+        }
+        Some(_) => false,
+        None => {
+            tags.contains_key("historic")
+                && tag("start_date")
+                    .and_then(|d| d.get(..4)?.parse::<u32>().ok())
+                    .is_some_and(|year| year < 1850)
+        }
+    }
 }
 
 fn resolve_bridge_style_from_pair(structure: Option<&str>, bridge: Option<&str>) -> BridgeStyle {
     if let Some(s) = structure {
         match s {
-            "arch" => return BridgeStyle::Arch,
+            "arch" | "humpback" => return BridgeStyle::Arch,
             "truss" => return BridgeStyle::Truss,
             "suspension" | "simple-suspension" => return BridgeStyle::Suspension,
             "cable-stayed" | "cable_stayed" => return BridgeStyle::CableStayed,
@@ -242,9 +265,9 @@ const TRUSS_PIER_INTERVAL: usize = 32;
 const CABLE_FALLBACK_PIER_INTERVAL: usize = 24;
 const BOARDWALK_POST_INTERVAL: usize = 4;
 const ARCH_SPAN: usize = 20;
-const ARCH_RISE_FRACTION: f32 = 0.85;
-/// Least deck height over water that leaves an arch under it room to clear the water.
-const ARCH_WATER_ROOM: i32 = 6;
+const ONE_ARCH: usize = 44;
+/// Cells of pier where two arches meet: the last of one and the first two of the next.
+const ARCH_PIER_CELLS: usize = 3;
 const TRUSS_TOP_HEIGHT: i32 = 5;
 const TRUSS_DIAGONAL_PERIOD: usize = 8;
 const TRUSS_POST_INTERVAL: usize = 4;
@@ -292,7 +315,7 @@ fn cable_stayed_tower_height(total: usize) -> i32 {
     (CABLE_STAYED_TOWER_BASE_HEIGHT + extra).min(CABLE_STAYED_TOWER_MAX_HEIGHT)
 }
 
-/// Arch spandrel fill for one deck cell, plus springer piers on the centerline.
+/// The arch column of one deck cell: spandrel from the arch up, or pier down to the springing.
 #[allow(clippy::too_many_arguments)]
 pub fn place_arch_below_deck(
     editor: &mut WorldEditor,
@@ -303,29 +326,27 @@ pub fn place_arch_below_deck(
     tds: usize,
     total: usize,
     use_absolute_y: bool,
-    is_centerline: bool,
 ) {
-    // Too low over water for an arch to clear it, the deck spans it from pier to pier.
-    let low_over_water = editor.is_mapped_water(set_x, set_z)
-        && cell_y - editor.get_water_level(set_x, set_z) < ARCH_WATER_ROOM;
-    if !low_over_water {
-        place_arch_spandrel_cell(
-            editor,
-            set_x,
-            cell_y,
-            set_z,
-            centerline_ground_y,
-            tds,
-            total,
-            use_absolute_y,
-        );
-    }
-    // Springers stand on the centerline; low over water a pier wall spans the deck there.
-    if is_centerline || low_over_water {
-        let (start, span) = arch_segment(tds, total);
-        if tds == start || tds + 1 == start + span {
-            place_pillar(editor, set_x, cell_y, set_z, STONE_BRICKS, is_centerline);
+    let base = if editor.is_mapped_water(set_x, set_z) {
+        editor.get_water_level(set_x, set_z)
+    } else {
+        centerline_ground_y
+    };
+    let top = cell_y - 2;
+    let (start, span) = arch_segment(tds, total, editor.streets().is_some());
+    let Some(under) = arch_under(tds - start, span, base, top) else {
+        return;
+    };
+    for y in under..=top {
+        if use_absolute_y {
+            editor.set_block_absolute(STONE_BRICKS, set_x, y, set_z, None, Some(&[WATER]));
+        } else {
+            editor.set_block(STONE_BRICKS, set_x, y, set_z, None, Some(&[WATER]));
         }
+    }
+    // Piers go on to the bed in a river.
+    if use_absolute_y && under <= base + 1 {
+        editor.register_support_column(set_x, set_z, STONE_BRICKS);
     }
 }
 
@@ -388,8 +409,9 @@ pub(crate) fn place_pillar(
     with_base: bool,
 ) {
     let ground_y = editor.get_ground_level(x, z);
-    // The foundation row under the deck already rests on the terrain.
-    if deck_y - ground_y <= 2 {
+    // The foundation row under the deck already rests on the terrain, and a stream has no
+    // pier in it.
+    if deck_y - ground_y <= 2 || editor.is_narrow_water(x, z) {
         return;
     }
     for y in (ground_y + 1)..deck_y {
@@ -400,67 +422,49 @@ pub(crate) fn place_pillar(
         for bx in -1..=1 {
             for bz in -1..=1 {
                 editor.set_block_absolute(body, x + bx, ground_y, z + bz, None, None);
+                editor.register_footing(x + bx, z + bz, body);
             }
         }
     }
 }
 
-// Returns (arch_start_tds, arch_span_in_cells) for the arch this cell belongs to.
-fn arch_segment(tds: usize, total: usize) -> (usize, usize) {
+/// (first cell, cells) of the arch the deck cell `tds` of `total` belongs to. A `regional`
+/// bridge up to `ONE_ARCH` cells long leaps its river in one.
+pub(crate) fn arch_segment(tds: usize, total: usize, regional: bool) -> (usize, usize) {
     if total < 2 {
         return (0, total);
     }
-    let n_arches = ((total + ARCH_SPAN / 2) / ARCH_SPAN).max(1);
+    let n_arches = match total {
+        _ if regional && total <= ONE_ARCH => 1,
+        _ => ((total + ARCH_SPAN / 2) / ARCH_SPAN).max(1),
+    };
     let arch_idx = (tds * n_arches) / total;
     let arch_start = (total * arch_idx) / n_arches;
     let arch_end = (total * (arch_idx + 1)) / n_arches;
     (arch_start, arch_end - arch_start)
 }
 
-// Position within current arch in [0.0, 1.0]; 0.5 is the crown.
-fn arch_local_t(tds: usize, total: usize) -> f32 {
-    let (start, span) = arch_segment(tds, total);
-    if span <= 1 {
-        return 0.0;
+/// Lowest block of the arch bridge's column `pos` cells into a span of `span`, over ground or
+/// water at `base` with the spandrel's top row at `top`. None where nothing is built under
+/// the deck: no room, or the air of an opening too low to draw.
+///
+/// A semicircle where the height allows one (springing raised on its piers), else a flat
+/// elliptical arch from just over the water.
+fn arch_under(pos: usize, span: usize, base: i32, top: i32) -> Option<i32> {
+    if top <= base {
+        return None;
     }
-    (tds - start) as f32 / (span - 1) as f32
-}
-
-#[allow(clippy::too_many_arguments)]
-fn place_arch_spandrel_cell(
-    editor: &mut WorldEditor,
-    set_x: i32,
-    cell_y: i32,
-    set_z: i32,
-    centerline_ground_y: i32,
-    tds: usize,
-    total: usize,
-    use_absolute_y: bool,
-) {
-    let dist_to_deck = (cell_y - 2 - centerline_ground_y).max(0);
-    if dist_to_deck <= 0 {
-        return;
+    if pos < ARCH_PIER_CELLS - 1 || pos + 1 >= span {
+        return Some(base + 1);
     }
-    let max_rise = ((dist_to_deck as f32) * ARCH_RISE_FRACTION) as i32;
-    let t = arch_local_t(tds, total);
-    // Parabola: 0 at springer, max_rise at crown.
-    let rise_at_cell = ((max_rise as f32) * 4.0 * t * (1.0 - t)) as i32;
-    let arch_under_y = centerline_ground_y + rise_at_cell;
-    let fill_top = cell_y - 2;
-    if arch_under_y > fill_top {
-        return;
+    let clear = span.saturating_sub(ARCH_PIER_CELLS) as f32;
+    let half = clear / 2.0;
+    let rise = ((top - base - 1) as f32).min(half).floor();
+    if rise < 1.0 {
+        return None;
     }
-    for fy in arch_under_y..=fill_top {
-        if use_absolute_y {
-            editor.set_block_absolute(STONE_BRICKS, set_x, fy, set_z, None, Some(&[WATER]));
-        } else {
-            editor.set_block(STONE_BRICKS, set_x, fy, set_z, None, Some(&[WATER]));
-        }
-    }
-    // Springer walls continue to the bed in a river.
-    if use_absolute_y && arch_under_y <= centerline_ground_y + 1 {
-        editor.register_support_column(set_x, set_z, STONE_BRICKS);
-    }
+    let k = ((pos - (ARCH_PIER_CELLS - 1)) as f32 + 0.5 - half) / half;
+    Some(top - rise as i32 + (rise * (1.0 - k * k).max(0.0).sqrt()).round() as i32)
 }
 
 /// One centerline sample: (x, deck_y, z, unit_perp).
@@ -1025,5 +1029,63 @@ fn draw_cable(editor: &mut WorldEditor, x1: i32, y1: i32, z1: i32, x2: i32, y2: 
             }
         }
         prev = Some((cx, cy, cz));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_arch_is_a_semicircle_with_room_and_flat_without() {
+        // Water at 0, 20 cells to the arch: room for a semicircle, springing raised on the piers.
+        let tall: Vec<_> = (0..20).map(|p| arch_under(p, 20, 0, 14)).collect();
+        assert_eq!(tall[0], Some(1));
+        assert_eq!(tall[19], Some(1));
+        assert_eq!(tall[10], Some(14));
+        assert!(tall[2].unwrap() < tall[5].unwrap() && tall[2].unwrap() >= 6);
+        // Three rows over the water: a flat arch from just over it.
+        let low: Vec<_> = (0..20).map(|p| arch_under(p, 20, 0, 3)).collect();
+        assert_eq!((low[0], low[10]), (Some(1), Some(3)));
+        assert!(low[2].unwrap() <= 2);
+        // No room: piers only.
+        assert_eq!(
+            (arch_under(0, 20, 0, 1), arch_under(10, 20, 0, 1)),
+            (Some(1), None)
+        );
+    }
+
+    #[test]
+    fn a_regional_bridge_over_a_small_river_has_one_arch() {
+        assert_eq!(arch_segment(20, 37, false), (18, 19));
+        assert_eq!(arch_segment(20, 37, true), (0, 37));
+        assert_eq!(arch_segment(20, 80, true), arch_segment(20, 80, false));
+    }
+
+    #[test]
+    fn old_stone_bridges_are_arches_and_modern_ones_are_not() {
+        let style = |t: &[(&str, &str)]| {
+            resolve_bridge_style(&t.iter().map(|&(k, v)| (k.into(), v.into())).collect())
+        };
+        let way = ("bridge", "yes");
+        assert_eq!(style(&[way, ("material", "stone")]), BridgeStyle::Arch);
+        assert_eq!(
+            style(&[way, ("historic", "yes"), ("start_date", "1146")]),
+            BridgeStyle::Arch
+        );
+        assert_eq!(
+            style(&[way, ("bridge:structure", "humpback")]),
+            BridgeStyle::Arch
+        );
+        assert_eq!(style(&[way]), BridgeStyle::Beam);
+        assert_eq!(style(&[way, ("material", "concrete")]), BridgeStyle::Beam);
+        assert_eq!(
+            style(&[way, ("historic", "yes"), ("start_date", "1894")]),
+            BridgeStyle::Beam
+        );
+        assert_eq!(
+            style(&[way, ("material", "stone"), ("bridge:structure", "beam")]),
+            BridgeStyle::Beam
+        );
     }
 }

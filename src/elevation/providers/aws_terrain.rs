@@ -57,7 +57,7 @@ impl ElevationProvider for AwsTerrain {
             std::fs::create_dir_all(&tile_cache_dir)?;
         }
 
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::phone::http()
             .user_agent(concat!(
                 "Arnis/",
                 env!("CARGO_PKG_VERSION"),
@@ -71,7 +71,7 @@ impl ElevationProvider for AwsTerrain {
         );
 
         let thread_pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(MAX_CONCURRENT_DOWNLOADS)
+            .num_threads(crate::phone::cap(MAX_CONCURRENT_DOWNLOADS))
             .build()
             .map_err(|e| format!("Failed to create thread pool: {e}"))?;
 
@@ -119,9 +119,7 @@ impl ElevationProvider for AwsTerrain {
                 let mut row = vec![f64::NAN; grid_width];
                 for (gx, cell) in row.iter_mut().enumerate() {
                     // Map grid cell to geographic coordinates
-                    let lat = bbox.max().lat()
-                        - (gy as f64 / (grid_height - 1).max(1) as f64)
-                            * (bbox.max().lat() - bbox.min().lat());
+                    let lat = super::row_lat(bbox.max().lat(), bbox.min().lat(), gy, grid_height);
                     let lng = bbox.min().lng()
                         + (gx as f64 / (grid_width - 1).max(1) as f64)
                             * (bbox.max().lng() - bbox.min().lng());
@@ -446,9 +444,7 @@ mod tests {
     #[test]
     #[ignore]
     fn test_aws_tile_fetch() {
-        use reqwest::blocking::Client;
-
-        let client = Client::new();
+        let client = crate::phone::client();
         let url = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/15/17436/11365.png";
 
         let response = client.get(url).send();

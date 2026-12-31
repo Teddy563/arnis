@@ -3,7 +3,7 @@ use crate::bresenham::bresenham_line;
 use crate::coordinate_system::cartesian::XZBBox;
 use crate::element_processing::bridges::{is_bridge_way, BridgeSurfaceMap};
 use crate::element_processing::connected_blocks::{
-    four_connected_line, is_connectable, place_connected, place_gate,
+    four_connected_line, is_connectable, place_connected, place_gate, refresh_covered,
 };
 use crate::element_processing::fortifications;
 use crate::element_processing::highways::{
@@ -204,6 +204,12 @@ pub fn generate_barriers(
     clearance: &RoadClearance,
     building_footprints: &CoordinateBitmap,
 ) {
+    if let ProcessedElement::Way(way) = element {
+        let hedge = way.tags.get("barrier").is_some_and(|b| b == "hedge");
+        if hedge && crate::mini_earth::lone_on_snow(editor, &way.nodes, building_footprints) {
+            return;
+        }
+    }
     let Some(style) = barrier_style(element.tags()) else {
         return;
     };
@@ -380,11 +386,25 @@ pub fn generate_barriers(
             if lone(bx, bz) {
                 continue;
             }
+            if editor.streets().is_some() && editor.in_door_way(bx, bz) {
+                continue;
+            }
+            // The top of a wall mapped in parts keeps its line; where the foot moved out of the
+            // street it would hang at the height of a head.
+            let hangs = (1..=HEAD_ROOM).contains(&lift)
+                && editor.streets().is_some()
+                && (clearance.on_road(bx, bz) || super::parking_lots::on_pavement(editor, bx, bz));
+            if hangs {
+                continue;
+            }
             // The same plain fence can cross from pasture into town. Give only
             // its ground-level iron stretches the two rows of a metal fence.
             let (material, wall_height) =
                 if plain && !trackside && clearance.in_country(way.id, bx, bz) {
                     (SPRUCE_FENCE, wall_height)
+                } else if hedge {
+                    let grown = crate::nature_region::plants::hedge(editor, bx, bz, way.id);
+                    (grown.unwrap_or(material), wall_height)
                 } else if infer_height && base == editor.get_absolute_y(bx, 0, bz) {
                     (METAL_FENCE, 2)
                 } else {
@@ -424,6 +444,7 @@ pub fn generate_barriers(
                     None,
                     None,
                 );
+                refresh_covered(editor, bx, base + lift + wall_height + step, bz);
             }
         }
         // Gates go in last, so they join the posts on both sides.
@@ -998,6 +1019,8 @@ pub struct RoadClearance {
     country: FnvHashSet<(u64, i32, i32)>,
     /// Corners of the whole world, which a tile's editor does not span.
     world: ((i32, i32), (i32, i32)),
+    /// The lanes cars drive on, with the regional style.
+    lanes: Option<Arc<CoordinateBitmap>>,
 }
 
 struct RoadSegment {
@@ -1091,6 +1114,7 @@ impl RoadClearance {
             rails: FnvHashSet::default(),
             country: FnvHashSet::default(),
             world: (editor.get_min_coords(), editor.get_max_coords()),
+            lanes: None,
         };
         let ways = || {
             elements.iter().filter_map(|e| match e {
@@ -1246,6 +1270,12 @@ impl RoadClearance {
         self
     }
 
+    /// Keeps the barriers squeezed between two roads out of these lanes.
+    pub fn with_lanes(mut self, lanes: Option<Arc<CoordinateBitmap>>) -> Self {
+        self.lanes = lanes;
+        self
+    }
+
     fn in_country(&self, way: u64, x: i32, z: i32) -> bool {
         let key = (way, x.div_euclid(STRETCH), z.div_euclid(STRETCH));
         self.country.contains(&key)
@@ -1326,6 +1356,29 @@ impl RoadClearance {
             .min_by(|a, b| a.distance(fx, fz).total_cmp(&b.distance(fx, fz)))
     }
 
+    /// How far a cell `side` blocks off the centreline of `road` lies from the middle between
+    /// `road` and the carriageway beside it, where the cell stands between the two or on `road`.
+    fn off_middle(&self, x: i32, z: i32, road: &RoadSegment, side: f32) -> Option<f32> {
+        let (fx, fz) = (x as f32, z as f32);
+        let (ux, uz) = road.unit();
+        self.buckets
+            .get(&bucket(x, z))?
+            .iter()
+            .map(|&i| &self.segments[i as usize])
+            .filter(|s| road.carriageway && s.carriageway && s.distance(fx, fz) <= s.reach)
+            .filter_map(|s| {
+                let (vx, vz) = s.unit();
+                let along = vx * ux + vz * uz;
+                let own = (vx * (fz - s.a.1) - vz * (fx - s.a.0)) * along.signum();
+                // From the one centreline to the other.
+                let gap = side - own;
+                let between = side.abs() < 0.5 || (gap * side > 0.0 && gap.abs() > side.abs());
+                (along.abs() >= ALONG_COS && gap.abs() >= 1.0 && between).then_some(gap)
+            })
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .map(|gap| gap / 2.0 - side)
+    }
+
     /// Whether any path over the cell crosses a barrier heading `dir` there.
     fn path_leads_through(&self, x: i32, z: i32, dir: (f32, f32)) -> bool {
         let (fx, fz) = (x as f32, z as f32);
@@ -1367,6 +1420,19 @@ impl RoadClearance {
             };
         }
         let side = ux * (z as f32 - road.a.1) - uz * (x as f32 - road.a.0);
+        // One railing between two carriageways that lie closer than their lanes: on the middle
+        // line, so that both keep the same.
+        if self.lanes.as_ref().is_some_and(|l| l.contains(x, z)) {
+            if let Some(off) = self.off_middle(x, z, road, side) {
+                let c = (
+                    (x as f32 - uz * off).round() as i32,
+                    (z as f32 + ux * off).round() as i32,
+                );
+                if self.lanes.as_ref().is_some_and(|l| l.contains(c.0, c.1)) {
+                    return Spot::Post(c.0, c.1);
+                }
+            }
+        }
         // On the centreline, as a median is: kept as mapped.
         if side.abs() < 0.5 {
             return Spot::Post(x, z);
@@ -1393,11 +1459,30 @@ impl RoadClearance {
                 _ => {}
             }
         }
+        // Squeezed between two roads its own road's edge may lie in the lane of the other. Off the
+        // lanes on either side, then; a railing between two carriageways stays where it is mapped.
+        if let Some(lanes) = &self.lanes {
+            let off = (0..=OFF_LANES).flat_map(|k| [k, -k]).map(|k| {
+                (
+                    (x as f32 + nx * k as f32).round() as i32,
+                    (z as f32 + nz * k as f32).round() as i32,
+                )
+            });
+            let mut off = off.filter(|&(x, z)| !lanes.contains(x, z) && !buildings.contains(x, z));
+            let (x, z) = off.next().unwrap_or((x, z));
+            return Spot::Post(x, z);
+        }
         // Squeezed between two roads, as a kerb railing is: at its own road's edge.
         let (ex, ez) = edge.map_or(last, |(_, c)| c);
         Spot::Post(ex, ez)
     }
 }
+
+/// Furthest a barrier squeezed between two roads moves off the lanes, with the regional style.
+const OFF_LANES: i32 = 5;
+
+/// Blocks over a street that a part of a barrier leaves open, with the regional style.
+const HEAD_ROOM: i32 = 3;
 
 /// Side of the squares of the world grid a fence takes its setting by.
 const STRETCH: i32 = 16;
@@ -1781,6 +1866,82 @@ mod tests {
 
     fn post(editor: &WorldEditor, x: i32, z: i32) -> bool {
         editor.block_exists_absolute(x, 1, z)
+    }
+
+    #[test]
+    fn no_wall_top_hangs_over_a_styled_street() {
+        let elements = [
+            ProcessedElement::Way(way(1, &[("highway", "residential")], &[(0, 20), (60, 20)])),
+            ProcessedElement::Way(way(
+                2,
+                &[("barrier", "wall"), ("min_height", "1"), ("height", "2")],
+                &[(10, 21), (50, 21)],
+            )),
+        ];
+        for styled in [false, true] {
+            let style = |e: &mut WorldEditor| {
+                let area = XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+                let land = crate::element_processing::regional_streets::Land::survey(
+                    &[],
+                    &area,
+                    1.0,
+                    |_, _| (46.77, 23.6),
+                );
+                e.set_streets(styled.then(|| Arc::new(land)));
+            };
+            render_on(60.0, &elements, &[], style, |editor, _| {
+                assert_eq!(editor.block_exists_absolute(30, 2, 21), !styled);
+            });
+        }
+    }
+
+    #[test]
+    fn a_styled_railing_between_two_roads_keeps_out_of_the_lanes() {
+        // Two roads whose stamps meet, a railing in the row between their lanes and one mapped a
+        // block into a lane.
+        let road =
+            |id, z| ProcessedElement::Way(way(id, &[("highway", "primary")], &[(0, z), (60, z)]));
+        let elements = [road(1, 20), road(2, 27), fence(3, &[(10, 25), (50, 25)])];
+        render(60.0, &elements, |editor, _| {
+            let area = XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+            let roads = Arc::new(collect_road_surface_coords(
+                &elements,
+                editor,
+                &area,
+                1.0,
+                Default::default(),
+            ));
+            assert!((20..=27).all(|z| roads.contains(30, z)), "the roads meet");
+            let mut lanes = CoordinateBitmap::new(&area);
+            for x in 0..=60 {
+                (18..=22).chain(25..=29).for_each(|z| lanes.set(x, z));
+            }
+            let clearance = RoadClearance::build(&elements, editor, 1.0, roads)
+                .with_lanes(Some(Arc::new(lanes.clone())));
+            let none = CoordinateBitmap::new_empty();
+            for z in 23..=26 {
+                let Spot::Post(x, at) = clearance.place(30, z, (1.0, 0.0), false, &none) else {
+                    panic!("no post for {z}");
+                };
+                assert!(x == 30 && (at == 23 || at == 24), "{z} to {at}");
+            }
+        });
+        // Closer than their lanes, it stands on the middle line, wherever it is mapped.
+        let elements = [road(1, 20), road(2, 24), fence(3, &[(10, 23), (50, 23)])];
+        render(60.0, &elements, |editor, _| {
+            let area = XZBBox::rect_from_xz_lengths(60.0, 60.0).unwrap();
+            let roads =
+                collect_road_surface_coords(&elements, editor, &area, 1.0, Default::default());
+            let mut lanes = CoordinateBitmap::new(&area);
+            (0..=60).for_each(|x| (18..=26).for_each(|z| lanes.set(x, z)));
+            let clearance = RoadClearance::build(&elements, editor, 1.0, Arc::new(roads))
+                .with_lanes(Some(Arc::new(lanes)));
+            let none = CoordinateBitmap::new_empty();
+            for z in 20..=24 {
+                let spot = clearance.place(30, z, (1.0, 0.0), false, &none);
+                assert!(matches!(spot, Spot::Post(30, 22)), "{z}");
+            }
+        });
     }
 
     #[test]

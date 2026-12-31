@@ -251,7 +251,7 @@ impl SourceWindow {
             }
         }
 
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::phone::http()
             .user_agent(concat!(
                 "Arnis/",
                 env!("CARGO_PKG_VERSION"),
@@ -262,7 +262,7 @@ impl SourceWindow {
             .build()?;
 
         let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(MAX_CONCURRENT_DOWNLOADS)
+            .num_threads(crate::phone::cap(MAX_CONCURRENT_DOWNLOADS))
             .build()
             .map_err(|e| format!("Failed to create PDS fetch thread pool: {e}"))?;
 

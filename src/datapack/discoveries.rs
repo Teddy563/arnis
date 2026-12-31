@@ -123,6 +123,9 @@ pub fn collect(elements: &[ProcessedElement], world: &XZBBox) -> (Vec<Place>, Op
         let Some((category, label)) = classify(element) else {
             continue;
         };
+        if tags.contains_key("shop") {
+            continue;
+        }
         let Some(((min, max), point)) = outline(element) else {
             continue;
         };
@@ -199,28 +202,57 @@ impl Place {
         street: impl Fn(i32, i32) -> bool,
         ground_y: impl Fn(i32, i32) -> i32,
     ) {
-        let (cx, cz) = self.anchor;
-        let ring = |r: i32| {
-            (-r..=r)
-                .flat_map(move |d| {
-                    [
-                        (cx + d, cz - r),
-                        (cx + d, cz + r),
-                        (cx - r, cz + d),
-                        (cx + r, cz + d),
-                    ]
-                })
-                .filter(|&(x, z)| open(x, z))
-        };
-        if let Some((r0, first)) =
-            (0..=SETTLE_RADIUS).find_map(|r| ring(r).next().map(|cell| (r, cell)))
-        {
-            self.anchor = (r0..=(r0 + STREET_SLACK).min(SETTLE_RADIUS))
-                .find_map(|r| ring(r).find(|&(x, z)| street(x, z)))
-                .unwrap_or(first);
-        }
-        self.ground_y = Some(ground_y(self.anchor.0, self.anchor.1));
+        let (anchor, y) = settle_point(self.anchor, open, street, ground_y);
+        self.anchor = anchor;
+        self.ground_y = Some(y);
     }
+}
+
+/// The nearest street, or failing that open ground, to a column, and the ground height there.
+fn settle_point(
+    (cx, cz): (i32, i32),
+    open: impl Fn(i32, i32) -> bool,
+    street: impl Fn(i32, i32) -> bool,
+    ground_y: impl Fn(i32, i32) -> i32,
+) -> ((i32, i32), i32) {
+    let ring = |r: i32| {
+        (-r..=r)
+            .flat_map(move |d| {
+                [
+                    (cx + d, cz - r),
+                    (cx + d, cz + r),
+                    (cx - r, cz + d),
+                    (cx + r, cz + d),
+                ]
+            })
+            .filter(|&(x, z)| open(x, z))
+    };
+    let mut at = (cx, cz);
+    if let Some((r0, first)) =
+        (0..=SETTLE_RADIUS).find_map(|r| ring(r).next().map(|cell| (r, cell)))
+    {
+        at = (r0..=(r0 + STREET_SLACK).min(SETTLE_RADIUS))
+            .find_map(|r| ring(r).find(|&(x, z)| street(x, z)))
+            .unwrap_or(first);
+    }
+    (at, ground_y(at.0, at.1))
+}
+
+/// Every named town or quarter in the data, as (name, x, z), the larger ones first.
+pub fn towns(elements: &[ProcessedElement]) -> Vec<(String, i32, i32)> {
+    let mut found: Vec<(u8, String, i32, i32)> = elements
+        .iter()
+        .filter_map(|e| {
+            let ProcessedElement::Node(node) = e else {
+                return None;
+            };
+            let rank = settlement_rank(&node.tags)?;
+            let name = node.tags.get("name").filter(|n| !n.trim().is_empty())?;
+            Some((rank, name.clone(), node.x, node.z))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    found.into_iter().map(|(_, n, x, z)| (n, x, z)).collect()
 }
 
 /// Merges the pieces one place is mapped as, then keeps the best of each category.

@@ -24,6 +24,12 @@ import {
   initDataPanel, refreshDataPlan, initProjects, resumeJob, placeForRun, DEFAULT_GROUND_LEVEL, groundLevelFor, turnBlocks, turnChoice,
 } from './meld-features.js';
 import { sizeRequest, formatSizeRange, ringsKm2 } from './world-size.js';
+import { cardEstimate, netSpeed } from '../preview3d/estimate.js';
+import { ONLINE } from '../preview3d/config.js';
+import { initSettingsFile } from './settings-file.js';
+import { initTrees } from './trees.js';
+import { initPlaces } from './places.js';
+import { addWarning, clearWarnings, warnNoVillageTable } from './warnings.js';
 import { createTour, wantsTour, pipCameo, perchOn } from './tour.js';
 import { FILM_URL, countWorld, markFilmSeen, filmDueWhileBuilding, filmDueAfterWorld } from './film.js';
 
@@ -87,6 +93,9 @@ let sizeTimer = 0;
 function showSizeEstimate(element) {
   element.querySelector('.bbox-size-estimate')?.remove();
   clearTimeout(sizeTimer);
+  // an area this device cannot build greys Start (set below, by appendTime)
+  document.body.classList.remove('area-too-large');
+  document.body.classList.toggle('area-chosen', SIZE_ESTIMATE_KEYS.has(currentBboxSelectionKey));
   const request = SIZE_ESTIMATE_KEYS.has(currentBboxSelectionKey) ? sizeEstimateRequest() : null;
   sizeWanted = request ? JSON.stringify(request) : '';
   if (!request) {
@@ -98,12 +107,38 @@ function showSizeEstimate(element) {
   // Asked once the line rests, so dragging the scale does not ask at every step.
   else sizeTimer = setTimeout(() => askSizeEstimate(key, request), 150);
   // Until then the last figure stands, so the line does not flicker.
-  if (!sizeShown) return;
+  // no size from the backend (it has none for this request): the line still says area, size and time, from the preview's own rule
+  const own = !sizeShown && sizeAnswers.has(key) && selectedCelestialBody === 'earth' && /^(java|bedrock)$/.test(getEffectiveWorldFormat());
+  if (!sizeShown && !own) return;
   const note = document.createElement('span');
   note.className = 'bbox-size-estimate';
-  note.textContent = ` · ${oneWorldText('size_estimate', 'about {size}', { size: formatSizeRange(sizeShown) })}`;
+  note.textContent = sizeShown ? oneWorldText('size_estimate', 'about {size}', { size: formatSizeRange(sizeShown) }) : '';
+  if (selectedCelestialBody === 'earth' && (request.format || 'java').match(/java|bedrock/)) appendTime(note, request);
+  const tooLarge = document.body.classList.contains('area-too-large');
   note.title = oneWorldText('size_estimate_tip', 'Estimated size of the world on disk. With Fill Ground or Caves it depends on the terrain: the larger figure is for mountains.');
-  element.appendChild(note);
+  // then the line says only that
+  if (tooLarge) { element.replaceChildren(note); element.style.color = '#ff4444'; }
+  else element.appendChild(note);
+}
+
+// The same line's area and one time, download included (preview3d/estimate.js).
+function appendTime(note, request) {
+  const [lat1, lng1, lat2, lng2] = selectedBBox.split(/[\s,]+/).map(Number);
+  const km2 = selectedShapes && !isOneWorldEnabled() ? ringsKm2(selectedShapes, BODY_RADIUS_M.earth) : calculateBBoxSize(lat1, lng1, lat2, lng2) / 1e6;
+  const phone = Math.min(screen.width, screen.height) < 600;
+  // the app on a phone or tablet works on half of the cores (phone.rs): estimate with those
+  const all = navigator.hardwareConcurrency || 6, handheld = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const e = cardEstimate({ km2, format: getEffectiveWorldFormat(), scale: parseFloat(document.getElementById('scale-value-slider').value) || 1, phone, cores: handheld ? Math.max(1, all >> 1) : all, bps: netSpeed() });
+  const size = note.textContent || oneWorldText('size_estimate', 'about {size}', { size: formatSizeRange(e.mb) });
+  note.textContent = `${km2 < 10 ? km2.toFixed(km2 < 1 ? 2 : 1) : Math.round(km2)} km² · ${size} · ${e.time}`;
+  // a One World is built in pieces, so no area is too large for it
+  if (e.tooBig !== null && !isOneWorldEnabled()) {
+    note.textContent = `Too large for this device: up to ${Math.floor(e.tooBig)} km²`;
+    document.body.classList.add('area-too-large');
+  } else if (ONLINE) {
+    const a = document.createElement('a'); a.href = ONLINE; a.target = '_blank'; a.rel = 'noopener'; a.textContent = "Don't want to wait? Generate online";
+    note.append(' · ', a);
+  }
 }
 
 // An answer is kept for its own request and redraws the line only while that is still the line's.
@@ -171,7 +206,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // After initSettings(), so the slider label and rotation handlers exist
   // before restored values are applied. Labels get localized a few lines below.
   initSettingsStore({
-    resetWorldFormat: () => setWorldFormat('java'),
+    resetWorldFormat: () => setWorldFormat(document.documentElement.classList.contains('phone') ? 'bedrock' : 'java'),
     worldFormatChanged: () => selectedWorldFormat !== 'java',
     canReset: () => !liveActive(),
     getFacadeSource, getFacadeMode,
@@ -182,6 +217,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     getEarthTime: () => earthTime,
     clearEarthTime: () => { if (earthTime !== null) earthTime = 720; },
   });
+  initSettingsFile(invoke);
+  initTrees();
+  initPlaces(invoke);
   // The restore may have switched Advanced features back on under a saved Hytale format.
   refreshAdvancedFeaturesForFormat(selectedWorldFormat);
   initNewBadges(document, localStorage, { firstStart });
@@ -347,6 +385,9 @@ async function applyLocalization(localization) {
       if (w && typeof w.renderBboxHint === 'function') w.renderBboxHint();
       // The toolbar's labels and the search placeholder, same reason.
       if (w && typeof w.refreshMapToolLabels === 'function') w.refreshMapToolLabels();
+      window.arnisMode?.relabel();
+      window.arnisDiscordWords?.();
+      showBodyScale(selectedCelestialBody);
     } catch (_) {
       // A frame that is not ours or not loaded yet; the hint renders itself
       // once it is.
@@ -462,6 +503,17 @@ function renderUpdateNotice() {
     text("new_version_available", "There's a new version available! Click here to see what's new.");
   notice.onclick = () => openUpdateModal();
   notice.hidden = false;
+  // Phones hide the footer: the same notice as one line in the sheet.
+  let line = document.getElementById("update-line");
+  if (!line) {
+    line = document.createElement("button");
+    line.type = "button";
+    line.id = "update-line";
+    line.className = "update-line";
+    line.onclick = () => openUpdateModal();
+    document.querySelector(".controls-box").append(line);
+  }
+  line.textContent = notice.querySelector(".update-notice-short").textContent;
   notice.closest(".footer").classList.add("has-update");
 }
 
@@ -630,30 +682,25 @@ function initDialogs() {
   const license = document.getElementById("license-modal");
   const update = document.getElementById("update-modal");
   if (license) closeOnBackdrop(license, () => window.closeLicense());
+  const credits = document.getElementById("credits-modal");
+  if (credits) closeOnBackdrop(credits, () => window.closeCredits());
   if (update) closeOnBackdrop(update, closeUpdateModal);
 }
 
 const DISCORD_INVITE_URL = "https://discord.gg/Tba5NKzKjT";
-const DISCORD_PROMPT_KEY = "discord-prompt-shown";
+window.DISCORD_INVITE_URL = DISCORD_INVITE_URL; // the card in mini-mode.js
 let sessionGenerations = 0;
-// One invite a session, the Discord one or the film's: the other waits for the next one.
+// One invite a session.
 let invitedThisSession = false;
 
-// Invites once ever, after the second finished world of a session, with a card like the
-// telemetry one. If something else is up at that moment, it waits for the next world.
+// The film waits for a finished world where it was not offered during one.
 function noteGenerationDone() {
   sessionGenerations++;
   countWorld();
   // A beat later, so the green "Done!" registers before the dialog covers it.
   setTimeout(() => {
     if (invitedThisSession || somethingOnScreen()) return;
-    const card = document.getElementById("discord-card");
-    if (card && sessionGenerations >= 2 && !localStorage.getItem(DISCORD_PROMPT_KEY)) {
-      // Marked on show, so closing Arnis without answering also counts.
-      localStorage.setItem(DISCORD_PROMPT_KEY, "true");
-      invitedThisSession = true;
-      card.hidden = false;
-    } else if (filmDueAfterWorld()) offerFilm();
+    if (filmDueAfterWorld()) offerFilm();
   }, 1000);
 }
 
@@ -687,18 +734,6 @@ window.watchFilm = () => {
   window.closeFilmCard();
 };
 
-function closeDiscordModal() {
-  const card = document.getElementById("discord-card");
-  if (card) card.hidden = true;
-}
-
-function joinDiscord() {
-  openExternal(DISCORD_INVITE_URL);
-  closeDiscordModal();
-}
-
-window.closeDiscordModal = closeDiscordModal;
-window.joinDiscord = joinDiscord;
 
 function openUpdateInBrowser() {
   const url =
@@ -807,7 +842,7 @@ function getEffectiveFacadeMode() {
 
 // Facade panels are Java item displays drawn by item_model, which 1.21.4 brought.
 function panelsAvailable() {
-  return selectedWorldFormat === 'java' && !isOneWorldEnabled() && getMcVersion() === '1.21.4';
+  return selectedWorldFormat === 'java' && !isOneWorldEnabled() && isCurrentMc();
 }
 
 // The oldest version a new Java world opens in; a One World keeps the one it was made for.
@@ -823,7 +858,12 @@ function refreshMcVersionRow(format) {
 function getMcVersion() {
   const select = document.getElementById('mc-version-select');
   if (!select || mcVersionReason()) return '1.21.4';
-  return ['1.21.1', '1.20.1'].includes(select.value) ? select.value : '1.21.4';
+  return ['26.3', '1.21.1', '1.20.1'].includes(select.value) ? select.value : '1.21.4';
+}
+
+// 26.3 has all that 1.21.4 has.
+function isCurrentMc() {
+  return ['1.21.4', '26.3'].includes(getMcVersion());
 }
 
 // One control decides where facades come from, so the two old switches are
@@ -908,7 +948,7 @@ function refreshFacadeSourceRows() {
   grey('mapillary-token', mapillary, mapillary);
   grey('facade-mode-group', mapillary, mapillary && token, 'reason_token');
   // Panel resolution, so it means nothing where no panels are hung.
-  const detailWhy = mcVersionReason() || why([getMcVersion() === '1.21.4', 'reason_mc_version'],
+  const detailWhy = mcVersionReason() || why([isCurrentMc(), 'reason_mc_version'],
     [!mapillary || token, 'reason_token'], [!mapillary || getEffectiveFacadeMode() === 'photos', 'reason_photos']);
   grey('facade-detail-group', source !== 'off', source !== 'off' && !detailWhy, detailWhy);
   grey('precompute-facades-button', precomputeRunning || mapillary, precomputeRunning || (mapillary && token), 'reason_token');
@@ -964,7 +1004,20 @@ function pushBodyToMap() {
   }
 }
 
+// Moon and Mars are built from terrain alone and at their own scale: the card says so.
+const BODY_METRES = { moon: 200, mars: 500 };
+function showBodyScale(body) {
+  const note = document.getElementById('body-scale-note');
+  if (!note) return;
+  const metres = BODY_METRES[body];
+  note.hidden = !metres;
+  note.textContent = metres
+    ? (window.localization?.map_tool_body_scale || 'NASA terrain only, 1 block = {m} m.').replace('{m}', metres)
+    : '';
+}
+
 function setCelestialBody(body) {
+  showBodyScale(body);
   const previous = selectedCelestialBody;
   selectedCelestialBody = (body === 'moon' || body === 'mars') ? body : 'earth';
   const off = selectedCelestialBody !== 'earth';
@@ -1327,6 +1380,8 @@ const STARTING_MESSAGE = "Starting...";
 // the button having done nothing. So claim both here, at the moment the click
 // is accepted, and let the first real update take over from 0%.
 function resetProgressUi(message) {
+  shownPath = "";
+  window.dispatchEvent(new CustomEvent('arnis:world-gone'));
   const bar = document.getElementById("progress-bar");
   const info = document.getElementById("progress-info");
   const detail = document.getElementById("progress-detail");
@@ -1352,6 +1407,16 @@ function clearPrefetchDone() {
 // When the status line last showed a fallback notice (0: none).
 let noticeSince = 0;
 
+// The file a finished run showed by itself: a Bedrock world (the event comes before "Done!").
+let shownPath = "";
+
+// The finished world for finished.js: Java by its folder, Bedrock by its .mcworld.
+function tellFinished() {
+  const format = selectedWorldFormat;
+  const path = format === 'bedrock' ? shownPath : format === 'java' ? (lastRunOneWorld ? oneWorldInfo?.world_path : worldPath) : '';
+  window.dispatchEvent(new CustomEvent('arnis:world-done', { detail: { format, path: path || '' } }));
+}
+
 // Function to set up the progress bar listener
 function setupProgressListener() {
   const progressBar = document.getElementById("progress-bar");
@@ -1363,6 +1428,10 @@ function setupProgressListener() {
       if (lastRunPrewarm && generationButtonEnabled) return;
       notePiece(event.payload.piece);
       showRunControls(!generationButtonEnabled);
+      return;
+    }
+    if (event.payload.warning) {
+      addWarning(event.payload.warning);
       return;
     }
     const { progress, message, streaming } = event.payload;
@@ -1390,6 +1459,7 @@ function setupProgressListener() {
         progressInfo.style.color = message.startsWith("Done!") ? "#7bd864" : "#fa7878";
         resetEta();
       } else if (message.startsWith("Error!")) {
+        window.dispatchEvent(new CustomEvent('arnis:world-failed'));
         progressInfo.style.color = "#fa7878";
         setGenerationButtonEnabled(true);
         if (lastRunOneWorld) {
@@ -1413,6 +1483,7 @@ function setupProgressListener() {
           prefetchDone = true;
         } else {
           noteGenerationDone();
+          if (message === "Done! World generation completed.") tellFinished();
         }
       } else if (message.startsWith("Stopped.") || message.startsWith("The retried cells are built")) {
         // A job in pieces ends here when stopped or when only some pieces were asked for.
@@ -1448,6 +1519,9 @@ function setupProgressListener() {
   // Listen for show-in-folder event to reveal the generated world in the file explorer
   window.__TAURI__.event.listen("show-in-folder", async (event) => {
     const filePath = event.payload;
+    shownPath = filePath;
+    // A phone cannot open a folder for anyone: finished.js says where the world is.
+    if (window.arnisPhone?.on) return;
     try {
       await invoke("gui_show_in_folder", { path: filePath });
     } catch (error) {
@@ -1571,15 +1645,13 @@ function initSettings() {
 
     const licenseModal = document.getElementById("license-modal");
     const updateModal = document.getElementById("update-modal");
-    const discordCard = document.getElementById("discord-card");
     const licenseOpen = licenseModal && licenseModal.style.display === "flex";
     const updateOpen = updateModal && updateModal.style.display === "flex";
-    const discordOpen = discordCard && !discordCard.hidden && settingsModal.style.display !== "flex";
 
+    if (document.getElementById("credits-modal")?.style.display === "flex") return closeCredits();
     if (licenseOpen) closeLicense();
     if (updateOpen) closeUpdateModal();
-    if (discordOpen) closeDiscordModal();
-    if (!licenseOpen && !updateOpen && !discordOpen && settingsModal.style.display === "flex") {
+    if (!licenseOpen && !updateOpen && settingsModal.style.display === "flex") {
       closeSettings();
     }
   });
@@ -1637,7 +1709,7 @@ function initSettings() {
       refreshWorldRulesRows();
     });
   });
-  document.querySelectorAll('#world-type-group, #mob-spawning-group, #signage-group, #christmas-group, .segmented-control[id^="meld-"]').forEach((group) => {
+  document.querySelectorAll('#world-type-group, #mob-spawning-group, #signage-group, #christmas-group, #field-water-group, #field-where-group, #field-crops-group, .segmented-control[id^="meld-"]').forEach((group) => {
     group.querySelectorAll(".segment").forEach((btn) => {
       btn.addEventListener("click", () => {
         group.querySelectorAll(".segment").forEach((b) => b.classList.remove("active"));
@@ -1727,6 +1799,7 @@ function initSettings() {
 
   // What the Explorer page lays over the map (card, logo, footer), so the map frames places in the part left free.
   const pushInsetsToMap = () => {
+    if (window.arnisPhone?.on) return window.arnisPhone.layout();
     const frame = getMapFrame();
     if (!frame) return;
     const insets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -1984,8 +2057,6 @@ function initSettings() {
   const tileThemeSelect = document.getElementById("tile-theme-select");
 
   // Load saved tile theme preference
-  // Stadia serves keyless only to http(s) pages: the Windows app, not the tauri:// one on macOS and Linux.
-  if (!/^https?:$/.test(location.protocol)) tileThemeSelect.querySelectorAll('option[value^="stadia-"]').forEach((o) => o.remove());
   const savedTileTheme = localStorage.getItem('selectedTileTheme') || 'globe';
   tileThemeSelect.value = savedTileTheme;
   // A theme since removed shows as the default.
@@ -2077,6 +2148,7 @@ function initSettings() {
   document.getElementById('mc-version-select')?.addEventListener('change', () => {
     refreshFacadeRows();
     refreshGameplayRows();
+    refreshWorldRulesRows();
   });
 
   function applyCustomTileUrl() {
@@ -2242,6 +2314,20 @@ function initSettings() {
     hideModal(licenseModal);
   }
 
+  // The short credits of the map's "i"; closing gives the "i" the focus back.
+  let creditsFrom = null;
+  window.openCredits = (from) => {
+    creditsFrom = from;
+    const modal = document.getElementById("credits-modal");
+    document.getElementById("credits-title").textContent = window.localization?.credits_title || "Credits";
+    showModal(modal);
+    modal.querySelector(".dialog").focus();
+  };
+  window.closeCredits = () => {
+    hideModal(document.getElementById("credits-modal"));
+    creditsFrom?.focus();
+    creditsFrom = null;
+  };
   window.openLicense = openLicense;
   window.closeLicense = closeLicense;
 }
@@ -2377,7 +2463,8 @@ function setWorldFormat(format) {
   if (EXPERIMENTAL_FORMATS.includes(format) && (!isFormatEnabled(format) || isOneWorldToggleOn())) return;
 
   selectedWorldFormat = format;
-  localStorage.setItem('arnis-world-format', format);
+  // A phone's choice is its own (mini-mode.js offers it in the settings).
+  localStorage.setItem(document.documentElement.classList.contains('phone') ? 'arnis-phone-format' : 'arnis-world-format', format);
   updateFormatToggleUI(format);
   refreshSettingsState();
   pushMeldToMap();
@@ -2468,7 +2555,7 @@ function refreshGameplayRows(format) {
     [vehicles, 'reason_not_one_world'], [!objects, objects], newerWhy);
   setSettingsRowAvailable('moving-cars-toggle', !carsWhy, carsWhy);
   // Its police cars are item models from 1.21.4, and chase you in the moving cars.
-  const policeWhy = carsWhy || why([current !== 'java' || getMcVersion() === '1.21.4', 'reason_mc_version'],
+  const policeWhy = carsWhy || why([current !== 'java' || isCurrentMc(), 'reason_mc_version'],
     [enabledToggle('moving-cars-toggle'), 'reason_moving_vehicles']);
   setSettingsRowAvailable('police-chase-toggle', !policeWhy, policeWhy);
   gate('pedestrians-toggle', [!objects, objects], newerWhy);
@@ -2807,6 +2894,12 @@ function initClearCacheButton() {
     // so "clearing…" state isn't tinted green/red left over from before.
     button.classList.remove('is-success', 'is-error');
     try {
+      // the 3D preview keeps its squares and input blobs in the browser's own stores: it lets go of them first
+      // and forgets that 3D was used, or a hidden frame would fill the stores again at once
+      localStorage.removeItem('preview3d-used');
+      document.querySelector('.map-container')?.contentWindow?.preview3d?.off();
+      indexedDB.deleteDatabase('mineplus-explorer');
+      await window.caches?.delete('mineplus-lite-blobs-2');
       await invoke('gui_clear_tile_caches');
       flash('is-success');
       refreshCacheSize();
@@ -3520,7 +3613,18 @@ function writeShapesMask() {
 }
 
 // Function to handle incoming bbox data
+// The selection as the map last told it: the same one again is no new area.
+let lastSelection = '';
+// The error of a world that could not be created stays until the area changes.
+let worldErrorShown = false;
 function displayBboxInfoText(bboxText, shapes) {
+  const selection = bboxText + JSON.stringify(shapes || null);
+  if (selection !== lastSelection) {
+    window.dispatchEvent(new CustomEvent('arnis:world-gone'));
+    if (worldErrorShown) document.getElementById('progress-info').textContent = '';
+    worldErrorShown = false;
+  }
+  lastSelection = selection;
   clearPrefetchDone();
   const hadShapes = Boolean(selectedShapes);
   selectedShapes = Array.isArray(shapes) && shapes.length ? shapes : null;
@@ -3929,7 +4033,9 @@ function initCardMenu() {
     const r = button.getBoundingClientRect();
     const block = button.closest('.button-block')?.getBoundingClientRect() || r;
     const w = menu.offsetWidth;
-    menu.style.top = `${Math.round(r.bottom + 6)}px`;
+    // Over the button where it would leave the window (a phone's sheet is at the bottom).
+    const below = r.bottom + 6 + menu.offsetHeight <= window.innerHeight - 8;
+    menu.style.top = `${Math.round(below ? r.bottom + 6 : Math.max(8, r.top - 6 - menu.offsetHeight))}px`;
     menu.style.left = `${Math.round(Math.max(8, Math.min(block.right - w, window.innerWidth - w - 8)))}px`;
   };
   const open = (fromKeys) => {
@@ -4095,6 +4201,9 @@ function refreshOneWorldDesc() {
   desc.textContent = oneWorldText(key, fallback);
 }
 
+// mini-mode.js, when its page opens or closes: the live map's row depends on it.
+window.arnisRefreshWorldRules = () => refreshWorldRulesRows();
+
 // A world keeps the game mode, time, mob spawning and map item of its first area, and a
 // live world gets no map item at all.
 let preferredGameMode = 'creative';
@@ -4129,6 +4238,13 @@ function refreshWorldRulesRows() {
   const mapFormat = selectedWorldFormat === 'java' || selectedWorldFormat === 'bedrock';
   const mapWhy = why([mapFormat, 'reason_java_bedrock'], [!fixed, 'reason_world_set'], [!isLiveMode(), 'reason_live']);
   setSettingsRowAvailable('map-item-toggle', !mapWhy, mapWhy);
+  // A Mini Earth is built from its own page, whatever One World and the format say here.
+  const mini = document.body.classList.contains('mini-on');
+  const java = selectedWorldFormat === 'java';
+  const liveMapWhy = mini ? null : why([java, 'reason_java'], [!isOneWorldEnabled(), 'reason_not_one_world'],
+    [isCurrentMc(), 'reason_mc_version']);
+  setSettingsRowAvailable('live-map-toggle', !liveMapWhy, liveMapWhy);
+  setSettingsRowAvailable('start-book-toggle', mini || java, mini || java ? null : 'reason_java');
   refreshMobSpawningRow();
 }
 
@@ -4233,6 +4349,9 @@ const ROW_REASONS = {
   reason_dh: ['Turn off Pre-generate Distant Horizons LOD.', 'dh-lod-toggle'],
   reason_blinear: ['Pick B_Linear as the Region Format.', 'meld-region-format-group'],
   reason_rocks: ['Turn on Rocks.', 'meld-rocks-toggle'],
+  reason_trees: ['Turn on Plant trees.', 'trees-toggle'],
+  reason_legacy_trees: ['Turn off Legacy trees.', 'legacy-trees-toggle'],
+  reason_scale_trees: ['Set World Scale to 0.35 or more.', 'scale-value-slider'],
   reason_bushes: ['Turn on Bushes.', 'meld-bushes-toggle'],
   reason_caves: ['Turn on Caves.', 'caves-toggle'],
   reason_tree_folder: ['Enter a Custom Tree Folder.', 'meld-tree-pack-dir-input'],
@@ -4248,6 +4367,11 @@ const ROW_REASONS = {
   reason_mc_version: ['Set Minecraft Version to 1.21.4 and newer.', 'mc-version-select'],
   reason_mc_version_old: ['Set Minecraft Version to 1.21.1 or newer.', 'mc-version-select'],
   reason_climate_origin: ['Set Climate to Origin.', 'meld-climate-mode-group'],
+  reason_interior: ['Turn on Interior Generation.', 'interior-toggle'],
+  reason_caves_or_fill: ['Turn on Caves or Fill Ground.', 'caves-toggle'],
+  reason_villages: ['Turn on Villages.', 'villages-toggle'],
+  reason_field_water: ['Set Field water to Open or Hidden.', 'field-water-group'],
+  reason_fields_classic: ['Pick a Farmland Style other than Classic.', 'field-preset-group'],
 };
 
 // The key of the first check that fails, as [ok, key] pairs; null when all pass.
@@ -4262,6 +4386,8 @@ function showSetting(id) {
     search.value = '';
     search.dispatchEvent(new Event('input'));
   }
+  const more = row.closest('.settings-more[hidden]');
+  if (more) document.getElementById(`${more.id}-button`)?.click();
   if (row.offsetParent === null) return;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   row.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
@@ -4438,6 +4564,7 @@ function refreshAdvancedRows() {
   const existing = oneWorld && oneWorldInfo?.exists;
   row('meld-origin-input', oneWorld && !existing, why(...owChecks, [!existing, 'reason_world_set']));
   row('meld-seed-input', !existing, 'reason_world_set');
+  for (const id of ['meld-cells-input', 'meld-cell-input', 'meld-earth-input', 'meld-storey-input']) row(id, oneWorld, why(...owChecks));
   row('meld-stretch-toggle', oneWorld, why(...owChecks));
   const heightWhy = why([java, 'reason_java'], [!oneWorld, 'reason_not_one_world'], [earth, 'reason_earth'],
     [on('disable-height-limit-toggle'), 'reason_height']);
@@ -4454,13 +4581,43 @@ function refreshAdvancedRows() {
   const levelWhy = why(...formatChecks, [seg('meld-region-format-group') === 'blinear', 'reason_blinear']);
   row('meld-blinear-level-input', !levelWhy, levelWhy);
   const rockWhy = why([earth, 'reason_earth'], [on('meld-rocks-toggle'), 'reason_rocks']);
-  row('meld-rock-density-input', !rockWhy, rockWhy);
+  for (const id of ['meld-rock-density-input', 'big-rocks-slider', 'rock-size-slider', 'rock-stone-select']) row(id, !rockWhy, rockWhy);
+  row('rock-places-group', !rockWhy, rockWhy);
+  row('ground-plants-slider', earth, 'reason_earth');
   const bushWhy = why([earth, 'reason_earth'], [on('meld-bushes-toggle'), 'reason_bushes']);
   row('meld-bush-density-input', !bushWhy, bushWhy);
   row('meld-tree-realm-select', !limits.treePack, limits.treePack);
   row('meld-tree-pack-dir-input', !limits.treePack, limits.treePack);
   const packWhy = limits.treePack || (!val('meld-tree-pack-dir-input').trim() ? 'reason_tree_folder' : null);
   group('meld-tree-pack-mode-group', !packWhy, packWhy);
+  const treeChecks = [[earth, 'reason_earth'], [on('trees-toggle'), 'reason_trees']];
+  const treesWhy = why(...treeChecks);
+  for (const id of ['tree-density-slider', 'keep-mapped-trees-toggle']) row(id, !treesWhy, treesWhy);
+  // Tiny trees and the old-style ones have one kind and one height.
+  const shapedWhy = why(...treeChecks, [!on('legacy-trees-toggle'), 'reason_legacy_trees'],
+    [!(parseFloat(val('scale-value-slider')) < 0.35), 'reason_scale_trees']);
+  for (const id of ['tree-height-slider', 'tree-height-min-input', 'big-trees-slider']) row(id, !shapedWhy, shapedWhy);
+  group('tree-mix-group', !shapedWhy, shapedWhy);
+  const cover = document.getElementById('tree-cover-note');
+  if (cover) cover.hidden = !on('canopy-height-toggle') || val('tree-density-slider') === '100';
+  // Structures & Villages
+  row('structures-input', earth, 'reason_earth');
+  const solidWhy = why([earth, 'reason_earth'], [on('caves-toggle') || on('fillground-toggle'), 'reason_caves_or_fill']);
+  row('strongholds-input', !solidWhy, solidWhy);
+  // A One World needs a village table, which the window has none of.
+  const villageWhy = why([earth, 'reason_earth'], [java, 'reason_java'], [!oneWorld, 'reason_not_one_world'], [on('interior-toggle'), 'reason_interior']);
+  row('villages-toggle', !villageWhy, villageWhy);
+  const lifeWhy = villageWhy || why([on('villages-toggle'), 'reason_villages']);
+  for (const id of ['villagers-slider', 'village-farms-toggle']) row(id, !lifeWhy, lifeWhy);
+  const fieldsVillage = seg('field-water-group') !== 'off' && seg('field-where-group') === 'villages';
+  const placeWhy = fieldsVillage ? null : lifeWhy;
+  row('village-places-input', !placeWhy, placeWhy);
+  row('village-people-input', !placeWhy, placeWhy);
+  group('field-water-group', earth, 'reason_earth');
+  const whereWhy = why([earth, 'reason_earth'], [seg('field-water-group') !== 'off', 'reason_field_water']);
+  group('field-where-group', !whereWhy, whereWhy);
+  const cropWhy = why([earth, 'reason_earth'], [document.querySelector('#field-preset-group .segment.active')?.dataset.fieldPreset !== 'classic', 'reason_fields_classic']);
+  group('field-crops-group', !cropWhy, cropWhy);
   row('meld-cave-style-select', on('caves-toggle'), 'reason_caves');
   group('meld-cave-ores-group', on('caves-toggle'), 'reason_caves');
   const source = seg('meld-osm-source-group');
@@ -4474,8 +4631,20 @@ function refreshAdvancedRows() {
   for (const id of ['meld-ram-budget-input', 'meld-threads-input']) row(id, true);
   row('meld-surface-patches-toggle', earth, 'reason_earth');
   for (const id of ['meld-river-bed-group', 'meld-water-detail-group', 'meld-climate-mode-group']) group(id, earth, 'reason_earth');
+  row('meld-fit-road-slabs-toggle', !limits.objects, limits.objects);
+  row('meld-parked-cars-toggle', !limits.objects, limits.objects);
+  for (const id of ['trees-toggle', 'meld-offline-toggle']) row(id, true);
+  group('meld-road-surface-group', !limits.objects, limits.objects);
+  group('meld-regional-style-group', true);
   refreshTurnRows();
+  // A row's mark and revert are off while it is greyed: redo them when that has changed.
+  const greyed = document.querySelectorAll('#settings-modal .settings-row-unavailable').length;
+  if (greyed !== greyedRows) {
+    greyedRows = greyed;
+    refreshSettingsState();
+  }
 }
+let greyedRows = -1;
 
 // Ground Level for a run into the One World if `oneWorld`, else into a world of its own.
 function groundLevelChoice(oneWorld = isOneWorldEnabled()) {
@@ -4968,6 +5137,8 @@ function turnRequestNow() {
   };
 }
 
+let turnedBy = null;
+
 // Debounced; one request at a time, the newest wins.
 function refreshTurnPreview() {
   const request = turnRequestNow();
@@ -5002,7 +5173,10 @@ async function runTurnPreview() {
   } finally {
     turnBusy = false;
   }
-  if (turnRequest === request && corners) postToMap({ type: 'turnPreview', corners, angle });
+  if (turnRequest === request && corners) {
+    turnedBy = { bbox: request.args.bboxText, angle };
+    postToMap({ type: 'turnPreview', corners, angle });
+  }
   // A plan on show was made before the turn was known.
   if (turnRequest === request && request.args.alignToStreets) refreshDataPlan(true);
   if (turnPending) {
@@ -5011,6 +5185,30 @@ async function runTurnPreview() {
   }
 }
 window.refreshTurnPreview = refreshTurnPreview;
+
+// What the map's Point card (points.js) needs to say where a place is in the world.
+window.arnisPointContext = () => {
+  if (window.arnisInfinite?.isOn()) return window.arnisInfinite.pointContext();
+  if (document.body.classList.contains('mini-on')) return window.arnisMini.pointContext();
+  const chosen = selectedBBox && selectedBBox !== '0.000000 0.000000 0.000000 0.000000' ? selectedBBox : '';
+  const oneWorld = isOneWorldEnabled();
+  const args = turnRequestNow()?.args;
+  const typed = args ? args.rotationAngle : 0;
+  return {
+    mini: false,
+    bedrock: selectedWorldFormat === 'bedrock',
+    searched: searchedPlace,
+    extended: oneWorld && oneWorldInfo?.area_count ? oneWorldInfo.world_path : null,
+    area: chosen ? {
+      bbox: chosen,
+      scale: parseFloat(document.getElementById('scale-value-slider').value) || 1,
+      rotation: turnedBy?.bbox === chosen ? turnedBy.angle : typed,
+      generationMode: document.getElementById('generation-mode-select').value,
+      flags: meldFlags({ oneWorld: false, java: true, caves: false, extendHeight: false, lods: false, plan: true, forKey: true }),
+      oneWorld,
+    } : null,
+  };
+};
 document.addEventListener('change', () => refreshTurnPreview());
 
 // ---- Live mode: the One World on a local Minecraft server, generated around the players ----
@@ -5066,7 +5264,12 @@ function loadLiveInfo() {
 
 function fillLiveVersions() {
   const select = document.getElementById('live-version-select');
-  if (!select || !liveInfo) return;
+  if (!select) return;
+  if (liveServerChoice().server !== 'vanilla') {
+    fillPaperVersions(select);
+    return;
+  }
+  if (!liveInfo) return;
   Array.from(select.options).filter((o) => o.value).forEach((o) => o.remove());
   const auto = select.options[0];
   if (auto) {
@@ -5087,6 +5290,25 @@ function fillLiveVersions() {
   refreshSettingsState();
 }
 
+// Paper runs the stable default unless the user picks its newer beta.
+function fillPaperVersions(select) {
+  Array.from(select.options).filter((o) => o.value).forEach((o) => o.remove());
+  const auto = select.options[0];
+  if (auto) auto.textContent = oneWorldText('live_version_auto', 'Automatic');
+  select.value = '';
+  if (liveServerChoice().server !== 'paper') return;
+  invoke('gui_live_server_info', { server: 'paper', version: null }).then((info) => {
+    if (liveServerChoice().server !== 'paper') return;
+    if (auto) auto.textContent = `${oneWorldText('live_version_auto', 'Automatic')} (${info.version})`;
+    if (info.beta && !Array.from(select.options).some((o) => o.value === info.beta)) {
+      const opt = document.createElement('option');
+      opt.value = info.beta;
+      opt.textContent = `${info.beta} (${oneWorldText('live_beta', 'Beta')})`;
+      select.appendChild(opt);
+    }
+  }).catch((error) => console.error('Failed to read the Paper builds:', error));
+}
+
 function labelLiveViewDistances() {
   const select = document.getElementById('live-view-distance-select');
   if (!select) return;
@@ -5095,14 +5317,73 @@ function labelLiveViewDistances() {
   }
 }
 
-// The version, view distance and LAN only mean something in Live, and stay put while it runs.
+function liveServerNote() {
+  const { server } = liveServerChoice();
+  const name = server[0].toUpperCase() + server.slice(1);
+  return oneWorldText('live_server_note', 'Live on a {server} server on this computer.', { server: name });
+}
+
+// While a Live world runs the card says where to join, who is there and how far it is built.
+function renderLiveCard() {
+  const card = document.getElementById('live-card');
+  if (!card) return;
+  const running = liveActive();
+  card.hidden = !running;
+  if (!running) {
+    document.body.classList.remove('live-players-open');
+    liveRowsOpen.clear();
+    return;
+  }
+  const address = liveStatus.lan_address || liveStatus.address || '';
+  const line = document.getElementById('live-card-address');
+  line.textContent = address || liveStageText(liveStatus);
+  document.getElementById('live-card-copy').hidden = !address;
+  document.getElementById('live-card-counts').textContent = oneWorldText('live_card_counts', 'Players: {players} · Regions built: {regions}',
+    { players: (liveStatus.players || []).length, regions: (liveStatus.ready || []).length });
+  document.getElementById('live-card-stop').disabled = liveStatus.phase === 'stopping';
+  document.getElementById('live-card-counts').setAttribute('aria-expanded', String(document.body.classList.contains('live-players-open')));
+}
+
+// B_Linear is Leaf's own format, so it picks Leaf.
+function liveServerChoice() {
+  const blinear = document.getElementById('live-format-select')?.value === 'blinear';
+  const server = blinear ? 'leaf' : (document.getElementById('live-server-select')?.value || 'vanilla');
+  return { server, blinear };
+}
+
+// The live rows only mean something in Live and in Infinite, and stay put while it runs.
 function refreshLiveRows() {
   const live = isLiveMode();
-  document.getElementById('plan-expand-button').hidden = live || !builtAreas.length;
-  for (const id of ['live-version-row', 'live-view-distance-row', 'live-lan-row']) {
-    const row = document.getElementById(id);
-    if (row) row.style.display = live ? '' : 'none';
+  const infinite = document.body.classList.contains('infinite-on');
+  const shown = live;
+  const { server, blinear } = liveServerChoice();
+  // One switch for every world that can be Live: in Infinite its rows stand in Infinite's own section.
+  const toggle = document.getElementById('live-world-toggle');
+  if (toggle) {
+    toggle.checked = oneWorldMode() === 'live';
+    toggle.disabled = liveActive();
+    const home = infinite ? document.querySelector('#settings-section-infinite .setting-grid') : document.getElementById('one-world-stack');
+    const rows = ['live-world-row', 'live-server-row', 'live-format-row', 'live-version-row', 'live-view-distance-row', 'live-lan-row'].map((id) => document.getElementById(id));
+    if (home && rows[0] && rows[0].parentElement !== home) home.append(...rows.filter(Boolean));
   }
+  document.body.classList.toggle('live-on', live && !infinite);
+  const note = document.getElementById('live-server-note');
+  if (note) {
+    note.hidden = !live || infinite;
+    // only the middle is built first, so the size of the selection is no question (css: live-on area-chosen)
+    note.textContent = `${oneWorldText('live_middle_note', 'Starts with the middle, the rest is built as you walk.')} ${liveServerNote()}`;
+  }
+  document.dispatchEvent(new CustomEvent('arnis-live-mode'));
+  const serverSelect = document.getElementById('live-server-select');
+  if (serverSelect && blinear) serverSelect.value = 'leaf';
+  document.getElementById('plan-expand-button').hidden = live || !builtAreas.length;
+  for (const id of ['live-server-row', 'live-format-row', 'live-version-row', 'live-view-distance-row', 'live-lan-row']) {
+    const row = document.getElementById(id);
+    // Leaf runs the default version, so there is nothing to pick.
+    if (row) row.style.display = shown && !(id === 'live-version-row' && server === 'leaf') ? '' : 'none';
+  }
+  setSettingsRowAvailable('live-server-select', !liveActive() && !blinear, liveActive() ? 'reason_live_running' : null);
+  setSettingsRowAvailable('live-format-select', !liveActive(), 'reason_live_running');
   document.getElementById('one-world-stack')?.classList.toggle('is-open', live);
   // Live needs the server manifest and new map data for each tile. Leave
   // Offline Mode reachable so the user can resolve the conflict here.
@@ -5135,10 +5416,10 @@ function refreshStartButton() {
     fallback = 'Stopping\u2026';
   } else if (liveActive()) {
     key = 'live_stop_button';
-    fallback = 'Stop Live Mode';
+    fallback = 'Stop';
   } else if (isLiveMode()) {
     key = 'live_play';
-    fallback = 'Play Live';
+    fallback = 'Start Live World';
   } else if (plan && plan.done && plan.done < plan.n) {
     key = 'plan_resume';
     fallback = 'Resume ({n} of {m})';
@@ -5289,6 +5570,11 @@ async function copyLiveLanAddress(button, value, address) {
 
 // Resolves to true once the user accepted Mojang's EULA.
 function confirmLiveEula() {
+  return confirmLive(null);
+}
+
+// The live dialog; without `text` it asks for the EULA.
+function confirmLive(text, labels = null) {
   return new Promise((resolve) => {
     const modal = document.getElementById('live-modal');
     const accept = document.getElementById('live-accept');
@@ -5313,6 +5599,22 @@ function confirmLiveEula() {
     cancel.addEventListener('click', onCancel);
     if (close) close.addEventListener('click', onCancel);
     document.addEventListener('keydown', onKey);
+    const eula = modal.querySelector('.dialog-body p');
+    let note = document.getElementById('live-download-text');
+    if (!note) {
+      note = document.createElement('p');
+      note.id = 'live-download-text';
+      eula.after(note);
+    }
+    eula.hidden = !!text;
+    note.hidden = !text;
+    note.textContent = text || '';
+    document.getElementById('live-title').textContent = labels?.title || (text
+      ? oneWorldText('live_download_title', 'Download the server')
+      : oneWorldText('live_eula_title', 'Minecraft EULA'));
+    accept.textContent = labels?.accept || (text
+      ? oneWorldText('live_download_accept', 'Download and play')
+      : oneWorldText('live_eula_accept', 'Accept and play'));
     showModal(modal);
     accept.focus();
   });
@@ -5337,19 +5639,39 @@ function showLiveRefusal(text) {
   info.style.color = '#fa7878';
 }
 
-async function startLive() {
+// Name and size are shown before anything is downloaded; ok is false when the user says no.
+async function confirmLiveDownload(server, version) {
+  if (server === 'vanilla') return { ok: true, download: false };
+  let info;
+  try {
+    info = await invoke('gui_live_server_info', { server, version });
+  } catch (error) {
+    showLiveRefusal(String(error));
+    return { ok: false };
+  }
+  if (info.downloaded) return { ok: true, download: false };
+  const channel = info.mark ? ` (${info.mark})` : '';
+  const ok = await confirmLive(oneWorldText('live_download_text',
+    "Download {file}{channel}, {size} MB, from {from}? On its first start the server also fetches Minecraft's own files.",
+    { file: info.file, channel, size: info.megabytes, from: info.from }));
+  return { ok, download: ok };
+}
+
+// `infiniteSeed` starts an Infinite world instead of the One World.
+async function startLive(infiniteSeed = null) {
   if (liveActive()) return;
   if (offlineModeOn()) {
     showLiveRefusal(oneWorldText('reason_offline', 'Turn off Offline Mode.'));
     return;
   }
+  const infinite = infiniteSeed !== null;
   if (!savePath) {
     showLiveRefusal(oneWorldText('one_world_no_save_path', 'Set the Minecraft saves folder in Settings first'));
     return;
   }
   const destination = savePath;
   const folder = oneWorldFolderName();
-  const ready = () => !liveActive() && isLiveMode() && !offlineModeOn()
+  const ready = () => !liveActive() && (infinite || isLiveMode()) && !offlineModeOn()
     && destination === savePath && folder === oneWorldFolderName();
   const info = liveInfo || await loadLiveInfo();
   if (!info || info.error) {
@@ -5359,11 +5681,11 @@ async function startLive() {
   if (!ready()) return;
   // A lock is left to the backend: it may be a server an earlier Arnis left running.
   const world = oneWorldInfo;
-  if (world && world.foreign) {
+  if (!infinite && world && world.foreign) {
     renderOneWorldStatus();
     return;
   }
-  if (!liveHasSelection() && !(world && world.exists)) {
+  if (!infinite && !liveHasSelection() && !(world && world.exists)) {
     setBboxSelectionInfo(document.getElementById('bbox-selection-info'), "select_location_first", "#fa7878");
     return;
   }
@@ -5376,6 +5698,24 @@ async function startLive() {
     if (!(await confirmLiveEula())) return;
     acceptEula = true;
   }
+  const { server, blinear } = liveServerChoice();
+  // Paper's list holds only what the user picked on purpose; Leaf takes the default.
+  const picked = document.getElementById('live-version-select')?.value || null;
+  const version = server === 'leaf' ? null : picked;
+  const download = await confirmLiveDownload(server, version);
+  if (!download.ok) return;
+  let stopLeftover = false;
+  const left = await invoke('gui_live_leftover', {
+    savePath,
+    worldName: oneWorldFolderName(),
+    infiniteSeed: infinite ? String(infiniteSeed) : null
+  }).catch(() => null);
+  if (left) {
+    stopLeftover = await confirmLive(oneWorldText('live_leftover_text',
+      'A {server} server Arnis started earlier is still running on this world. Stop it and save the world first?',
+      { server: left }), { title: oneWorldText('live_leftover_title', 'Server still running'), accept: oneWorldText('live_leftover_accept', 'Stop it and play') });
+    if (!stopLeftover) return;
+  }
   if (!ready()) return;
 
   const settings = readGenerationSettings(true);
@@ -5387,7 +5727,7 @@ async function startLive() {
   }
   // A selection starts play once; played again unchanged, players go on where they left.
   const startKey = [oneWorldFolderName(), savePath, selectedBBox, JSON.stringify(spawnPoint)].join('|');
-  const useSelection = liveHasSelection() &&
+  const useSelection = !infinite && liveHasSelection() &&
     !(world && world.exists && localStorage.getItem(LIVE_START_KEY) === startKey);
   const versionSelect = document.getElementById('live-version-select');
   const viewSelect = document.getElementById('live-view-distance-select');
@@ -5395,7 +5735,12 @@ async function startLive() {
   const options = {
     savePath: savePath,
     worldName: oneWorldFolderName(),
-    version: (versionSelect && versionSelect.value) || null,
+    version,
+    stopLeftover,
+    server,
+    blinear,
+    allowDownload: download.download,
+    infiniteSeed: infinite ? String(infiniteSeed) : null,
     viewDistance: parseInt(viewSelect && viewSelect.value, 10) || 12,
     lan: !!(lanToggle && lanToggle.checked),
     acceptEula: acceptEula,
@@ -5432,6 +5777,7 @@ async function startLive() {
     gamemode: settings.gamemode,
     worldTime: settings.worldTime,
     mobSpawning: settings.mobSpawning,
+    startBook: settings.startBook,
     messages: liveGameMessages()
   };
   liveStatus = { phase: 'starting', stage: 'starting' };
@@ -5495,6 +5841,25 @@ function livePlayerFace(head, name) {
   return blank;
 }
 
+// A player's row opens what can be done with them (op, kick, ban, unban).
+const liveRowsOpen = new Set();
+function livePlayerItem(className, name) {
+  const row = document.createElement('li');
+  row.className = className;
+  row.classList.toggle('is-open', liveRowsOpen.has(name));
+  row.tabIndex = 0;
+  const flip = (event) => {
+    if (event.target.closest('.live-player-actions')) return;
+    liveRowsOpen[liveRowsOpen.has(name) ? 'delete' : 'add'](name);
+    row.classList.toggle('is-open');
+  };
+  row.addEventListener('click', flip);
+  row.addEventListener('keydown', (event) => {
+    if (event.target === row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); flip(event); }
+  });
+  return row;
+}
+
 function renderLivePlayers() {
   const card = document.getElementById('live-players');
   if (!card) return;
@@ -5518,8 +5883,7 @@ function renderLivePlayers() {
   const list = document.getElementById('live-players-list');
   list.textContent = '';
   for (const p of players) {
-    const row = document.createElement('li');
-    row.className = 'live-player';
+    const row = livePlayerItem('live-player', p.name);
     row.appendChild(livePlayerFace(p.head, p.name));
     const who = document.createElement('span');
     who.className = 'live-player-who';
@@ -5560,8 +5924,7 @@ function renderLivePlayers() {
   bannedBox.hidden = banned.length === 0;
   bannedList.textContent = '';
   for (const n of banned) {
-    const row = document.createElement('li');
-    row.className = 'live-player is-banned';
+    const row = livePlayerItem('live-player is-banned', n);
     row.appendChild(livePlayerFace(null, n));
     const who = document.createElement('span');
     who.className = 'live-player-who';
@@ -5611,8 +5974,19 @@ function onLiveStatus() {
     document.body.classList.toggle('live-running', liveActive());
     refreshSettingsState();
   }
+  renderLiveCard();
   renderLivePlayers();
   renderOneWorldStatus();
+  // The Infinite page opens its void where land is built.
+  window.arnisInfinite?.live?.(liveStatus && (liveActive() || liveStatus.phase === 'failed') ? {
+    ready: liveStatus.ready || [],
+    building: liveStatus.building || [],
+    players: (liveStatus.players || []).map(({ name, x, z, head }) => ({ name, x, z, head })),
+    seed: liveStatus.seed,
+    phase: liveStatus.phase,
+    message: liveStatus.error || liveStatus.message,
+    address: liveStatus.address
+  } : null);
   postToMap({
     type: 'livePlayers',
     active: liveActive(),
@@ -5630,10 +6004,44 @@ function initLive() {
   const modal = document.getElementById('live-modal');
   if (modal) closeOnBackdrop(modal, () => document.getElementById('live-cancel')?.click());
   document.getElementById('live-version-select')?.addEventListener('change', (event) => {
+    if (liveServerChoice().server !== 'vanilla') return;
     if (event.target.value) localStorage.setItem(LIVE_VERSION_KEY, event.target.value);
     else localStorage.removeItem(LIVE_VERSION_KEY);
   });
   labelLiveViewDistances();
+  window.arnisLive = { startInfinite: (seed) => startLive(String(seed)), stop: stopLive, wanted: () => isLiveMode(), note: liveServerNote };
+  document.getElementById('live-card-stop')?.addEventListener('click', async () => {
+    const ok = await confirmLive(oneWorldText('live_stop_text', 'The world is saved.'),
+      { title: oneWorldText('live_stop_title', 'Stop the server?'), accept: oneWorldText('live_stop_accept', 'Stop') });
+    if (ok) stopLive();
+  });
+  document.getElementById('live-card-copy')?.addEventListener('click', () => {
+    navigator.clipboard?.writeText(document.getElementById('live-card-address').textContent).catch(() => {});
+  });
+  document.getElementById('live-card-counts')?.addEventListener('click', (event) => {
+    event.currentTarget.setAttribute('aria-expanded', String(document.body.classList.toggle('live-players-open')));
+  });
+  // Off goes back to what One World was before.
+  let beforeLive = 'off';
+  document.getElementById('live-world-toggle')?.addEventListener('change', (event) => {
+    const segment = (mode) => document.querySelector(`#one-world-group .segment[data-one-world="${mode}"]`);
+    if (event.target.checked) {
+      beforeLive = oneWorldMode();
+      if (selectedWorldFormat !== 'java') setWorldFormat('java'); // Live plays a Java server
+      segment('live')?.click();
+    } else segment(beforeLive)?.click();
+    refreshLiveRows();
+  });
+  refreshLiveRows();
+  // Lets the Infinite card know Play live is there.
+  window.arnisInfinite?.live?.(null);
+  for (const id of ['live-server-select', 'live-format-select']) {
+    document.getElementById(id)?.addEventListener('change', () => {
+      refreshLiveRows();
+      fillLiveVersions();
+    });
+  }
+  new MutationObserver(refreshLiveRows).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   // "Teleport here" in the map's right-click menu.
   window.addEventListener('message', (event) => {
     const mapFrame = document.querySelector('.map-container');
@@ -5730,13 +6138,15 @@ function handleWorldSelectionError(errorCode) {
     1: "minecraft_directory_not_found",
     2: "world_in_use",
     3: "failed_to_create_world",
-    4: "no_world_selected_error"
+    4: "no_world_selected_error",
+    5: "save_folder_not_writable"
   };
 
   const errorKey = errorKeys[errorCode] || "unknown_error";
   const progressInfo = document.getElementById('progress-info');
   localizeElement(window.localization, { element: progressInfo }, errorKey);
   progressInfo.style.color = "#fa7878";
+  worldErrorShown = true;
   worldPath = "";
   setWorldNameLabel("");
   console.error(errorCode);
@@ -5751,6 +6161,10 @@ let bakeRunning = false;
 // canEditCustomWorldName()).
 function setGenerationButtonEnabled(enabled, prewarm = false) {
   generationButtonEnabled = enabled;
+  // the Android app keeps the screen on and a service running while a world is made
+  window.ArnisAndroid?.busy?.(!enabled);
+  // a generation needs the memory and the processor: the 3D preview's hidden frame goes and none is made
+  document.querySelector('.map-container')?.contentWindow?.preview3d?.busy(!enabled);
   if (!enabled) document.getElementById('run-confirm').hidden = true;
   showRunControls(!enabled, prewarm);
   redrawProjects();
@@ -5821,6 +6235,7 @@ function readGenerationSettings(oneWorld) {
     mobSpawning: getMobSpawning(),
     mapItem: oneWorld && typeof oneWorldInfo?.map_item === 'boolean'
       ? oneWorldInfo.map_item : enabledToggle('map-item-toggle'),
+    startBook: checked("start-book-toggle"),
     signage: segment("signage-group", "signage", "none"),
     mapillaryToken: getFacadesEnabled() ? getMapillaryToken() : '',
     facadesEnabled: getFacadesEnabled(),
@@ -5866,8 +6281,15 @@ async function startGeneration(confirmed = false, prewarm = false) {
     if (!(await pending) || destination !== selectedWorldFormat
       || selection !== (isPiecesJob() ? currentCellsKey() : null)) return;
   }
-  if (generationButtonEnabled === false) {
+  if (generationButtonEnabled === false || document.body.classList.contains('area-too-large')) {
     return;
+  }
+  if (!prewarm) {
+    clearWarnings();
+    // The toggle is greyed in a One World, so say here that a ticked one is left out.
+    if (isOneWorldEnabled() && document.getElementById('villages-toggle')?.checked) {
+      warnNoVillageTable();
+    }
   }
   // The backend refuses a run during a bake only after a new world was made for it.
   if (bakeRunning) {
@@ -5917,6 +6339,8 @@ async function startGeneration(confirmed = false, prewarm = false) {
 
   try {
     if (!selectedBBox || selectedBBox == "0.000000 0.000000 0.000000 0.000000") {
+      // On a phone the tap goes on to what is missing: the area tool.
+      if (window.arnisPhone?.drawArea()) return;
       const bboxSelectionInfo = document.getElementById('bbox-selection-info');
       setBboxSelectionInfo(bboxSelectionInfo, "select_location_first", "#fa7878");
       return;
@@ -6035,6 +6459,11 @@ async function startGeneration(confirmed = false, prewarm = false) {
         handleWorldSelectionError(error);
         return;
       }
+    }
+
+    // Said once the world exists, so a run that could not start does not leave it behind.
+    if (!prewarm && selectedWorldFormat === 'java' && document.querySelector('#meld-region-format-group .segment.active')?.dataset.v === 'blinear') {
+      addWarning(oneWorldText('run_warning_blinear', "B_Linear: Normal Minecraft can't open it in singleplayer."));
     }
 
     // Clear any existing world preview since we're generating a new one.

@@ -574,7 +574,10 @@ pub fn apply_land_cover_repair(
     }
 
     // Shadow blobs on slopes are not water; drop them before anything levels around them.
+    use crate::caves::prof;
+    let t = if *prof::ON { prof::process_cpu() } else { 0 };
     let dropped = drop_water_on_steep_terrain(heights, &mut land_cover.grid, m_per_cell);
+    let t = prof::plap("lc_steep", t);
 
     // Returns a bool grid marking which cells were actually flattened to the
     // water-surface level. Misclassified wall cells inside narrow canyon
@@ -595,6 +598,10 @@ pub fn apply_land_cover_repair(
     };
     let is_water_surface =
         level_water_surfaces_with(heights, &land_cover.grid, m_per_cell, &measured);
+    if crate::mini_earth::on() {
+        snap_to_sea(heights, &is_water_surface);
+    }
+    let t = prof::plap("lc_level", t);
 
     // Reclassify LC_WATER cells that weren't actually flattened to water
     // surface (ESA-misclassified riverbank walls / piers / shoreline
@@ -615,6 +622,7 @@ pub fn apply_land_cover_repair(
         // classification.
         land_cover.invalidate_water_blend_grid();
     }
+    let t = prof::plap("lc_reclass", t);
 
     // Smooth before pull; otherwise the Gaussian raises pulled cells back up.
     // The Gaussian dominates this step's cost, so it drives the reported progress.
@@ -625,8 +633,23 @@ pub fn apply_land_cover_repair(
         built_up_sigma_cells,
         report,
     );
+    let t = prof::plap("lc_gauss", t);
     if coastal_pull_distance_cells > 0 {
         pull_coastal_land_toward_water(heights, is_water_surface, coastal_pull_distance_cells);
+    }
+    prof::plap("lc_pull", t);
+}
+
+/// Water this close to 0 m is the sea of a mini earth, whose elevation model holds the water
+/// surface: interpolating towards the shore lifts it a block or two, and a long coast reads as
+/// flowing water that keeps those steps.
+fn snap_to_sea(heights: &mut [Vec<f64>], water: &[Vec<bool>]) {
+    for (row, water) in heights.iter_mut().zip(water) {
+        for (h, _) in row.iter_mut().zip(water).filter(|(_, w)| **w) {
+            if h.abs() < 2.5 {
+                *h = 0.0;
+            }
+        }
     }
 }
 
@@ -744,7 +767,10 @@ fn level_water_surfaces_with(
                                 fallback: f64,
                                 reach: bool|
      -> (Vec<(u32, u32, f32)>, usize) {
+        use crate::caves::prof;
+        let t = if *prof::ON { prof::process_cpu() } else { 0 };
         let bank_dist = bank_dist.get_or_init(|| bank_distances(lc_grid, m_per_cell));
+        let t = prof::plap("lv_bank", t);
         // A reach's walls that fall away from the body it left are that body's waterfall.
         let from_body = reach.then(|| steps_from_other_water(cells, members, lc_grid, fall_reach));
         let falls: Vec<bool> = {
@@ -767,6 +793,7 @@ fn level_water_surfaces_with(
                 set_bit(&mut walls_mask, y * w + x);
             }
         }
+        let t = prof::plap("lv_falls", t);
         // Below level water the ground falls from a lip, not from a bank: a falls face.
         let mut walls: Vec<bool> = {
             let falling: &[u64] = &walls_mask;
@@ -794,16 +821,31 @@ fn level_water_surfaces_with(
                 wall_count += 1;
             }
         }
+        let t = prof::plap("lv_walls", t);
         let members: &[u64] = members;
+        let (r, n) = (LOCAL_SURFACE_RADIUS, MIN_LOCAL_SAMPLES);
+        let wanted: Vec<bool> = cells
+            .iter()
+            .zip(&walls)
+            .map(|(&c, &wall)| {
+                let (cx, cy) = at(c);
+                !wall && heights[cy][cx].is_finite()
+            })
+            .collect();
+        let medians = (!reach && !*SLOW_MEDIAN)
+            .then(|| local_water_medians(heights, members, cells, &wanted, r, n))
+            .flatten();
         let surfaces = cells
             .par_iter()
-            .zip(&walls)
-            .filter_map(|(&c, &wall)| {
+            .zip(&wanted)
+            .enumerate()
+            .filter_map(|(i, (&c, &wanted))| {
                 let (cx, cy) = at(c);
-                (!wall && heights[cy][cx].is_finite()).then(|| {
-                    let (r, n) = (LOCAL_SURFACE_RADIUS, MIN_LOCAL_SAMPLES);
+                wanted.then(|| {
                     let surface = if reach {
                         local_reach_median(heights, members, lc_grid, cx, cy, r, n)
+                    } else if let Some(m) = &medians {
+                        m[i]
                     } else {
                         local_water_median(heights, members, cx, cy, r, n)
                     }
@@ -812,6 +854,7 @@ fn level_water_surfaces_with(
                 })
             })
             .collect::<Vec<(u32, u32, f32)>>();
+        prof::plap("lv_median", t);
         (surfaces, wall_count)
     };
 
@@ -884,7 +927,9 @@ fn level_water_surfaces_with(
             for (x, y) in body.iter().copied().map(at) {
                 set_bit(&mut in_body, y * w + x);
             }
-            if iqr > FLOWING_IQR_THRESHOLD_M {
+            // A body some runs see only in part takes the local surface, as a river does,
+            // so every run gives a cell the same level.
+            if iqr > FLOWING_IQR_THRESHOLD_M || !judged_whole(cell_box(&body), w, h) {
                 // ── Flowing water (river-like) ─────────────────────────
                 // Use a per-cell local median surface so the gradient is
                 // preserved. Skip the adjacent-land clamp — that's meant
@@ -1006,6 +1051,11 @@ fn level_water_surfaces_with(
     drop(in_body);
     drop(marks);
     drop(bank_dist);
+    let t_smooth = if *crate::caves::prof::ON {
+        crate::caves::prof::process_cpu()
+    } else {
+        0
+    };
     let sigma_cells = if m_per_cell > 0.0 && m_per_cell.is_finite() {
         (FLOW_SMOOTH_SIGMA_M / m_per_cell).min(64.0)
     } else {
@@ -1049,6 +1099,7 @@ fn level_water_surfaces_with(
         }
     }
     drop(walls_mask);
+    crate::caves::prof::plap("lv_smooth", t_smooth);
 
     if components_leveled > 0 {
         if flowing_components > 0 {
@@ -1232,6 +1283,189 @@ fn local_water_median(
     let mid = samples.len() / 2;
     samples.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap());
     Some(samples[mid])
+}
+
+/// `ARNIS_SLOW_MEDIAN=1`: every flowing cell's local median by the full window scan (A/B).
+static SLOW_MEDIAN: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("ARNIS_SLOW_MEDIAN").is_ok_and(|v| v == "1"));
+
+/// [`local_water_median`] of every `wanted` cell (None elsewhere), the same values, by a
+/// window that slides along each row instead of gathering and selecting 625 samples a cell.
+///
+/// The samples of the cells' box are replaced by their rank among its distinct values, and the
+/// window keeps a count per rank (and per block of 64 ranks): the sample at sorted position
+/// `n / 2` is the lowest rank whose running count passes `n / 2`, found from the previous
+/// median's block. Equal samples have equal bits, so that rank's value is the one
+/// `select_nth` picks; the one exception, zeros of both signs in one box, keeps the scan
+/// (`None`), as does a box over 16 M cells.
+#[allow(clippy::needless_range_loop)]
+fn local_water_medians(
+    heights: &[Vec<f64>],
+    members: &[u64],
+    cells: &[Cell],
+    wanted: &[bool],
+    radius: i32,
+    min_samples: usize,
+) -> Option<Vec<Option<f64>>> {
+    const BLOCK: usize = 64;
+    let gh = heights.len();
+    let gw = heights.first()?.len();
+    let r = radius.max(0) as usize;
+    let (mut x0, mut x1, mut y0, mut y1) = (usize::MAX, 0, usize::MAX, 0);
+    for (x, y) in cells.iter().copied().map(at) {
+        (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+    }
+    if cells.is_empty() {
+        return Some(Vec::new());
+    }
+    // Every window of every cell lies inside this box.
+    let (x0, y0) = (x0.saturating_sub(r), y0.saturating_sub(r));
+    let (x1, y1) = ((x1 + r).min(gw - 1), (y1 + r).min(gh - 1));
+    let bw = x1 - x0 + 1;
+    if bw * (y1 - y0 + 1) > 1 << 24 {
+        return None;
+    }
+    // (value, box index) of every sample, sorted: ranks in one pass.
+    let mut samples: Vec<(f64, u32)> = Vec::new();
+    let mut zeros = [false; 2];
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let v = heights[y][x];
+            if get_bit(members, y * gw + x) && v.is_finite() {
+                if v == 0.0 {
+                    zeros[usize::from(v.is_sign_negative())] = true;
+                }
+                samples.push((v, ((y - y0) * bw + (x - x0)) as u32));
+            }
+        }
+    }
+    if zeros[0] && zeros[1] {
+        return None;
+    }
+    samples.par_sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let mut rank = vec![u32::MAX; bw * (y1 - y0 + 1)];
+    let mut values: Vec<f64> = Vec::new();
+    for &(v, i) in &samples {
+        if values.last() != Some(&v) {
+            values.push(v);
+        }
+        rank[i as usize] = (values.len() - 1) as u32;
+    }
+    drop(samples);
+    let nranks = values.len();
+
+    let mut order: Vec<usize> = (0..cells.len()).filter(|&i| wanted[i]).collect();
+    order.sort_unstable_by_key(|&i| (cells[i].1, cells[i].0));
+    let rows: Vec<&[usize]> = order.chunk_by(|&a, &b| cells[a].1 == cells[b].1).collect();
+    let found: Vec<Vec<(usize, Option<f64>)>> = rows
+        .par_iter()
+        .map_init(
+            || RankCounts::new(nranks, BLOCK),
+            |hist, row| {
+                let y = at(cells[row[0]]).1;
+                let (wy0, wy1) = (y.saturating_sub(r) - y0, (y + r).min(gh - 1) - y0);
+                let span = |x: usize| (x.saturating_sub(r) - x0, (x + r).min(gw - 1) - x0);
+                let column = |hist: &mut RankCounts, bx: usize, add: bool| {
+                    for by in wy0..=wy1 {
+                        let k = rank[by * bw + bx];
+                        if k != u32::MAX {
+                            hist.change(k as usize, add);
+                        }
+                    }
+                };
+                let mut prev: Option<(usize, usize)> = None;
+                let mut out = Vec::with_capacity(row.len());
+                for &i in *row {
+                    let (a2, b2) = span(at(cells[i]).0);
+                    match prev {
+                        Some((a, b)) if a2 <= b + 1 => {
+                            (a..a2).for_each(|bx| column(hist, bx, false));
+                            (b + 1..=b2).for_each(|bx| column(hist, bx, true));
+                        }
+                        Some((a, b)) => {
+                            (a..=b).for_each(|bx| column(hist, bx, false));
+                            (a2..=b2).for_each(|bx| column(hist, bx, true));
+                        }
+                        None => (a2..=b2).for_each(|bx| column(hist, bx, true)),
+                    }
+                    prev = Some((a2, b2));
+                    let m = (hist.n >= min_samples).then(|| values[hist.nth(hist.n / 2)]);
+                    out.push((i, m));
+                }
+                if let Some((a, b)) = prev {
+                    (a..=b).for_each(|bx| column(hist, bx, false));
+                }
+                out
+            },
+        )
+        .collect();
+    let mut medians = vec![None; cells.len()];
+    for (i, m) in found.into_iter().flatten() {
+        medians[i] = m;
+    }
+    Some(medians)
+}
+
+/// Sample counts per rank and per block of ranks, with a cursor: `block` and the count of
+/// samples in the blocks under it (see [`local_water_medians`]).
+struct RankCounts {
+    fine: Vec<u16>,
+    coarse: Vec<u32>,
+    shift: u32,
+    n: usize,
+    block: usize,
+    under: usize,
+}
+
+impl RankCounts {
+    fn new(ranks: usize, block: usize) -> Self {
+        let shift = block.trailing_zeros();
+        Self {
+            fine: vec![0; ranks],
+            coarse: vec![0; ranks.div_ceil(block) + 1],
+            shift,
+            n: 0,
+            block: 0,
+            under: 0,
+        }
+    }
+
+    #[inline]
+    fn change(&mut self, k: usize, add: bool) {
+        let b = k >> self.shift;
+        if add {
+            self.fine[k] += 1;
+            self.coarse[b] += 1;
+            self.n += 1;
+            self.under += usize::from(b < self.block);
+        } else {
+            self.fine[k] -= 1;
+            self.coarse[b] -= 1;
+            self.n -= 1;
+            self.under -= usize::from(b < self.block);
+        }
+    }
+
+    /// The rank at sorted position `k` (< n): the lowest rank whose running count passes `k`.
+    fn nth(&mut self, k: usize) -> usize {
+        while self.under > k {
+            self.block -= 1;
+            self.under -= self.coarse[self.block] as usize;
+        }
+        while self.under + self.coarse[self.block] as usize <= k {
+            self.under += self.coarse[self.block] as usize;
+            self.block += 1;
+        }
+        let mut c = self.under;
+        let start = self.block << self.shift;
+        for (j, &f) in self.fine[start..].iter().enumerate() {
+            c += f as usize;
+            if c > k {
+                return start + j;
+            }
+        }
+        unreachable!("k < n")
+    }
 }
 
 /// Steps from each cell of a reach (set bits of `members`) to water outside it, up to `cap`.
@@ -2099,6 +2333,36 @@ fn water_surface_slope(
     Some((gx * gx + gz * gz).sqrt())
 }
 
+/// Widest water body (cells along x or z) whose whole-body tests a One World run may take:
+/// with a margin of this many cells past every area, any run that writes a cell of such a
+/// body sees all of it. Wider bodies, and any body cut by the grid's edge, take only the local
+/// rules, so neighbouring runs decide the same. `usize::MAX` (the default) off One World.
+pub static WHOLE_WATER_MAX: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// `WHOLE_WATER_MAX` now.
+pub fn whole_water_max() -> usize {
+    WHOLE_WATER_MAX.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether a water body with this cell bounding box may be judged as a whole.
+fn judged_whole((x0, y0, x1, y1): (usize, usize, usize, usize), w: usize, h: usize) -> bool {
+    let max = WHOLE_WATER_MAX.load(std::sync::atomic::Ordering::Relaxed);
+    max == usize::MAX
+        || (x0 > 0 && y0 > 0 && x1 + 1 < w && y1 + 1 < h && x1 - x0 < max && y1 - y0 < max)
+}
+
+/// Bounding box `(x0, y0, x1, y1)` of cells.
+fn cell_box(cells: &[Cell]) -> (usize, usize, usize, usize) {
+    cells
+        .iter()
+        .copied()
+        .map(at)
+        .fold((usize::MAX, usize::MAX, 0, 0), |(a, b, c, d), (x, y)| {
+            (a.min(x), b.min(y), c.max(x), d.max(y))
+        })
+}
+
 /// Drop small `LC_WATER` components that sit on steep terrain.
 ///
 /// ESA mistakes deeply shadowed slopes for water (canyon walls, alpine north faces).
@@ -2149,10 +2413,12 @@ fn drop_water_on_steep_terrain(
             }
             component.clear();
             let mut size = 0usize;
+            let mut bx = (start_x, start_y, start_x, start_y);
             queue.push_back((start_x, start_y));
             set_bit(&mut visited, start_y * w + start_x);
             while let Some((x, y)) = queue.pop_front() {
                 size += 1;
+                bx = (bx.0.min(x), bx.1.min(y), bx.2.max(x), bx.3.max(y));
                 // Oversize components are rejected below, so stop storing their cells.
                 if size <= max_cells + 1 {
                     component.push((x as u32, y as u32));
@@ -2170,7 +2436,8 @@ fn drop_water_on_steep_terrain(
                     }
                 }
             }
-            if size > max_cells {
+            // Seen in part by some runs: left as water everywhere.
+            if size > max_cells || !judged_whole(bx, w, h) {
                 continue;
             }
             let mut slopes: Vec<f64> = component
@@ -2400,7 +2667,9 @@ fn pull_coastal_land_toward_water(
 /// terrain, the binary classification mask is itself blurred with the same
 /// kernel, yielding a soft 0–1 weight that we lerp with:
 ///
-///     out[y][x] = (1 − mask[y][x]) · original[y][x] + mask[y][x] · blurred[y][x]
+/// ```text
+/// out[y][x] = (1 − mask[y][x]) · original[y][x] + mask[y][x] · blurred[y][x]
+/// ```
 ///
 /// A very small sigma (< 1.5 cells) produces no visible smoothing, so we
 /// skip the whole pass in that case (e.g. on coarse AWS fallback where the
@@ -2463,6 +2732,14 @@ fn blend_built_up_blur(
     let kernel = create_gaussian_kernel(kernel_size, sigma_cells);
     let half = kernel_size as i32 / 2;
     let reach = half as usize;
+    // Only cells with built-up land in the kernel square (`near`) can get a mask over 0: at
+    // the others both mask blurs see nothing but 0 and give exactly 0, which the blend skips.
+    // So the heights are blurred only where a `near` cell reads them: across a row, at cells
+    // with built-up land within the kernel across and twice the kernel along (`reads`); the
+    // other cells hold NaN and are never read. Column groups with no `near` cell are skipped.
+    let built = |c: &u8| *c == LC_BUILT_UP;
+    let near = dilate_cells(lc_grid, w, reach, reach, built);
+    let reads = dilate_cells(lc_grid, w, reach, 2 * reach, built);
 
     // Horizontal blurs of rows `first..`, made before any blend touched them.
     let mut rows_h: VecDeque<Vec<f64>> = VecDeque::new();
@@ -2482,12 +2759,10 @@ fn blend_built_up_blur(
             .into_par_iter()
             .map(|y| {
                 let (row, water) = (&heights[y], &is_water_surface[y]);
-                let blurred = blur_line(
-                    w,
-                    &kernel,
-                    half,
-                    |i| if water[i] { f64::NAN } else { row[i] },
-                );
+                let vals: Vec<f64> = (0..w)
+                    .map(|i| if water[i] { f64::NAN } else { row[i] })
+                    .collect();
+                let blurred = blur_values_at(&vals, &kernel, half, &bit_runs(&reads, y * w, w));
                 let built: Vec<f64> = lc_grid[y][..w]
                     .iter()
                     .map(|&c| if c == LC_BUILT_UP { 1.0 } else { 0.0 })
@@ -2509,6 +2784,16 @@ fn blend_built_up_blur(
             .into_par_iter()
             .map(|gx| {
                 let gw = BLUR_GROUP.min(w - gx);
+                if !(y0..y1).any(|y| (gx..gx + gw).any(|x| get_bit(&near, y * w + x))) {
+                    // No cell of this group blends: `gw` 0 skips it below.
+                    return BlurredGroup {
+                        gx,
+                        gw: 0,
+                        built: Vec::new(),
+                        from: 0,
+                        blurred: Vec::new(),
+                    };
+                }
                 let gather = |rows: &VecDeque<Vec<f64>>, binary: bool, range: Range<usize>| {
                     let mut cols: Vec<Vec<f64>> = vec![Vec::with_capacity(rows.len()); gw];
                     for row in rows {
@@ -2796,13 +3081,59 @@ fn blur_values_range(
     out
 }
 
+/// `blur_values` at the cells of `ranges` only (each the same as the full call's), NaN at
+/// the others.
+fn blur_values_at(
+    vals: &[f64],
+    kernel: &[f64],
+    half: i32,
+    ranges: &[std::ops::Range<usize>],
+) -> Vec<f64> {
+    let mut out = vec![f64::NAN; vals.len()];
+    let h = half as usize;
+    for r in ranges {
+        // The range and what its windows reach, so a range costs its own length only.
+        let (first, last) = (r.start.saturating_sub(h), (r.end + h).min(vals.len()));
+        let part = blur_values_range(
+            &vals[first..last],
+            kernel,
+            half,
+            false,
+            r.start - first..r.end - first,
+        );
+        out[r.clone()].copy_from_slice(&part);
+    }
+    out
+}
+
 /// Cells `weighed` sums at once.
 const LANES: usize = 16;
 
 /// The kernel's sums over the windows starting at the first `N` of `vals`, each in tap order.
+fn weighed<const N: usize>(vals: &[f64], kernel: &[f64]) -> [f64; N] {
+    // The same steps four at a time: no sum is made in another order.
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2")]
+        unsafe fn wide<const N: usize>(vals: &[f64], kernel: &[f64]) -> [f64; N] {
+            weighed_steps(vals, kernel)
+        }
+        if N > 1 && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has AVX2.
+            return unsafe { wide(vals, kernel) };
+        }
+    }
+    narrow(vals, kernel)
+}
+
 /// Not inlined, as the sums then went to memory at every tap.
 #[inline(never)]
-fn weighed<const N: usize>(vals: &[f64], kernel: &[f64]) -> [f64; N] {
+fn narrow<const N: usize>(vals: &[f64], kernel: &[f64]) -> [f64; N] {
+    weighed_steps(vals, kernel)
+}
+
+#[inline(always)]
+fn weighed_steps<const N: usize>(vals: &[f64], kernel: &[f64]) -> [f64; N] {
     let mut sums = [0.0f64; N];
     let vals = &vals[..kernel.len() + N - 1];
     for (&k, window) in kernel.iter().zip(vals.windows(N)) {
@@ -2975,6 +3306,61 @@ impl<'a> MaskBlur<'a> {
 }
 
 /// `out[i]` = how many of `values[..i]` satisfy `hit`.
+/// Bitset (row-major, `w` wide) of the cells with a `hit` cell within `rx` across and `ry` along.
+fn dilate_cells(
+    grid: &[Vec<u8>],
+    w: usize,
+    rx: usize,
+    ry: usize,
+    hit: impl Fn(&u8) -> bool,
+) -> Vec<u64> {
+    let h = grid.len();
+    let mut out = vec![0u64; (w * h).div_ceil(64)];
+    let mut col = vec![0u32; w];
+    let mut pre = vec![0u32; w + 1];
+    let (mut added, mut removed) = (0usize, 0usize);
+    for y in 0..h {
+        // Column counts over rows y - ry ..= y + ry.
+        while added < h && added <= y + ry {
+            for (c, v) in col.iter_mut().zip(&grid[added]) {
+                *c += u32::from(hit(v));
+            }
+            added += 1;
+        }
+        while removed + ry < y {
+            for (c, v) in col.iter_mut().zip(&grid[removed]) {
+                *c -= u32::from(hit(v));
+            }
+            removed += 1;
+        }
+        for x in 0..w {
+            pre[x + 1] = pre[x] + u32::from(col[x] > 0);
+        }
+        for x in 0..w {
+            if pre[(x + rx + 1).min(w)] > pre[x.saturating_sub(rx)] {
+                set_bit(&mut out, y * w + x);
+            }
+        }
+    }
+    out
+}
+
+/// The runs of set bits in `bits[start..start + len]`, as ranges of `0..len`.
+fn bit_runs(bits: &[u64], start: usize, len: usize) -> Vec<std::ops::Range<usize>> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < len {
+        if get_bit(bits, start + i) {
+            let j = (i..len).find(|&j| !get_bit(bits, start + j)).unwrap_or(len);
+            runs.push(i..j);
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    runs
+}
+
 fn prefix_counts<T>(values: &[T], hit: impl Fn(&T) -> bool) -> Vec<u32> {
     let mut out = Vec::with_capacity(values.len() + 1);
     let mut n = 0u32;
@@ -3204,6 +3590,18 @@ impl ElevationAffine {
         }
     }
 
+    /// The height above the sea of a world y; the way back from `y_for_metres`.
+    pub fn metres_at(&self, y: f64) -> f64 {
+        let straight = self.min_height_m + (y - self.ground_level as f64) / self.blocks_per_meter;
+        match self.soft_top {
+            Some(top) if straight > top.knee_m => {
+                let over = (straight - top.knee_m) * self.blocks_per_meter / top.width_blocks;
+                top.knee_m + top.width_blocks * over.sinh() / self.blocks_per_meter
+            }
+            _ => straight,
+        }
+    }
+
     /// One mapping for all land on Earth: `scale` blocks per metre from the
     /// Dead Sea at `floor` upwards, with a soft top if Everest would otherwise
     /// end above the ceiling.
@@ -3247,6 +3645,8 @@ pub enum AffinePolicy {
     FitWithHeadroom,
     /// Reuse a stored mapping. Later One World areas.
     Fixed(ElevationAffine),
+    /// `Fixed` without the band clamp: a Server Earth storey keeps the whole metre range.
+    Unclamped(ElevationAffine),
 }
 
 /// Most headroom `FitWithHeadroom` keeps below the lowest cell.
@@ -3711,6 +4111,7 @@ pub fn scale_to_minecraft_in_place(
             }
             affine
         }
+        AffinePolicy::Unclamped(affine) => affine,
         AffinePolicy::Fixed(affine) => {
             eprintln!(
                 "One World: using the world's elevation mapping (1 block = {:.2} m, {:.0} m at Y {}{})",
@@ -3753,9 +4154,14 @@ pub fn scale_to_minecraft_in_place(
             .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
     });
 
-    match fit {
-        Some(range) => apply_fit(heights, &affine, range, upper_clamp),
-        None => apply_affine(heights, &affine, upper_clamp),
+    match (fit, policy) {
+        (_, AffinePolicy::Unclamped(_)) => heights.par_iter_mut().for_each(|row| {
+            for h in row {
+                *h = affine.y_for_metres(*h);
+            }
+        }),
+        (Some(range), _) => apply_fit(heights, &affine, range, upper_clamp),
+        (None, _) => apply_affine(heights, &affine, upper_clamp),
     }
 
     if let Some((clamped, total)) = outside {
@@ -3935,7 +4341,74 @@ mod mask_blur_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mini_earth_sea_lies_at_zero() {
+        let mut heights = vec![vec![1.2, 3.0, -1.9, 1.0]];
+        super::snap_to_sea(&mut heights, &[vec![true, true, true, false]]);
+        assert_eq!(heights, [[0.0, 3.0, 0.0, 1.0]]);
+    }
+
     use super::*;
+
+    /// The sliding window gives local_water_median's value to the bit for every wanted cell:
+    /// ties, gaps in rows, members missing, NaN, grid edges, both sample-count limits.
+    #[allow(clippy::needless_range_loop)]
+    #[test]
+    fn sliding_medians_match_the_scan() {
+        let (w, h) = (150usize, 120usize);
+        let mut seed = 12345u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for case in 0..3 {
+            let mut heights = vec![vec![0.0f64; w]; h];
+            let mut members = vec![0u64; (w * h).div_ceil(64)];
+            let mut cells = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let r = rnd() % 100;
+                    heights[y][x] = match (case, r) {
+                        (_, 0..=29) => 0.375,
+                        (_, 30..=37) => f64::NAN,
+                        (0, _) => 0.375 + ((rnd() % 41) as f64 - 20.0) * 0.1,
+                        (1, _) => (rnd() % 1_000_000) as f64 * 1e-3 + y as f64 * 0.05,
+                        _ => ((rnd() % 7) as f64 - 3.0) * 0.25,
+                    };
+                    if x > 10 + y / 4 && (rnd() % 10) < 8 {
+                        set_bit(&mut members, y * w + x);
+                        if rnd() % 4 != 0 {
+                            cells.push((x as u32, y as u32));
+                        }
+                    }
+                }
+            }
+            cells.reverse();
+            let wanted: Vec<bool> = cells.iter().map(|_| rnd() % 8 != 0).collect();
+            for n in [8, 300] {
+                let m = local_water_medians(&heights, &members, &cells, &wanted, 12, n)
+                    .expect("no mixed zeros");
+                for (i, (x, y)) in cells.iter().copied().map(at).enumerate() {
+                    let want = if wanted[i] {
+                        local_water_median(&heights, &members, x, y, 12, n)
+                    } else {
+                        None
+                    };
+                    assert_eq!(
+                        m[i].map(f64::to_bits),
+                        want.map(f64::to_bits),
+                        "case {case} {x},{y} n {n}"
+                    );
+                }
+            }
+        }
+        // zeros of both signs: the scan keeps the cells
+        let heights = vec![vec![0.0, -0.0, 1.0]];
+        let members = vec![0b111u64];
+        assert!(local_water_medians(&heights, &members, &[(0, 0)], &[true], 12, 1).is_none());
+    }
     use crate::land_cover::LC_GRASSLAND;
 
     /// 200x200 m grid at 1 m/cell: a hillside rising 0.6 m per metre along
@@ -4808,7 +5281,13 @@ mod tests {
     #[test]
     fn the_banded_built_up_blend_matches_the_whole_grid_one() {
         // Taller and shorter than the kernel, with NaNs, water and uniform built-up runs.
-        for (w, h) in [(53, 61), (70, 9)] {
+        // Sparse: lone built-up cells, most of the grid out of the kernel's reach.
+        for (w, h, sparse) in [
+            (53, 61, false),
+            (70, 9, false),
+            (97, 83, true),
+            (70, 9, true),
+        ] {
             let mut heights = wobbly(w, h);
             heights[7][9] = f64::NAN;
             heights[h - 1][3] = f64::NAN;
@@ -4816,7 +5295,12 @@ mod tests {
                 .map(|y| {
                     (0..w)
                         .map(|x| {
-                            if (x / 6 + y / 5) % 3 != 0 || x > 40 {
+                            let built = if sparse {
+                                (x * 7 + y * 13) % 211 == 0 || (x == 90 && y == 2)
+                            } else {
+                                (x / 6 + y / 5) % 3 != 0 || x > 40
+                            };
+                            if built {
                                 LC_BUILT_UP
                             } else {
                                 LC_GRASSLAND

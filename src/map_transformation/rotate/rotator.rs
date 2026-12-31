@@ -392,6 +392,7 @@ fn rotate_ground_data(
         cover: Vec<u8>,
         water: Vec<u8>,
         inland: Vec<u32>,
+        mapped: Vec<u32>,
     }
     let rows: Vec<Row> = (0..new_h)
         .into_par_iter()
@@ -402,6 +403,7 @@ fn rotate_ground_data(
                 cover: Vec::with_capacity(width(has_land_cover)),
                 water: Vec::with_capacity(width(has_land_cover)),
                 inland: Vec::new(),
+                mapped: Vec::new(),
             };
             for x_idx in 0..new_w {
                 let (coord, _) = source(x_idx, z_idx);
@@ -413,6 +415,9 @@ fn rotate_ground_data(
                     row.water.push(original.water_distance(coord));
                     if original.inland_water_mapped(coord) {
                         row.inland.push(x_idx as u32);
+                    }
+                    if original.water_mapped(coord) {
+                        row.mapped.push(x_idx as u32);
                     }
                 }
             }
@@ -459,6 +464,7 @@ fn rotate_ground_data(
     } else {
         crate::land_cover::InlandWater::default()
     };
+    let mut new_mapped = new_inland.clone();
     for (z_idx, row) in rows.into_iter().enumerate() {
         if elevation_enabled {
             new_heights.push(row.heights);
@@ -469,8 +475,12 @@ fn rotate_ground_data(
             for x_idx in row.inland {
                 new_inland.set(x_idx as usize, z_idx);
             }
+            for x_idx in row.mapped {
+                new_mapped.set(x_idx as usize, z_idx);
+            }
         }
     }
+    new_inland.set_mapped(new_mapped);
 
     // Apply Laplacian smoothing (3 iterations) to reduce jagged edges
     // from coordinate discretization during rotation. Skip cells that are

@@ -852,6 +852,22 @@ button.setting-reason:focus-visible {
   background: var(--ui-field);
 }
 
+/* The families of Props Override: Custom. */
+.settings-page .prop-list:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.settings-page .prop-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-transform: capitalize;
+}
+
 /* Three long names: they wrap in the languages where they do not fit. */
 .settings-page .settings-control:has(> #meld-osm-source-group) {
   /* Leave room for the label and its reason at the minimum window width. */
@@ -1092,6 +1108,17 @@ button.setting-reason:focus-visible {
 
 /* How much disk the caches hold, just left of the Clear button. Muted so it
    reads as information about the button rather than a second control. */
+.settings-file-control {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.settings-file-status:empty {
+  display: none;
+}
+
 .cache-size {
   font-size: 12.5px;
   color: var(--ui-muted);
@@ -1620,3 +1647,59 @@ body.meld-off .meld-only {
     animation: none;
   }
 }
+
+/* Trees & Rocks */
+.settings-page .section-reset {
+  margin-inline-start: auto;
+  align-self: center;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: inherit;
+  opacity: 0.8;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.settings-page .section-more {
+  width: 100%;
+  margin-block: 10px;
+  padding: 10px 14px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.settings-page .section-more::after { content: ' ▾'; }
+.settings-page .section-more[aria-expanded='true']::after { content: ' ▴'; }
+.settings-page .settings-more[hidden],
+.settings-page .section-reset[hidden] { display: none; }
+.settings-page .settings-content.is-searching .settings-more[hidden] { display: grid; }
+/* The own mix needs the whole width, so it goes under the name. */
+.settings-page .setting-tile:has(.tree-mix-own) { flex-direction: column; align-items: stretch; }
+.settings-page .setting-tile:has(.tree-mix-own) .settings-control { flex-wrap: wrap; }
+.settings-page .tree-mix-own { flex-basis: 100%; width: 100%; }
+.settings-page .tree-mix-row {
+  display: grid;
+  grid-template-columns: 8em 1fr 3em 2em 2em;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.settings-page .tree-mix-remove, .settings-page .tree-mix-more { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.settings-page .tree-mix-more.is-set { color: var(--ui-accent); font-weight: 700; }
+.settings-page .tree-mix-settings { grid-column: 1 / -1; display: grid; grid-template-columns: 8em 1fr 3em; gap: 6px 8px; align-items: center; padding: 4px 0 8px 1em; }
+.settings-page .tree-mix-settings[hidden] { display: none; }
+.settings-page .tree-mix-settings select { grid-column: 2 / -1; justify-self: start; }
+@media (max-width: 700px) { .settings-page .setting-grid { grid-template-columns: 1fr; } }
+
+.settings-page .setting-tile:has(.place-kinds:not([hidden])) { flex-wrap: wrap; }
+.settings-page .setting-tile:has(.place-kinds:not([hidden])) .settings-control { flex-basis: 100%; flex-wrap: wrap; }
+.settings-page .place-kinds { flex-basis: 100%; }
+.settings-page .place-kinds[hidden] { display: none; }
+.settings-page .place-kind { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; }
+.settings-page .place-list { flex: 1; min-width: 14em; }
+.settings-page .rock-places { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: flex-end; }
+.settings-page .rock-places label { display: inline-flex; align-items: center; gap: 6px; }

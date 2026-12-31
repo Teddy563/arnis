@@ -2,6 +2,7 @@
 //! Lakes, the sea and unmapped water keep their bed. Everything is a function of element
 //! geometry, block coordinates and scale, so pieces and tiles agree.
 
+#[cfg(test)]
 use crate::block_definitions::{
     Block, ANDESITE, CLAY, COARSE_DIRT, DIRT, GRAVEL, MOSSY_COBBLESTONE, MUD, SAND, STONE,
 };
@@ -12,7 +13,9 @@ use crate::element_processing::waterways::{
 };
 use crate::ground::Ground;
 use crate::ground_generation::ground_noise;
-use crate::land_cover::{coord_hash, LC_WATER};
+#[cfg(test)]
+use crate::land_cover::coord_hash;
+use crate::land_cover::LC_WATER;
 use crate::osm_parser::{ProcessedElement, ProcessedMemberRole, ProcessedNode, ProcessedWay};
 use crate::water_depth::{chamfer_3_4_dt, BigWaterField, RIVER_MAX_DEPTH};
 use rayon::prelude::*;
@@ -533,11 +536,17 @@ fn build_tile(
 
 const SALT_POOL: u32 = 0x5256_0001;
 const SALT_RIPPLE: u32 = 0x5256_0002;
+#[cfg(test)]
 const SALT_ZONE: u32 = 0x5256_0003;
+#[cfg(test)]
 const SALT_EARTH: u32 = 0x5256_0004;
+#[cfg(test)]
 const SALT_SAND: u32 = 0x5256_0005;
+#[cfg(test)]
 const SALT_ROCK: u32 = 0x5256_0006;
+#[cfg(test)]
 const SALT_CLAY: u32 = 0x5256_0007;
+#[cfg(test)]
 const SALT_SILT: u32 = 0x5256_0008;
 
 /// Pools along the river and a ripple that bends the depth contours off the bank lines.
@@ -549,6 +558,7 @@ fn natural_depth(d: f64, x: i32, z: i32) -> f64 {
 
 /// Bed and the block under it for a river column; `sandy` beside a beach. Earth, sand, gravel
 /// and rock each have a noise field over a noisy depth: ragged patches, no bands along the banks.
+#[cfg(test)]
 pub fn bed_blocks(x: i32, z: i32, depth: i32, sandy: bool) -> (Block, Block) {
     let dither = (coord_hash(x ^ 0x52B3, z ^ 0x1F7D) % 1000) as f64 / 1000.0 - 0.5;
     let zone = f64::from(depth) + (ground_noise(x, z, 9, SALT_ZONE) - 0.5) * 2.4 + dither * 0.8;

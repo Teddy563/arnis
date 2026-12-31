@@ -566,7 +566,7 @@ fn home_plate(way: &ProcessedWay, filled_area: &[(i32, i32)]) -> Option<((f64, f
         Some((_, apex)) => apex,
         // No fan: a ball field in a corner of a multi-use lawn.
         None => {
-            let corner = hull[(way.id as usize) % hull.len()];
+            let corner = hull[(crate::deterministic_rng::seeded_v2(way.id) as usize) % hull.len()];
             (corner.0, corner.1)
         }
     };

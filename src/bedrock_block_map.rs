@@ -175,6 +175,7 @@ fn renamed(java_name: &str) -> &str {
         "beetroots" => "beetroot",
         "bricks" => "brick_block",
         "cobweb" => "web",
+        "spawner" => "mob_spawner",
         "dead_bush" => "deadbush",
         "dirt_path" => "grass_path",
         "end_stone_bricks" => "end_bricks",
@@ -190,6 +191,7 @@ fn renamed(java_name: &str) -> &str {
         "terracotta" => "hardened_clay",
         "waxed_copper_block" => "waxed_copper",
         "chain" => "iron_chain",
+        "tripwire" => "trip_wire",
         "oak_button" => "wooden_button",
         "oak_door" => "wooden_door",
         "oak_fence_gate" => "fence_gate",
@@ -203,7 +205,6 @@ fn renamed(java_name: &str) -> &str {
         "prismarine_brick_stairs" => "prismarine_bricks_stairs",
         "rooted_dirt" => "dirt_with_roots",
         "azalea_bush" => "azalea",
-        "tripwire" => "trip_wire",
         other => other,
     }
 }
@@ -248,7 +249,9 @@ pub fn to_bedrock_block_with_properties(
         Some(Value::Compound(map)) => Some(map),
         _ => None,
     };
-    convert(block.name(), &Props(map))
+    // Bedrock takes the stand-ins of an older Java world for the blocks added since.
+    let name = crate::java_version::block_before_26_3(block.name()).unwrap_or(block.name());
+    convert(name, &Props(map))
 }
 
 fn convert(name: &str, p: &Props) -> BedrockBlock {
@@ -307,6 +310,19 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
             ("persistent_bit", Bool(true)),
             ("update_bit", Bool(false)),
         ]),
+        // Bedrock counts the segments from 0.
+        "leaf_litter" => with(vec![
+            (
+                "growth",
+                Int(p
+                    .or("segment_amount", "1")
+                    .parse::<i32>()
+                    .unwrap_or(1)
+                    .clamp(1, 4)
+                    - 1),
+            ),
+            ("minecraft:cardinal_direction", s(facing)),
+        ]),
         n if n.ends_with("_trapdoor") => with(vec![
             ("direction", Int(weirdo_direction(facing))),
             ("open_bit", Bool(p.flag("open", false))),
@@ -364,6 +380,8 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
             || matches!(
                 n,
                 "chain"
+                    | "iron_chain"
+                    | "muddy_mangrove_roots"
                     | "basalt"
                     | "polished_basalt"
                     | "deepslate"
@@ -383,7 +401,32 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
             };
             with(vec![("pillar_axis", s(axis))])
         }
-        "bubble_column" => with(vec![("drag_down", Bool(p.flag("drag", false)))]),
+        "candle" | "red_candle" => with(vec![("candles", Int(0)), ("lit", Bool(false))]),
+        "decorated_pot" => with(vec![("direction", Int(0))]),
+        n if n.ends_with("copper_bulb") => with(vec![
+            ("lit", Bool(p.flag("lit", false))),
+            ("powered_bit", Bool(p.flag("powered", false))),
+        ]),
+        "red_glazed_terracotta" => with(vec![("facing_direction", Int(facing_direction(facing)))]),
+        "redstone_wire" => with(vec![(
+            "redstone_signal",
+            Int(p.or("power", "0").parse::<i32>().unwrap_or(0).clamp(0, 15)),
+        )]),
+        "trial_spawner" => with(vec![
+            ("ominous", Bool(false)),
+            ("trial_spawner_state", Int(0)),
+        ]),
+        "tripwire" => with(vec![
+            ("attached_bit", Bool(p.flag("attached", false))),
+            ("disarmed_bit", Bool(p.flag("disarmed", false))),
+            ("powered_bit", Bool(p.flag("powered", false))),
+            ("suspended_bit", Bool(false)),
+        ]),
+        "vault" => with(vec![
+            ("minecraft:cardinal_direction", s(facing)),
+            ("ominous", Bool(false)),
+            ("vault_state", s("inactive")),
+        ]),
         "hay_block" | "bone_block" => with(vec![
             ("deprecated", Int(0)),
             ("pillar_axis", s(p.or("axis", "y"))),
@@ -468,10 +511,33 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
                 ],
             )
         }
+        "bamboo" => with(vec![
+            ("age_bit", Bool(false)),
+            (
+                "bamboo_leaf_size",
+                s(&format!(
+                    "{}_leaves",
+                    p.or("leaves", "none").replace("none", "no")
+                )),
+            ),
+            (
+                "bamboo_stalk_thickness",
+                s(if p.int("age", 0) == 1 {
+                    "thick"
+                } else {
+                    "thin"
+                }),
+            ),
+        ]),
         "cactus" | "fire" | "sugar_cane" => with(vec![("age", Int(p.int("age", 0)))]),
         "wheat" | "carrots" | "potatoes" | "sweet_berry_bush" => {
             with(vec![("growth", Int(p.int("age", 0)))])
         }
+        // Down: not yet grown toward a fruit.
+        "pumpkin_stem" | "melon_stem" => with(vec![
+            ("facing_direction", Int(0)),
+            ("growth", Int(p.int("age", 0))),
+        ]),
         // Java ages 0-3 over Bedrock's 0-7 growth, ripe at 7.
         "beetroots" => with(vec![(
             "growth",
@@ -621,7 +687,24 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
                 ("direction", Int(legacy_direction(facing))),
             ])
         }
+        "bell" => with(vec![
+            (
+                "attachment",
+                s(match p.or("attachment", "floor") {
+                    "ceiling" => "hanging",
+                    "single_wall" => "side",
+                    "double_wall" => "multiple",
+                    _ => "standing",
+                }),
+            ),
+            ("direction", Int(legacy_direction(facing))),
+            ("toggle_bit", Bool(false)),
+        ]),
         "composter" => with(vec![("composter_fill_level", Int(p.int("level", 0)))]),
+        "stonecutter" => BedrockBlock::with_states(
+            "stonecutter_block",
+            vec![("minecraft:cardinal_direction", s(facing))],
+        ),
         "daylight_detector" => {
             let id = if p.flag("inverted", false) {
                 "daylight_detector_inverted"
@@ -644,13 +727,6 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
             ])
         }
         "loom" => with(vec![("direction", Int(legacy_direction(facing)))]),
-        // Drawings use string as decoration. Leave connections to the game.
-        "tripwire" => with(vec![
-            ("attached_bit", Bool(false)),
-            ("disarmed_bit", Bool(false)),
-            ("powered_bit", Bool(false)),
-            ("suspended_bit", Bool(false)),
-        ]),
         "tripwire_hook" => with(vec![
             ("attached_bit", Bool(p.flag("attached", false))),
             ("direction", Int(legacy_direction(facing))),
@@ -721,6 +797,33 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
                 )
             }
         }
+        "end_portal_frame" => with(vec![
+            ("end_portal_eye_bit", Bool(p.flag("eye", false))),
+            ("minecraft:cardinal_direction", s(facing)),
+        ]),
+        "repeater" => BedrockBlock::with_states(
+            "unpowered_repeater",
+            vec![
+                ("minecraft:cardinal_direction", s(facing)),
+                ("repeater_delay", Int(p.int("delay", 1) - 1)),
+            ],
+        ),
+        // Bedrock's piston faces count the horizontal ways the other way round.
+        "sticky_piston" => with(vec![(
+            "facing_direction",
+            Int(match p.or("facing", "north") {
+                "down" => 0,
+                "up" => 1,
+                "south" => 2,
+                "north" => 3,
+                "east" => 4,
+                _ => 5,
+            }),
+        )]),
+        "suspicious_gravel" | "suspicious_sand" => {
+            with(vec![("brushed_progress", Int(0)), ("hanging", Bool(false))])
+        }
+        "tnt" => with(vec![("explode_bit", Bool(false))]),
         // Bedrock's torch_facing_direction names the opposite of the way the torch
         // points (MCPE-152036), so the horizontal values are swapped.
         "redstone_torch" | "redstone_wall_torch" | "torch" | "wall_torch" => {
@@ -771,6 +874,8 @@ fn convert(name: &str, p: &Props) -> BedrockBlock {
             ("dead_bit", Bool(!p.flag("waterlogged", true))),
         ]),
         "seagrass" => with(vec![("sea_grass_type", s("default"))]),
+        // Ours stand over magma, which drags down.
+        "bubble_column" => with(vec![("drag_down", Bool(p.flag("drag", true)))]),
         "tall_seagrass" => {
             let half = if p.or("half", "lower") == "upper" {
                 "double_top"
@@ -907,9 +1012,13 @@ mod tests {
             .map(Block::from_raw_id)
             .filter(|b| b.try_name().is_some());
         let extra = DRAWING_BLOCKS.lines().map(|name| {
-            assert_eq!(
-                crate::structures::schematic::drawing_block_listed(name),
-                Ok(crate::structures::schematic::DrawingPalette::Bedrock),
+            // `Shared` for the listed names our block table already holds.
+            use crate::structures::schematic::{drawing_block_listed, DrawingPalette};
+            assert!(
+                matches!(
+                    drawing_block_listed(name),
+                    Ok(DrawingPalette::Bedrock | DrawingPalette::Shared)
+                ),
                 "{name}"
             );
             Block::drawn(name).unwrap()
@@ -1220,6 +1329,27 @@ mod tests {
         assert_eq!(
             to_bedrock_block_with_properties(WATER, None).name,
             "minecraft:water"
+        );
+    }
+
+    #[test]
+    fn village_blocks_have_bedrock_names() {
+        use crate::block_definitions::{BELL, CARTOGRAPHY_TABLE, FLETCHING_TABLE, STONECUTTER};
+        assert_eq!(
+            to_bedrock_block_with_properties(BELL, None).name,
+            "minecraft:bell"
+        );
+        assert_eq!(
+            to_bedrock_block_with_properties(STONECUTTER, None).name,
+            "minecraft:stonecutter_block"
+        );
+        assert_eq!(
+            to_bedrock_block_with_properties(FLETCHING_TABLE, None).name,
+            "minecraft:fletching_table"
+        );
+        assert_eq!(
+            to_bedrock_block_with_properties(CARTOGRAPHY_TABLE, None).name,
+            "minecraft:cartography_table"
         );
     }
 }

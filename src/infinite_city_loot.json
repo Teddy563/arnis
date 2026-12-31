@@ -1,0 +1,145 @@
+{
+ "empty_weight": 744,
+ "rolls_min": 1,
+ "rolls_max": 2,
+ "themes": [
+  {
+   "kind": "food",
+   "weight": 16,
+   "items": [
+    {
+     "id": "minecraft:bread",
+     "min": 1,
+     "max": 2,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:apple",
+     "min": 1,
+     "max": 2,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:baked_potato",
+     "min": 1,
+     "max": 3,
+     "weight": 3
+    },
+    {
+     "id": "minecraft:carrot",
+     "min": 1,
+     "max": 2,
+     "weight": 3
+    },
+    {
+     "id": "minecraft:wheat_seeds",
+     "min": 1,
+     "max": 3,
+     "weight": 1
+    }
+   ]
+  },
+  {
+   "kind": "mixed",
+   "weight": 200,
+   "items": [
+    {
+     "id": "minecraft:paper",
+     "min": 1,
+     "max": 3,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:string",
+     "min": 1,
+     "max": 2,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:stick",
+     "min": 1,
+     "max": 4,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:candle",
+     "min": 1,
+     "max": 1,
+     "weight": 3
+    },
+    {
+     "id": "minecraft:book",
+     "min": 1,
+     "max": 1,
+     "weight": 3
+    },
+    {
+     "id": "minecraft:bowl",
+     "min": 1,
+     "max": 1,
+     "weight": 3
+    },
+    {
+     "id": "minecraft:glass_bottle",
+     "min": 1,
+     "max": 1,
+     "weight": 3
+    },
+    {
+     "id": "minecraft:clock",
+     "min": 1,
+     "max": 1,
+     "weight": 1
+    },
+    {
+     "id": "minecraft:compass",
+     "min": 1,
+     "max": 1,
+     "weight": 1
+    }
+   ]
+  },
+  {
+   "kind": "resources",
+   "weight": 36,
+   "items": [
+    {
+     "id": "minecraft:coal",
+     "min": 1,
+     "max": 4,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:torch",
+     "min": 2,
+     "max": 6,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:charcoal",
+     "min": 1,
+     "max": 2,
+     "weight": 3
+    }
+   ]
+  },
+  {
+   "kind": "valuables",
+   "weight": 4,
+   "items": [
+    {
+     "id": "minecraft:iron_nugget",
+     "min": 1,
+     "max": 4,
+     "weight": 9
+    },
+    {
+     "id": "minecraft:iron_ingot",
+     "min": 1,
+     "max": 1,
+     "weight": 1
+    }
+   ]
+  }
+ ]
+}

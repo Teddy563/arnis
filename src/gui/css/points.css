@@ -1,0 +1,130 @@
+/* The Point tool: pins, the card and list above the search bar, its menus. The map controls' own surface (map-controls.css). */
+
+/* a point: an SVG pin, its tip on the place */
+.points-pin { background: none; border: 0; cursor: pointer; touch-action: none; }
+.points-pin::before { content: ""; position: absolute; inset: -4px -8px; } /* 44 px to touch */
+.points-group::before { inset: -6px; }
+.points-shape { display: block; width: 28px; height: 36px; overflow: visible; transform-origin: 14px 34px; transition: transform 0.1s ease; pointer-events: none; }
+.points-badge { width: 32px; height: 32px; }
+.points-shape.is-lit { transform: scale(1.3); }
+.points-pin:hover .points-shape { filter: brightness(1.12); }
+.points-pin.is-dragging { cursor: grabbing; }
+.points-pin.is-dragging .points-shape { transform: translateY(-8px); }
+.points-pin.is-dragging .points-shape.is-lit { transform: translateY(-8px) scale(1.3); }
+.points-pin.is-dragging::after { content: ""; position: absolute; left: 11px; top: 31px; width: 4px; height: 4px; border: 1px solid #fff; border-radius: 50%; background: #1c1c1c; }
+.points-pin b { position: absolute; z-index: 201; /* over leaflet.css: svg 200 */ left: 0; right: 0; top: 10px; color: #fff; font: 700 12px/12px var(--map-font); text-align: center; pointer-events: none; }
+.leaflet-container .points-pin:focus-visible { outline: 2px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 7px #1c1c1c; border-radius: 6px; }
+.points-pin.is-new .points-shape { animation: points-land 0.16s ease-out; }
+@keyframes points-land { from { transform: translateY(-10px); } }
+.points-tag { position: absolute; left: 30px; top: 3px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border-radius: 5px; background: var(--map-surface); color: #fff; font: 600 12px/20px var(--map-font); white-space: nowrap; pointer-events: none; }
+.points-tag.is-left { left: auto; right: 30px; }
+.points-tag.is-chosen { left: 35px; top: -3px; background: #1c1c1c; }
+.points-tag.is-chosen.is-left { left: auto; right: 35px; }
+
+.points-card, .points-menu, .points-hint { box-sizing: border-box; position: fixed; border: 1px solid var(--map-border); border-radius: 9px; background: var(--map-surface); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); color: #ececec; font: 13px/18px var(--map-font); text-align: left; }
+.points-card { z-index: 999; /* under the search bar's own layer, so its results lie over the panel */ display: flex; flex-direction: column; overflow: auto; padding: 10px 12px; -webkit-backdrop-filter: blur(10px) saturate(120%); backdrop-filter: blur(10px) saturate(120%); }
+.points-card > * { flex: none; }
+.points-card button, .points-menu button, .points-hint button { box-sizing: border-box; position: relative; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 6px; box-shadow: none; background: none; color: inherit; font: inherit; cursor: pointer; }
+.points-card :focus-visible, .points-menu :focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.points-i { display: block; width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.points-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* the text stands on the panel's one left edge; field and row boxes reach outside it */
+.points-head { display: flex; align-items: center; gap: 6px; }
+.points-head h2 { flex: 1; margin: 0; font: 600 14px/24px var(--map-font); color: inherit; }
+.points-card input.points-name { flex: 1; min-width: 0; width: auto; box-sizing: border-box; height: 24px; margin: 0 0 0 -7px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; box-shadow: none; color: inherit; font: 600 14px/22px var(--map-font); text-overflow: ellipsis; }
+.points-card input.points-name:hover { border-color: var(--map-border); }
+.points-card input.points-name:focus { border-color: #8f8f8f; background: #222; outline: none; }
+.points-card button.points-sq { display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; background: rgba(255, 255, 255, 0.1); }
+.points-sq .points-i { width: 14px; height: 14px; }
+.points-card button.points-sq:hover { background: rgba(255, 255, 255, 0.2); }
+.points-where { display: flex; align-items: center; min-height: 20px; margin-top: 6px; color: #b5b5b5; font-variant-numeric: tabular-nums; }
+.points-xyz { white-space: pre; }
+.points-card button.points-xyz { margin-left: -6px; padding: 1px 6px; border-radius: 5px; color: #b5b5b5; }
+.points-card button.points-xyz:hover { background: rgba(255, 255, 255, 0.1); color: #ececec; }
+.points-do { display: flex; align-items: center; gap: 2px; margin-top: 8px; }
+.points-card button.points-main { height: 30px; padding: 0 12px; background: var(--map-accent, #fecc44); color: #1c1c1c; font-weight: 600; white-space: nowrap; }
+.points-card button.points-main:hover { background: #ffd866; }
+.points-card button.points-quiet, .points-hint button.points-quiet { height: 30px; max-width: 100%; padding: 0 12px; background: rgba(255, 255, 255, 0.1); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.points-card button.points-quiet:hover, .points-hint button.points-quiet:hover { background: rgba(255, 255, 255, 0.2); }
+.points-tools { display: flex; gap: 2px; margin-left: auto; margin-right: -7px; }
+.points-card .points-tools button { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; }
+.points-card .points-tools button:hover { background: rgba(255, 255, 255, 0.1); }
+.points-card .points-tools button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); }
+.points-tools button[aria-pressed="true"] svg { fill: currentColor; }
+.points-tools small { display: none; }
+.points-undo { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.points-undo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b5b5b5; }
+.points-card .points-undo button { flex: none; height: 24px; padding: 0 8px; margin-right: -8px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.points-card ul.points-list { flex: 0 1 auto; min-height: 0; max-height: 240px; margin: 6px -8px 0; padding: 0; overflow: auto; list-style: none; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.28) transparent; }
+.points-list li { position: relative; display: flex; align-items: center; height: 30px; padding-right: 4px; border-radius: 6px; }
+.points-list li.points-undo { padding: 0 8px; }
+.points-list li:hover:not(.points-undo) { background: rgba(255, 255, 255, 0.07); }
+.points-list li.is-chosen { background: rgba(255, 255, 255, 0.14); }
+.points-card button.points-go { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0 8px; text-align: left; }
+.points-go span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.points-go .points-shape, .coordinate-context-menu-item .points-shape { flex: none; width: 14px; height: 18px; }
+.search-add-point .points-shape, .search-point-pin .points-shape { width: 18px; height: 23px; }
+.add-point-pin { display: flex; justify-content: center; width: 16px; flex: none; }
+.points-card .points-list input.points-name { margin: 0 4px 0 1px; font-size: 13px; }
+.points-card button.points-go.is-far { color: #b5b5b5; }
+.points-acts { display: none; gap: 2px; }
+.points-list li:is(:hover, .is-chosen, :focus-within) .points-acts { display: flex; }
+.points-list li:is(:hover, .is-chosen, :focus-within) .points-mark { display: none; }
+.points-card .points-acts button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; }
+.points-card .points-acts button:hover { background: rgba(255, 255, 255, 0.1); }
+.points-acts .points-i { width: 15px; height: 15px; }
+.points-mark { padding-right: 6px; color: #b5b5b5; font-size: 12px; }
+.points-empty { margin: 6px 0 0; color: #b5b5b5; }
+.points-note { margin-top: 6px; color: #b5b5b5; font-size: 12px; overflow-wrap: anywhere; user-select: text; }
+
+.points-menu { z-index: 1100; display: flex; flex-direction: column; gap: 2px; min-width: 132px; padding: 3px; background: var(--map-surface-solid, #2e2e2e); }
+.points-menu button { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px 0 10px; font-weight: 600; text-align: left; white-space: nowrap; }
+.points-menu button:hover { background: rgba(255, 255, 255, 0.1); }
+.points-card .points-menu.is-inline { position: static; flex: none; flex-direction: row; flex-wrap: wrap; gap: 4px; min-width: 0; margin-top: 6px; padding: 0; border: 0; background: none; box-shadow: none; }
+.points-card .points-menu.is-inline button { padding: 0 10px; min-height: 30px; background: rgba(255, 255, 255, 0.1); }
+.points-card .points-menu.is-inline button:hover { background: rgba(255, 255, 255, 0.2); }
+.points-hint { z-index: 998; left: 50%; bottom: 58px; display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 14px; transform: translateX(-50%); white-space: nowrap; }
+
+/* the pin button of a search result */
+.search-result-item .search-add-point { display: grid; place-items: center; flex: none; margin-left: auto; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: rgba(255, 255, 255, 0.1); color: inherit; cursor: pointer; }
+.search-point-pin { display: grid; place-items: center; flex: none; margin-left: auto; width: 30px; height: 30px; }
+.search-result-item:has(.search-add-point, .search-point-pin) { display: flex; align-items: center; gap: 6px; }
+.search-result-item .search-result-text { min-width: 0; }
+
+@media (max-width: 767px) {
+  /* thin to look at, 44 px to touch */
+  .points-card button.points-sq::after, .points-card button.points-quiet::after, .points-card button.points-main::after, .points-undo button::after, .points-hint button::after { content: ""; position: absolute; inset: 50% -4px; height: 44px; margin-top: -22px; }
+  .points-card button.points-sq::after { inset: 50% -8px; }
+  .points-card button { overflow: visible; }
+  .points-card { padding: 8px 12px; }
+  .points-head { min-height: 36px; gap: 16px; }
+  .points-head h2, .points-card input.points-name { font-size: 16px; }
+  .points-card .points-head input.points-name { height: 44px; margin-top: -4px; margin-bottom: -4px; }
+  .points-card button.points-sq { width: 28px; height: 28px; }
+  .points-row { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+  .points-where { margin-top: 0; }
+  .points-card button.points-main, .points-card button.points-quiet { height: 32px; }
+  .points-tools { margin: 4px -8px 0; }
+  .points-card .points-tools button { flex: 1; flex-direction: column; gap: 3px; width: auto; height: 44px; }
+  .points-tools small { display: block; font-size: 11px; line-height: 13px; }
+  .points-card ul.points-list { max-height: none; flex-shrink: 1; }
+  .points-list li { height: 44px; }
+  .points-card button.points-go { font-size: 15px; }
+  .points-card .points-list input.points-name { height: 40px; font-size: 16px; }
+  .points-acts { gap: 4px; }
+  .points-card .points-acts button { width: 40px; height: 44px; }
+  .points-list li:hover:not(.is-chosen, .points-undo) { background: none; }
+  .points-list li:hover:not(.is-chosen, :focus-within) .points-acts { display: none; }
+  .points-list li:hover:not(.is-chosen, :focus-within) .points-mark { display: block; }
+  .points-menu button, .points-card .points-menu.is-inline button { min-height: 44px; }
+  .points-hint { bottom: auto; top: 54px; }
+  .search-result-item .search-add-point, .search-result-item .search-point-pin { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .points-shape, .points-pin.is-new .points-shape { transition: none; animation: none; } }
+
+/* The panel has the floor: the draw hint and Mini's first-visit tool names would lie over it. */
+body:has(.points-card, .points-hint, .points-menu) .bbox-hint-overlay, body.mini.mini-labels:has(.points-card) .leaflet-draw-toolbar a.mini-first[data-label]::after,
+html.bubble-open body.mini.mini-labels .leaflet-draw-toolbar a.mini-first[data-label]::after { visibility: hidden; }
+/* On a narrow phone the first-visit names would lie over the title. */
+@media (max-width: 480px) { .phone body.mini.mini-labels .leaflet-draw-toolbar a.mini-first[data-label]::after { visibility: hidden; } }

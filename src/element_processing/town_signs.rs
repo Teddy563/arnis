@@ -88,6 +88,8 @@ fn look(style: &Style) -> Look {
 /// town there, the road's half width, and its faces.
 #[derive(Clone, Debug)]
 pub struct TownSite {
+    /// Which side its country drives on.
+    left: bool,
     x: i32,
     z: i32,
     dir: (f64, f64),
@@ -100,7 +102,6 @@ pub struct TownSite {
 #[derive(Default)]
 pub struct TownPlan {
     sites: HashMap<u64, Vec<TownSite>>,
-    drives_on_left: bool,
 }
 
 impl TownPlan {
@@ -515,8 +516,8 @@ pub fn plan(elements: &[ProcessedElement], style: Style, scale: f64, bounds: &XZ
         });
     }
 
-    let look = look(&style);
-    let panels = |name: &str| -> Option<(DecalKey, Option<DecalKey>)> {
+    let panels = |name: &str, style: Style| -> Option<(DecalKey, Option<DecalKey>)> {
+        let look = look(&style);
         let population = look
             .population
             .then(|| {
@@ -790,15 +791,15 @@ pub fn plan(elements: &[ProcessedElement], style: Style, scale: f64, bounds: &XZ
         }
     }
 
-    let mut plan = TownPlan {
-        drives_on_left: style.drives_on_left(),
-        ..TownPlan::default()
-    };
-    let mut made: HashMap<String, Option<(DecalKey, Option<DecalKey>)>> = HashMap::new();
+    let mut plan = TownPlan::default();
+    #[allow(clippy::type_complexity)]
+    let mut made: HashMap<(String, Option<&str>), Option<(DecalKey, Option<DecalKey>)>> =
+        HashMap::new();
     for (x, z, dir, name, r) in kept {
+        let style = style.here(x.round() as i32, z.round() as i32);
         let Some((front, back)) = made
-            .entry(name.clone())
-            .or_insert_with(|| panels(&name))
+            .entry((name.clone(), style.country()))
+            .or_insert_with(|| panels(&name, style))
             .clone()
         else {
             continue;
@@ -806,6 +807,7 @@ pub fn plan(elements: &[ProcessedElement], style: Style, scale: f64, bounds: &XZ
         let road = &roads[r];
         let highway = signed_road(road.way).unwrap_or("tertiary");
         plan.sites.entry(road.way.id).or_default().push(TownSite {
+            left: style.drives_on_left(),
             x: x.round() as i32,
             z: z.round() as i32,
             dir,
@@ -842,12 +844,11 @@ pub fn place_for_way(
     let Some(ctx) = editor.signage() else {
         return;
     };
-    let left = ctx.town.drives_on_left;
     for site in ctx.town.sites_for(way.id) {
         if !editor.owns(site.x, site.z) {
             continue;
         }
-        if let Some((x, y, z)) = build(editor, site, footprints, bridges, left) {
+        if let Some((x, y, z)) = build(editor, site, footprints, bridges, site.left) {
             ctx.note("town signs", x, y, z);
         }
     }
@@ -1328,6 +1329,7 @@ mod tests {
             ))
         };
         let site = TownSite {
+            left: false,
             x: 40,
             z: 64,
             dir: (1.0, 0.0),

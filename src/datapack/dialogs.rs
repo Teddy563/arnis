@@ -47,13 +47,12 @@ fn show(dialog: &str) -> Value {
 /// The dialog the pause menu button opens.
 pub fn menu(ctx: &PackContext) -> Value {
     let mut actions = Vec::new();
-    if !ctx.destinations.is_empty() {
-        actions.push(button(
-            "Travel",
-            "Jump to a landmark or back to spawn",
-            show("arnis:travel"),
-        ));
-    }
+    // The list of places is the "Arnis Go" pack's, which every Java world gets.
+    actions.push(button(
+        "Travel",
+        "The places in this world",
+        run("trigger arnis.go set 1"),
+    ));
     if ctx.has_discoveries() {
         actions.push(button(
             "Discoveries",
@@ -103,31 +102,6 @@ pub fn menu(ctx: &PackContext) -> Value {
         "exit_action": { "label": "Back to Game" },
         // The game keeps running behind the action dialogs, so a trigger used here is
         // armed again before the next click.
-        "pause": false,
-    })
-}
-
-/// One button per destination; each sets the travel trigger the menu ticker acts on.
-pub fn travel(ctx: &PackContext) -> Value {
-    let actions: Vec<Value> = ctx
-        .destinations
-        .iter()
-        .enumerate()
-        .map(|(i, d)| {
-            button(
-                &d.name,
-                &d.label,
-                run(&format!("trigger arnis.tp set {}", i + 1)),
-            )
-        })
-        .collect();
-    json!({
-        "type": "minecraft:multi_action",
-        "title": text("Travel", "gold"),
-        "body": [message(text("You land in the street next to it.", "gray"))],
-        "columns": 2,
-        "actions": actions,
-        "exit_action": back(true),
         "pause": false,
     })
 }
@@ -242,8 +216,14 @@ impl Credits {
         if self.overture {
             lines.push("Extra buildings © Overture Maps Foundation (ODbL).".to_string());
         }
+        if self.heights {
+            lines.push(crate::open_heights::CREDIT.to_string());
+        }
         if self.canopy {
             lines.push("Tree canopy © Meta and World Resources Institute (CC BY 4.0).".to_string());
+        }
+        if let Some(parcels) = &self.parcels {
+            lines.push(format!("Field blocks: {parcels}."));
         }
         if self.mapillary {
             lines.push("Street-level imagery © Mapillary contributors (CC BY-SA 4.0).".to_string());

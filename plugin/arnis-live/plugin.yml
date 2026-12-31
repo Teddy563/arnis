@@ -1,0 +1,7 @@
+name: ArnisLive
+version: '1.0'
+main: arnis.live.ArnisLive
+api-version: '1.21.4'
+load: STARTUP
+description: Makes a world from the tiles Arnis builds, and holds players back from land that has none yet.
+license: Apache-2.0

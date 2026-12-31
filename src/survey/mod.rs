@@ -395,7 +395,7 @@ fn planned_bytes(
     // pool would hold up the ground generation beside it.
     use rayon::prelude::*;
     match rayon::ThreadPoolBuilder::new()
-        .num_threads(HEAD_THREADS)
+        .num_threads(crate::phone::cap(HEAD_THREADS))
         .build()
     {
         Ok(pool) => pool.install(|| plan.missing.par_iter().map(size).collect()),
@@ -464,7 +464,7 @@ pub fn fetch_survey_data(
     // A blocking client's timeout holds for the headers and for each read of a
     // body, not the whole answer: a host gone silent fails in a minute, while a
     // tile of a gigabyte may take as long as it downloads.
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::phone::http()
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(60))
         .user_agent(concat!("arnis/", env!("CARGO_PKG_VERSION")))
@@ -582,14 +582,18 @@ pub fn fetch_survey_data(
     // gx steps, north edge minus gz steps, as the canopy and land cover do. Rows
     // side by side: the projection is most of the work.
     use rayon::prelude::*;
-    let lat_step = (bbox.min().lat() - bbox.max().lat()) / (grid_h - 1) as f64;
     let lon_step = (bbox.max().lng() - bbox.min().lng()) / (grid_w - 1) as f64;
     let mut cells = vec![[0u8; 5]; grid_w * grid_h];
     cells
         .par_chunks_mut(grid_w)
         .enumerate()
         .for_each(|(gz, row_cells)| {
-            let lat = bbox.max().lat() + lat_step * gz as f64;
+            let lat = crate::elevation::providers::row_lat(
+                bbox.max().lat(),
+                bbox.min().lat(),
+                gz,
+                grid_h,
+            );
             for (gx, cell) in row_cells.iter_mut().enumerate() {
                 let lon = bbox.min().lng() + lon_step * gx as f64;
                 let (e, n) = plan.sheet.crs.forward(lat, lon);
@@ -885,7 +889,7 @@ fn fill_photos(
     // download counts as photos (see `fetch::for_photos`).
     fetch::for_photos();
     match rayon::ThreadPoolBuilder::new()
-        .num_threads(PHOTO_THREADS)
+        .num_threads(crate::phone::cap(PHOTO_THREADS))
         .start_handler(|_| fetch::for_photos())
         .build()
     {

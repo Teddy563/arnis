@@ -67,7 +67,10 @@ impl Convention {
             }
             SignRegion::Japan => Convention::Japan,
             SignRegion::Germanic => Convention::Alps,
-            SignRegion::Europe | SignRegion::UkIreland => Convention::Europe,
+            SignRegion::Europe
+            | SignRegion::UkIreland
+            | SignRegion::Ireland
+            | SignRegion::LeftHand => Convention::Europe,
         }
     }
 }
@@ -854,6 +857,15 @@ impl PisteIndex {
         index.rough = keep(rough);
         index.aisle = keep(aisle);
         index
+    }
+
+    /// The index without its ground snow: aisles, poles and boards stay. One World lays none,
+    /// as live has no ski-run snow (upstream's shows white in summer too).
+    pub fn without_snow(mut self) -> PisteIndex {
+        self.surface = None;
+        self.groove = None;
+        self.rough = None;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1840,6 +1852,18 @@ mod tests {
         // The clearing ends with the run: snow at its top, forest well beyond it.
         assert!(index.ground(200, 62).is_some() && index.in_aisle(200, 50));
         assert!(!index.in_aisle(200, 30) && index.ground(200, 30).is_none());
+    }
+
+    #[test]
+    fn one_world_lays_no_ski_run_snow_but_keeps_the_clearing() {
+        let run = way(
+            1,
+            &[(200, 60), (200, 380)],
+            &[("piste:type", "downhill"), ("piste:difficulty", "easy")],
+        );
+        let index = World::new().build(&[run], false).without_snow();
+        assert!(index.ground(200, 200).is_none() && index.ground(200, 62).is_none());
+        assert!(index.in_aisle(200, 200), "the trees still keep off the run");
     }
 
     /// The way as an area sees it: clipped to its padded box, as the parser does.

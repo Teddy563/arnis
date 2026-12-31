@@ -1,0 +1,19 @@
+/* The "3D" button in the map's tool column (the toolbar's rules give it its size and states) and the see-through frame. */
+.leaflet-draw .leaflet-bar a.leaflet-draw-draw-preview3d { position: relative; }
+/* the letters fill the button and sit in its middle, whatever its size */
+.leaflet-draw .leaflet-bar a.leaflet-draw-draw-preview3d::before { content: "3D"; -webkit-mask: none; mask: none; background: none; position: absolute; inset: 0; width: auto; height: auto; margin: 0; transform: none; display: flex; align-items: center; justify-content: center; font: 600 13px/1 var(--map-font, Arial, sans-serif); }
+.leaflet-draw .leaflet-bar a.leaflet-draw-draw-preview3d.preview3d-flat::before { content: "2D"; }
+.leaflet-draw .leaflet-bar a.leaflet-draw-draw-preview3d.preview3d-busy::before { content: "..."; }
+.leaflet-draw .leaflet-bar a.leaflet-draw-draw-preview3d[aria-disabled="true"] { opacity: .45; }
+.preview3d-hint { position: absolute; left: calc(100% + 8px); width: max-content; max-width: min(260px, calc(100vw - 80px)); background: var(--map-surface-solid, #2e2e2e); color: var(--map-text, #ececec); padding: 6px 10px; border-radius: 6px; font: 13px/1.3 var(--map-font, Arial, sans-serif); pointer-events: none; }
+/* in a map pane above the tiles; the map underneath takes all input. In 3D every other layer of the map is put away. */
+.preview3d-warm { visibility: hidden; }
+.preview3d-sheet { position: absolute; left: 0; top: 0; border: 0; pointer-events: none; background: transparent; }
+.leaflet-container.preview3d-on .leaflet-map-pane > .leaflet-pane:not(.leaflet-preview3d-pane) { visibility: hidden; }
+/* the flat map is never behind the 3D one: above the horizon the haze's own colour (view.js) */
+.leaflet-container.preview3d-on { background: #cdd6dc; }
+/* 2D with the built squares kept: the selection keeps its line but no wash over them */
+.leaflet-container.preview3d-kept path.bbox-selection { fill-opacity: 0; }
+/* the compass, in the tool column while the view is turned: its needle points north */
+.leaflet-draw .leaflet-bar a.leaflet-draw-draw-compass::before { content: ""; -webkit-mask: none; mask: none; background: linear-gradient(#ff5a4f 50%, #d9d9d9 50%); width: 8px; height: 22px; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); transform: rotate(var(--north, 0deg)); }
+.preview3d-turned { position: absolute; z-index: 800; left: 50%; bottom: 46px; transform: translateX(-50%); white-space: nowrap; background: var(--map-surface-solid, #2e2e2e); color: var(--map-text, #ececec); padding: 5px 10px; border-radius: 6px; font: 13px/1.3 var(--map-font, Arial, sans-serif); pointer-events: none; }

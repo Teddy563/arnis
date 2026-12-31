@@ -68,6 +68,36 @@ pub struct ElevationData {
     pub(crate) raised_for: Option<RaisedFor>,
     /// The margin `crop` cut away, read only past the area.
     pub(crate) halo: Option<Halo>,
+    /// How many blocks the banks of built waters were raised (`water_depth::edges`), a cell a
+    /// block; empty with none.
+    pub(crate) raised: Vec<f32>,
+    /// The water of the lined beds, a bit a block: level as it is laid, never snapped to a lower
+    /// one near by. Empty with none.
+    pub(crate) laid: Vec<u64>,
+    /// Set for a Server Earth storey, see `StoreyGrid`.
+    pub(crate) storey: Option<StoreyGrid>,
+}
+
+/// A Server Earth storey reads one shared grid: heights are stored in the frame of storey 0
+/// and `shift` (a whole number of blocks) moves them into this storey's, so every storey
+/// rounds the same value and a strip agrees block for block.
+#[derive(Clone)]
+pub(crate) struct StoreyGrid {
+    pub shift: i32,
+    /// Block Y range a column may have; past it the column is stone or cloud, not terrain.
+    pub clamp: (i32, i32),
+    /// Heights (storey 0 frame) at block (8, 8) of every chunk the grid reaches.
+    pub homes: Option<HomeSamples>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HomeSamples {
+    pub cx0: i32,
+    pub cz0: i32,
+    pub w: usize,
+    pub h: usize,
+    /// Row-major, `z * w + x`.
+    pub y: Vec<f32>,
 }
 
 /// Heights of the margin a grid was fetched with, so geometry kept past a One World seam
@@ -344,6 +374,56 @@ impl ElevationData {
         self.world_height = height;
     }
 
+    /// Whole block height of a stored value: this storey's frame, in its Y range.
+    #[inline(always)]
+    pub fn to_block(&self, stored: f64) -> i32 {
+        let y = stored.round() as i32;
+        match &self.storey {
+            Some(s) => (y - s.shift).clamp(s.clamp.0, s.clamp.1),
+            None => y,
+        }
+    }
+
+    /// `to_block` without the rounding and the clamp.
+    #[inline(always)]
+    pub fn to_frame(&self, stored: f64) -> f64 {
+        stored - self.storey.as_ref().map_or(0, |s| s.shift) as f64
+    }
+
+    /// Records the height at each chunk's block (8, 8) of a grid whose cell (0, 0) is world
+    /// block `origin`, one cell per block. Run before `crop`, which drops the margin.
+    pub fn sample_homes(&mut self, origin: (i64, i64)) {
+        let at = |o: i64, n: usize| {
+            let lo = (o - 8 + 15).div_euclid(16);
+            let hi = (o + n as i64 - 1 - 8).div_euclid(16);
+            (lo, hi)
+        };
+        let ((x0, x1), (z0, z1)) = (at(origin.0, self.width), at(origin.1, self.height));
+        if x1 < x0 || z1 < z0 {
+            return;
+        }
+        let (w, h) = ((x1 - x0 + 1) as usize, (z1 - z0 + 1) as usize);
+        let mut y = Vec::with_capacity(w * h);
+        for cz in z0..=z1 {
+            for cx in x0..=x1 {
+                let (gx, gz) = (
+                    (cx * 16 + 8 - origin.0) as usize,
+                    (cz * 16 + 8 - origin.1) as usize,
+                );
+                y.push(self.heights[gz][gx]);
+            }
+        }
+        if let Some(s) = self.storey.as_mut() {
+            s.homes = Some(HomeSamples {
+                cx0: x0 as i32,
+                cz0: z0 as i32,
+                w,
+                h,
+                y,
+            });
+        }
+    }
+
     /// Height of a block past the cropped area, or `None` inside it or without a margin.
     #[inline(always)]
     pub fn beyond(&self, x: i32, z: i32) -> Option<f32> {
@@ -523,7 +603,7 @@ pub fn fetch_elevation_data(
     // Fallback chain: Mapterhorn, then AWS if it fails outright.
     let provider = select_provider(bbox, source_mode);
     let mut chain: Vec<Box<dyn ElevationProvider>> = vec![provider];
-    if source_mode.allows_earth_fallback() && chain[0].name() != "aws" {
+    if source_mode.allows_earth_fallback() && chain[0].name() != "aws" && !crate::mini_earth::on() {
         chain.push(Box::new(providers::aws_terrain::AwsTerrain));
     }
 
@@ -558,6 +638,10 @@ pub fn fetch_elevation_data(
     // gate is calibrated on Earth's elevation range, and a lunar mare is flat to within
     // metres so a real central peak reads as an anomaly to the MAD filter. PDS gaps are
     // already NaN, so fill is all we need.
+    // One World: water bodies wider than the margin are judged locally (seams match).
+    if let Some(s) = seam.filter(|s| s.pad > 0) {
+        postprocess::WHOLE_WATER_MAX.store(s.pad, std::sync::atomic::Ordering::Relaxed);
+    }
     if source_mode.allows_earth_fallback() {
         filter_elevation_outliers(&mut height_grid);
         bench.mark("elev_filter_outliers");
@@ -645,7 +729,11 @@ pub fn fetch_elevation_data(
             built_up_sigma_cells,
             coastal_pull_cells,
             m_per_cell,
-            source_pixels.as_ref(),
+            // Which water counts as measured ground comes from a coverage file that may or
+            // may not be cached, and differs by area: not in a One World area.
+            source_pixels
+                .as_ref()
+                .filter(|_| seam.is_none_or(|s| s.pad == 0)),
             &|f| emit_gui_progress_update(14.0 + f * 2.0, "Processing elevation..."),
         );
     }
@@ -766,7 +854,7 @@ pub fn fetch_elevation_data(
     } = band;
     // The models stand at world scale, not at the terrain's compressed one.
     let top_reserve = match affine {
-        AffinePolicy::Fixed(_) => 0,
+        AffinePolicy::Fixed(_) | AffinePolicy::Unclamped(_) => 0,
         _ => top_reserve_for(
             &height_grid,
             &peaks::model_cells(&height_grid, bbox, &hints.tall_models),
@@ -843,6 +931,8 @@ pub fn fetch_elevation_data(
         soft_top,
         extended_ceiling: band.extended_ceiling(),
         // The models stand at world scale, as in the reserve above.
+        raised: Vec::new(),
+        laid: Vec::new(),
         raised_for: tallest_structure_m.map(|m| RaisedFor {
             terrain_top_y: if max_block_height >= min_block_height {
                 max_block_height.ceil() as i32
@@ -853,12 +943,43 @@ pub fn fetch_elevation_data(
             overture_pending,
         }),
         halo: None,
+        storey: None,
     })
 }
 
 /// Clean up old cached elevation tiles in the background, at most once per day.
 pub fn cleanup_old_cached_tiles() {
     cache::spawn_throttled_cleanup();
+}
+
+/// Lowest and highest height in metres over `bbox`, from a grid of one cell per 4 m (at most
+/// 1024 a side): which storeys of a Server Earth an area reaches.
+pub fn height_range_m(
+    bbox: &LLBBox,
+    aws_only: bool,
+) -> Result<(f64, f64), Box<dyn std::error::Error>> {
+    let (h_m, w_m) = geo_distance(bbox.min(), bbox.max());
+    let dim = |m: f64| ((m / 4.0) as usize).clamp(8, 1024);
+    let mode = if aws_only {
+        SourceMode::AwsOnly
+    } else {
+        SourceMode::Auto
+    };
+    let mut chain: Vec<Box<dyn ElevationProvider>> = vec![select_provider(bbox, mode)];
+    if mode.allows_earth_fallback() && chain[0].name() != "aws" {
+        chain.push(Box::new(providers::aws_terrain::AwsTerrain));
+    }
+    let grid = fetch_raw_with_fallback(&chain, bbox, dim(w_m), dim(h_m))?;
+    let (lo, hi) = grid
+        .heights_meters
+        .iter()
+        .flatten()
+        .filter(|h| h.is_finite())
+        .fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+    if lo > hi {
+        return Err("no elevation data".into());
+    }
+    Ok((lo, hi))
 }
 
 /// Try each provider in `chain` until one delivers usable data. Non-final

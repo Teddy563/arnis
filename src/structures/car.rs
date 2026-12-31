@@ -97,7 +97,8 @@ pub fn place_vehicle(
     camper: bool,
     h: u64,
 ) {
-    if !editor.place_prop(super::Prop::Car) {
+    // With the regional style a car stands in a marked stall; only campers park on pitches.
+    if !editor.place_prop(super::Prop::Car) || (!camper && editor.streets().is_some()) {
         return;
     }
     if !camper {
@@ -171,6 +172,47 @@ fn park(
     let rot = (rot_base + align + flip) & 3;
     place_structure(editor, schem, cx, cz, base_y, rot, None);
 }
+
+/// Parks a model with its middle at `(x, z)`, its nose along `yaw`.
+pub(crate) fn park_model_at(
+    editor: &mut WorldEditor,
+    (x, z): (f64, f64),
+    base_y: i32,
+    yaw: f64,
+    h: u64,
+    headroom: f64,
+) {
+    use crate::vehicle_models::{display_nbt, parked_item_model};
+    use fastnbt::Value;
+    let Some(look) = crate::element_processing::cars::parked_look(h >> 8, headroom) else {
+        return;
+    };
+    let unit = |shift: u32| ((h >> shift) & 0xff) as f64 / 255.0 - 0.5;
+    let yaw = yaw + unit(40) * 5.0;
+    let (x, z) = (x + unit(48) * 0.3, z + unit(56) * 0.3);
+    let mut nbt = display_nbt(look.model, &parked_item_model(&look), 1.0, false);
+    nbt.insert(
+        "Rotation".to_string(),
+        Value::List(vec![Value::Float(yaw as f32), Value::Float(0.0)]),
+    );
+    nbt.insert(
+        "Tags".to_string(),
+        Value::List(vec![Value::String("arnis.parked".to_string())]),
+    );
+    nbt.insert("view_range".to_string(), Value::Float(PARKED_VIEW_RANGE));
+    editor.add_entity_exact(
+        "minecraft:item_display",
+        x,
+        f64::from(base_y),
+        z,
+        (h >> 1) as i64,
+        nbt,
+    );
+}
+
+/// Parked cars are drawn out to 64 blocks times this: far enough across a lot, and a big
+/// lot does not draw cars nobody can make out.
+const PARKED_VIEW_RANGE: f32 = 2.0;
 
 #[cfg(test)]
 mod tests {

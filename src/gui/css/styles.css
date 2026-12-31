@@ -199,6 +199,8 @@ a:hover {
   color: #fa7878;
 }
 
+/* The class sets a display of its own, which would otherwise win over `hidden`. */
+.bbox-selection-text[hidden] { display: none !important; }
 .bbox-selection-text {
   font-size: 0.9em;
   color: #ffffff;
@@ -237,6 +239,16 @@ a:hover {
 }
 
 /* Live open to LAN: where friends join, under the status line. */
+.run-warnings {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85em;
+  line-height: 1.5em;
+  text-align: center;
+  color: #e6c15a;
+}
+
 .live-lan-info {
   margin: -1px 0 7px;
   font-size: 0.85em;
@@ -1281,6 +1293,16 @@ input[type="range"] {
   align-items: center;
 }
 
+.road-sample {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.4em;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
+  vertical-align: -0.08em;
+}
+
 .job-plan-legend .swatch {
   flex: none;
   box-sizing: border-box;
@@ -1875,3 +1897,11 @@ body.live-running #bbox-features-cta {
   opacity: 0.45;
   cursor: default;
 }
+
+/* The estimate is its own row under "Selection confirmed!" (the leading dot of the plain figure has no use there). */
+.bbox-size-estimate { display: block; white-space: normal; }
+#preview3d-limit { text-align: center; font-size: 12px; color: var(--ui-muted); margin-top: 2px; }
+/* Phones: the small pop-ups stay away while the area is shown in 3D. */
+html.phone body.preview3d-on #promo-pops { display: none; }
+/* the points panel stands where the pop-ups would */
+html.phone body.points-open #promo-pops { display: none; }

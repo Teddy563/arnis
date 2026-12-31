@@ -82,7 +82,7 @@ fn chance(x: i32, y: i32, z: i32, seed: u64, pct: u64) -> bool {
 /// theme; roughly half of all cave columns land in SOME theme, so the cave system reads populated
 /// and varied with plain rock as the filler between themed zones.
 #[derive(PartialEq, Clone, Copy)]
-pub(super) enum Zone {
+pub enum Zone {
     Normal,
     Lush,
     Dripstone,
@@ -236,7 +236,7 @@ impl Decor {
     /// vanilla buffer strip between them instead of bleeding into each other. Blotch SCALE varies
     /// with depth (deep = bigger, broader zones; shallow = smaller pockets). Thresholds target ~50%
     /// total coverage — half themed, half vanilla-plain.
-    pub(super) fn zone(&self, x: i32, y: i32, z: i32, surf_y: i32) -> Zone {
+    pub fn zone(&self, x: i32, y: i32, z: i32, surf_y: i32) -> Zone {
         const MARGIN: f64 = 0.06;
         let (y, surf_y) = (y - self.y_shift, surf_y - self.y_shift);
         // depth-scaled blotch size: deeper caves get broader, more sprawling theme zones.

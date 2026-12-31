@@ -580,7 +580,11 @@ fn drawing_block<'a>(name: &'a str) -> Result<Option<Drawn<'a>>, String> {
             let mut table = HashMap::new();
             for block in (0..crate::block_definitions::FIRST_DRAWN_ID).map(Block::from_raw_id) {
                 // Ids of one name differ in a state they bring along; the drawing's own applies.
-                if let Some(name) = block.try_name() {
+                // Only blocks of 1.21.4: a newer one (our leaf litter) is no block a drawing can name.
+                if let Some(name) = block
+                    .try_name()
+                    .filter(|n| VANILLA.lines().any(|v| v == *n))
+                {
                     table.entry(name.to_string()).or_insert(block);
                 }
             }
@@ -1722,15 +1726,13 @@ pub fn place_structure_yaw(
             };
             let lift = pitch_lift(l, mz, pitch_degrees) - lift_floor;
             for &(_, vy, _, slot) in column {
+                let wy = base_y + i32::from(vy) + lift;
+                let block = palette[slot as usize].clone();
+                let Some(block) = editor.prop_block(block, (wx, wy, wz), false) else {
+                    continue;
+                };
                 // Empty blacklist forces overwrites so blocks land over water/terrain too.
-                editor.set_block_with_properties_absolute(
-                    palette[slot as usize].clone(),
-                    wx,
-                    base_y + i32::from(vy) + lift,
-                    wz,
-                    None,
-                    Some(&[]),
-                );
+                editor.set_block_with_properties_absolute(block, wx, wy, wz, None, Some(&[]));
             }
         }
     }
@@ -1862,6 +1864,10 @@ pub fn place_structure(
         if let Some(g) = ground {
             editor.set_block_absolute(g, wx, base_y - 1, wz, None, Some(&[]));
         }
+        // Decay (ours): a weathered prop block may be swapped or broken away.
+        let Some(placed) = editor.prop_block(placed, (wx, base_y + vy, wz), false) else {
+            continue;
+        };
         if crate::ground_decoration::is_undergrowth(placed.block) {
             plants.push((wx, base_y + vy, wz, placed));
             continue;

@@ -9,16 +9,15 @@ use crate::element_processing::bridge_styles::{
 use crate::element_processing::bridges::{
     along_steps, is_bridge_way, lays_deck, way_cells, BridgeStructureMap, BridgeSurfaceMap,
 };
-use crate::element_processing::connected_blocks::{
-    connected_iron_bars, four_connected_line, place_connected, stair_steps,
-};
-use crate::element_processing::get_nearest_non_road_block;
+use crate::element_processing::connected_blocks::{place_connected, stair_steps};
 use crate::element_processing::raceways;
 use crate::element_processing::road_detail::RoadDetail;
 use crate::element_processing::road_markings::{self, CrossMark, CrossingPaint, RoadMarkingIndex};
 use crate::element_processing::road_width;
+use crate::element_processing::stations::passages::PASSAGE_TAG;
 use crate::element_processing::surfaces::{
-    cycleway_palette, get_blocks_for_surface, get_blocks_for_surface_way, semirandom_surface,
+    bike_lanes, cycle_paint, cycleway_palette, get_blocks_for_surface, get_blocks_for_surface_way,
+    semirandom_surface, shared_with_walkers, BikeLanes, CYCLE_TAG, GREEN_LANE, GREY_LANE, RED_LANE,
 };
 use crate::element_processing::traffic_lights::{crossing_signalled, is_signal};
 use crate::element_processing::tunnel_grade::{
@@ -205,9 +204,25 @@ fn held_road_profile(
         }
     }
     // Each area clips the way at its own padding, so both take the edge's level from one cell.
-    pin_area_edges(&mut pins, &cells, connectivity.area.as_ref(), |i| {
+    pin_area_edges(&mut pins, &cells, connectivity.area.as_ref(), false, |i| {
         smooth[i].round() as i32
     });
+    // A graded Mini Earth says where its main roads lie, above and below the ground too; town
+    // streets keep their ground. Those cells are taken as the file has them, not smoothed
+    // along the way: a way cut by the edge of the area keeps the same levels.
+    let graded: Vec<Option<i32>> =
+        match crate::grading::net_of(way.tags.get("highway").map(String::as_str)) {
+            Some(net) => cells
+                .iter()
+                .map(|&(x, z)| crate::grading::road_y(x, z, Some(net)))
+                .collect(),
+            None => Vec::new(),
+        };
+    for (pin, y) in pins.iter_mut().zip(&graded) {
+        if pin.is_some() && y.is_some() {
+            *pin = *y;
+        }
+    }
     let mut levels = level_profile(&smooth, &pins);
     if let Some(approach) = approach {
         ease_approach_steps(&mut levels, &pins, block_range, approach);
@@ -217,6 +232,9 @@ fn held_road_profile(
         separate_kerb_steps(&mut levels, &pins, |i| {
             editor.on_sunk_street(cells[i].0, cells[i].1)
         });
+    }
+    for (level, y) in levels.iter_mut().zip(graded) {
+        *level = y.unwrap_or(*level);
     }
     levels
 }
@@ -471,9 +489,31 @@ fn level_profile(smooth: &[f64], pins: &[Option<i32>]) -> Vec<i32> {
 /// consistently across the file.
 const DEFAULT_ROAD_MIX: &[Block] = &[GRAY_CONCRETE_POWDER, CYAN_TERRACOTTA];
 
+/// Whether a street for cars is laid in paving stones, with `--regional-style on`.
+pub(crate) fn laid_in_stones(highway_type: &str, tags: &HashMap<String, String>) -> bool {
+    tags.get("surface").is_some_and(|s| s == "paving_stones")
+        && matches!(
+            highway_type,
+            "living_street" | "residential" | "unclassified" | "service"
+        )
+        && super::regional_streets::place(tags).is_some()
+}
+
 /// The small cut stones of `surface=sett`, darker than the ground of a town so the street stands
 /// out from it; rounded cobbles are cobblestone.
 const SETTS: &[Block] = &[COBBLED_DEEPSLATE];
+
+/// The same setts with regional style on: old towns lay them in granite, and the dark stones of
+/// `SETTS` read as asphalt there.
+const SETTS_GRANITE: &[Block] = &[COBBLESTONE, STONE_BRICKS];
+
+fn sett_paving(regional: bool) -> &'static [Block] {
+    if regional {
+        SETTS_GRANITE
+    } else {
+        SETTS
+    }
+}
 
 /// Setts over a whole square, where the dark ones of a street would weigh on the town.
 const SETT_SQUARE: &[Block] = &[STONE_BRICKS];
@@ -595,6 +635,13 @@ const SIDEWALK_PROTECTED_SURFACES: &[Block] =
         &[POLISHED_ANDESITE],
     );
 
+/// With `--regional-style on`, what a road must not overwrite: the road list and the green,
+/// blue and grey cycle paint.
+const STYLED_ROAD_PROTECTED_SURFACES: &[Block] = &joined::<{ ROAD_PROTECTED_SURFACES.len() + 2 }>(
+    ROAD_PROTECTED_SURFACES,
+    &[WAXED_OXIDIZED_COPPER, CYAN_CONCRETE],
+);
+
 /// What a sidewalk drawn in path asphalt must not overwrite off the carriageway: the paved
 /// sidewalk's list and the grey of a driveway or crossing, which wins
 /// over a path's asphalt whichever is built first.
@@ -615,8 +662,18 @@ pub(crate) fn surface_palette(
         return CONSTRUCTION_BED;
     }
     if highway_type == "cycleway" {
-        if let Some(red) = cycleway_palette(tags) {
-            return red;
+        if let Some(paint) = cycleway_palette(tags) {
+            return paint;
+        }
+        // Shared with walkers: paved as the pavement is.
+        if bike_lanes() == BikeLanes::Realistic
+            && tags.contains_key(CYCLE_TAG)
+            && shared_with_walkers(tags)
+            && tags
+                .get("surface")
+                .is_none_or(|s| hard_surface(s).is_some())
+        {
+            return SIDEWALK_PAVING;
         }
     }
     if let Some(paving) = car_free_paving(highway_type, tags) {
@@ -627,7 +684,11 @@ pub(crate) fn surface_palette(
     }
     let surface = tags.get("surface").map(String::as_str);
     if surface == Some("sett") {
-        return SETTS;
+        return sett_paving(super::regional_streets::on());
+    }
+    // With `--regional-style` paved lanes are light stone, not asphalt.
+    if laid_in_stones(highway_type, tags) {
+        return STONE_STREET;
     }
     if let Some(blocks) = surface.and_then(get_blocks_for_surface) {
         return blocks;
@@ -648,9 +709,24 @@ pub(crate) fn surface_palette(
 pub(crate) const SIDEWALK_PAVING: &[Block] = &[LIGHT_GRAY_CONCRETE_POWDER, ANDESITE, SMOOTH_STONE];
 
 /// A cell of a way's surface; pavements take `pavement_block`, the rest the palette's scatter.
-pub(crate) fn paving_block(x: i32, z: i32, block_types: &[Block]) -> Block {
+pub(crate) fn paving_block(
+    streets: Option<&super::regional_streets::Land>,
+    x: i32,
+    z: i32,
+    block_types: &[Block],
+) -> Block {
     if block_types == SIDEWALK_PAVING {
-        crate::ground_generation::pavement_block(x, z)
+        crate::ground_generation::pavement_block(streets, x, z)
+    } else if block_types == STONE_STREET {
+        streets
+            .and_then(|s| s.laid_street(x, z))
+            .unwrap_or(SMOOTH_STONE)
+    } else if streets.is_some()
+        && block_types == [DIRT_PATH]
+        && crate::ground_generation::ground_noise(x, z, 3, 0x0DD7) > 0.68
+    {
+        // Bare soil here and there in a trodden path.
+        COARSE_DIRT
     } else {
         semirandom_surface(x, z, block_types)
     }
@@ -735,6 +811,10 @@ const WIDE_ASPHALT: &[Block] = &[ANDESITE];
 /// Slabs over the width of a pedestrian street or square, where a sidewalk's mix looks patched.
 const WIDE_PAVING: &[Block] = &[SMOOTH_STONE];
 
+/// A street of paving stones: one of the two all over, by the pavement beside it
+/// (`regional_streets::Land::laid_street`). Zebras are painted on either.
+const STONE_STREET: &[Block] = &[SMOOTH_STONE, ANDESITE];
+
 /// The paving of a square with a mapped surface.
 pub(crate) fn square_paving(surface: &str) -> Option<&'static [Block]> {
     if surface == "sett" {
@@ -759,6 +839,10 @@ fn pedestrian_paving(tags: &HashMap<String, String>) -> Option<&'static [Block]>
     let area = tag("area") == Some("yes");
     // A sidewalk or pedestrian street with no surface tagged is paved, as nearly all are.
     let surface = match tag("surface") {
+        // Old towns lay their setts in light granite; dark ones read as a lane for cars.
+        Some("sett") if street && !area && super::regional_streets::on() => {
+            return Some(WIDE_PAVING)
+        }
         Some("sett") if street && !area => return Some(SETTS),
         Some(surface) if street || area => {
             return square_paving(surface).or(street.then_some(WIDE_PAVING))
@@ -1017,7 +1101,7 @@ impl HighwayConnectivityMap {
 fn sett_street_rank(way: &ProcessedWay) -> Option<u8> {
     let highway = surface_highway_type(way).filter(|h| is_carriageway(h))?;
     let cobbled = surface_palette(highway, &way.tags);
-    let laid = cobbled == SETTS || cobbled == [COBBLESTONE];
+    let laid = cobbled == SETTS || cobbled == SETTS_GRANITE || cobbled == [COBBLESTONE];
     if !laid || is_bridge_way(way) || below_street_level(&way.tags) {
         return None;
     }
@@ -1175,6 +1259,13 @@ pub struct RoadWork {
     steps: Vec<RoadStep>,
     stripes: Vec<(i32, i32, i32, Block)>,
     entrances: Vec<BuildingPortal>,
+}
+
+impl RoadWork {
+    /// The road tunnels cut so far, for what must stay clear of them.
+    pub(crate) fn tunnels(&self) -> &[HighwayTunnelCell] {
+        &self.tunnels
+    }
 }
 
 // A road tunnel can start in a building wall (e.g. the ventilation
@@ -1535,6 +1626,48 @@ impl TunnelPortalMap {
     ) {
         self.bores = plan_road_tunnels(elements, editor, internal, self, scale, area);
     }
+
+    /// The rows the road tunnels and the cuttings down to them take up, by column.
+    pub(crate) fn columns(
+        &self,
+        elements: &[ProcessedElement],
+        editor: &WorldEditor,
+        scale: f64,
+        near: &impl Fn(i32, i32) -> bool,
+    ) -> Vec<((i32, i32), i32, i32)> {
+        let mut out = Vec::new();
+        for element in elements {
+            let ProcessedElement::Way(way) = element else {
+                continue;
+            };
+            let (bore, approach) = (self.bores.get(&way.id), self.approach(way.id));
+            if bore.is_none() && approach.is_none() {
+                continue;
+            }
+            let highway = way.tags.get("highway").map_or("", String::as_str);
+            let r = highway_block_range(highway, &way.tags, scale) + 1;
+            for (i, (x, z)) in way_centerline(way).into_iter().enumerate() {
+                if !near(x, z) {
+                    continue;
+                }
+                let ground = editor.terrain_level(x, z).unwrap_or(0);
+                let (road, roof) = match (bore.and_then(|b| b.road_y.get(i)), approach) {
+                    (Some(&y), _) if ground - y >= TUNNEL_ROOF_COVER => (y, y + TUNNEL_CEIL_OFFSET),
+                    (Some(&y), _) => (y, ground + 1),
+                    (None, Some(a)) if tunnel_approach_offset(a, i as i32) < 0 => {
+                        (ground + tunnel_approach_offset(a, i as i32), ground + 1)
+                    }
+                    _ => continue,
+                };
+                for dx in -r..=r {
+                    for dz in -r..=r {
+                        out.push(((x + dx, z + dz), road - 1, roof));
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 const TUNNEL_CEIL_OFFSET: i32 = 5; // roof height above the road
@@ -1633,7 +1766,8 @@ fn tunnel_shell_block(x: i32, y: i32, z: i32) -> Block {
     let h = (x as u32)
         .wrapping_mul(73856093)
         .wrapping_add((y as u32).wrapping_mul(19349663))
-        .wrapping_add((z as u32).wrapping_mul(83492791));
+        .wrapping_add((z as u32).wrapping_mul(83492791))
+        .wrapping_add(crate::deterministic_rng::seeded_v2(0) as u32);
     match h % 100 {
         0..=14 => CRACKED_STONE_BRICKS,
         15..=17 => MOSSY_STONE_BRICKS,
@@ -1654,7 +1788,7 @@ fn renders_as_highway_tunnel(way: &ProcessedWay) -> bool {
     {
         return false;
     }
-    if below_street_level(&way.tags) {
+    if below_street_level(&way.tags) || way.tags.contains_key(PASSAGE_TAG) {
         return false;
     }
     !matches!(
@@ -2346,7 +2480,7 @@ fn plan_road_tunnels(
             }
         }
         // In One World both areas take the edge's level from one cell's terrain.
-        pin_area_edges(&mut pins, &path, area, |i| {
+        pin_area_edges(&mut pins, &path, area, true, |i| {
             (cover[i] - cover_drop[i]).max(floor)
         });
 
@@ -2391,7 +2525,7 @@ fn plan_road_tunnels(
             .collect();
         let open = portal_cuttings(&bare, portal, CUTTING_GAP);
         let levels: Vec<f64> = road_y.iter().map(|&y| f64::from(y)).collect();
-        beside.add(&path, &levels);
+        beside.add(&path, &levels, &[]);
 
         for piece in &pieces {
             let (w, _, _) = *piece;
@@ -2577,6 +2711,7 @@ pub fn note_squares<'a>(
         {
             if !editor.nested_area_owns(x, z) {
                 editor.register_pedestrian(x, z);
+                editor.register_paved_square(x, z);
             }
         }
     }
@@ -2967,6 +3102,9 @@ fn way_lamp_cover(editor: &WorldEditor, x: i32, z: i32, base: i32) -> Option<[Bl
 /// A nearby light already serves this stretch. Mapped nodes and lamps on
 /// bridge railings keep their original placement rules.
 fn place_street_lamp(editor: &mut WorldEditor, x: i32, z: i32, base: i32, inferred: bool) -> bool {
+    if super::regional_streets::place_lamp(editor, x, z, base) {
+        return true;
+    }
     let r = LAMP_NEIGHBOUR_REACH;
     let crowded = (-r..=r).any(|dx| {
         (-r..=r).any(|dz| {
@@ -3010,6 +3148,10 @@ fn place_street_lamp(editor: &mut WorldEditor, x: i32, z: i32, base: i32, inferr
 pub fn drop_lamps_in_water(editor: &mut WorldEditor) {
     const PARTS: &[Block] = &[SMOOTH_STONE, STONE_BRICK_WALL, REDSTONE_LAMP, IRON_TRAPDOOR];
     for (x, z) in editor.take_lamps() {
+        if super::regional_streets::on() {
+            super::regional_streets::drop_lamp_in_water(editor, x, z);
+            continue;
+        }
         let is = |ed: &WorldEditor, y: i32, blocks: &[Block]| {
             ed.check_for_block_absolute(x, y, z, Some(blocks), None)
         };
@@ -3042,6 +3184,17 @@ fn place_way_lamps(
     road_mask: &RoadMaskBitmap,
 ) {
     let offset = block_range + 2;
+    if let Some(spots) = super::regional_streets::way_lamps(way, offset) {
+        for sides in spots {
+            let free =
+                |&(x, z): &(i32, i32)| !road_mask.contains(x, z) && !editor.is_lc_water(x, z);
+            if let Some((x, z)) = sides.into_iter().find(free) {
+                let base = editor.get_absolute_y(x, 0, z);
+                place_street_lamp(editor, x, z, base, true);
+            }
+        }
+        return;
+    }
     let mut tds: usize = 0;
     let mut side = 1i32;
     for w in way.nodes.windows(2) {
@@ -3211,117 +3364,11 @@ fn generate_highways_internal(
             let signalised =
                 highway_type == "traffic_signals" || crossing_signalled(element.tags());
             let signals = editor.traffic_signals();
-            let placed = match (signalised, element, &signals) {
-                (true, ProcessedElement::Node(node), Some(signals)) => {
-                    signals.place(editor, node, &signal_base)
-                }
-                _ => false,
-            };
-            // On Java every signal is planned; one the plan found no kerb for gets no head,
-            // rather than a banner one beside the others. Other formats keep the banners.
-            if signalised && !placed && signals.is_none() {
-                if let ProcessedElement::Node(node) = element {
-                    let x = node.x;
-                    let z = node.z;
-                    let head_base = node_feature_base_y(editor, bridge_surface, x, z, layered, 0);
-
-                    // Try to build a hanging signal if it's on a road
-                    let anchor = road_mask
-                        .contains(x, z)
-                        .then(|| get_nearest_non_road_block(x, z, 4, road_mask))
-                        .flatten();
-
-                    match anchor {
-                        Some((ax, az)) => {
-                            // The deck edge (rail cell) still holds the pole; further out it
-                            // stands on the terrain.
-                            let pole_base =
-                                node_feature_base_y(editor, bridge_surface, ax, az, layered, 1);
-                            editor.set_block_absolute(
-                                COBBLESTONE_WALL,
-                                ax,
-                                pole_base + 1,
-                                az,
-                                None,
-                                None,
-                            );
-                            // The mast carries the arm, so it has to reach the arm's level.
-                            let arm_y = head_base + 6;
-                            for y in (pole_base + 2)..arm_y {
-                                editor.set_block_absolute(IRON_BARS, ax, y, az, None, None);
-                            }
-
-                            // One level for the whole arm, so its bars are true neighbours and
-                            // can be joined; a per-cell terrain height would step them apart.
-                            let arm: Vec<(i32, i32)> = four_connected_line(
-                                &bresenham_line(x, 0, z, ax, 0, az)
-                                    .into_iter()
-                                    .map(|(lx, _, lz)| (lx, lz))
-                                    .collect::<Vec<_>>(),
-                            );
-                            let arm_cells: HashSet<(i32, i32)> = arm.iter().copied().collect();
-                            for &(lx, lz) in &arm {
-                                let joins =
-                                    |dx: i32, dz: i32| arm_cells.contains(&(lx + dx, lz + dz));
-                                editor.set_block_with_properties_absolute(
-                                    connected_iron_bars(
-                                        joins(0, -1),
-                                        joins(0, 1),
-                                        joins(1, 0),
-                                        joins(-1, 0),
-                                    ),
-                                    lx,
-                                    arm_y,
-                                    lz,
-                                    None,
-                                    None,
-                                );
-                            }
-                        }
-                        None => {
-                            editor.set_block_absolute(
-                                COBBLESTONE_WALL,
-                                x,
-                                head_base + 1,
-                                z,
-                                None,
-                                None,
-                            );
-                            editor.set_block_absolute(IRON_BARS, x, head_base + 2, z, None, None);
-                            editor.set_block_absolute(IRON_BARS, x, head_base + 3, z, None, None);
-                        }
-                    }
-
-                    editor.set_block_absolute(BLACK_WOOL, x, head_base + 4, z, None, None);
-                    editor.set_block_absolute(BLACK_WOOL, x, head_base + 5, z, None, None);
-
-                    const BANNER_PATTERNS: &[(&str, &str)] = &[
-                        ("red", "minecraft:triangle_top"),
-                        ("lime", "minecraft:triangle_bottom"),
-                        ("yellow", "minecraft:circle"),
-                        ("black", "minecraft:curly_border"),
-                        ("black", "minecraft:border"),
-                    ];
-
-                    let banner_y = head_base + 5;
-                    let banner_offsets: [(i32, i32, &str); 4] = [
-                        (0, -1, "north"),
-                        (0, 1, "south"),
-                        (-1, 0, "west"),
-                        (1, 0, "east"),
-                    ];
-                    for (dx, dz, facing) in &banner_offsets {
-                        editor.place_wall_banner(
-                            LIGHT_GRAY_WALL_BANNER,
-                            x + dx,
-                            banner_y,
-                            z + dz,
-                            facing,
-                            "light_gray",
-                            BANNER_PATTERNS,
-                        );
-                    }
-                }
+            // Every signal is planned; one the plan found no kerb for gets no head.
+            if let (true, ProcessedElement::Node(node), Some(signals)) =
+                (signalised, element, &signals)
+            {
+                signals.place(editor, node, &signal_base);
             }
         } else if highway_type == "bus_stop" {
             if let ProcessedElement::Node(node) = element {
@@ -3374,7 +3421,7 @@ fn generate_highways_internal(
             for &(x, z) in filled_area.iter() {
                 if !editor.nested_area_owns(x, z) {
                     let block = if paving == SIDEWALK_PAVING {
-                        crate::ground_generation::pavement_block(x, z)
+                        crate::ground_generation::pavement_block(editor.streets(), x, z)
                     } else {
                         paving[0]
                     };
@@ -3434,6 +3481,8 @@ fn generate_highways_internal(
                 OVER_ASPHALT_PROTECTED_SURFACES
             } else if is_walkway(highway_type) && !paves_like_a_road {
                 WALKWAY_PROTECTED_SURFACES
+            } else if super::regional_streets::on() {
+                STYLED_ROAD_PROTECTED_SURFACES
             } else {
                 ROAD_PROTECTED_SURFACES
             };
@@ -3512,6 +3561,9 @@ fn generate_highways_internal(
             let kept_by_walls = kept_core(way, highway_type, scale_factor, |x, z| {
                 editor.narrows_to_paths() && editor.on_mapped_path(x, z)
             });
+            let verge_from = verge_core(way, highway_type, scale_factor, kept_by_walls, |x, z| {
+                editor.narrows_to_paths() && editor.on_mapped_path(x, z)
+            });
             // Whether the stamp of the centreline cell (dx, dz) back leaves (x, z) unpaved.
             // Rows of parked cars tagged on it are the road's own, which no verge takes back.
             let verges = !road_width::parks_along(&way.tags);
@@ -3534,7 +3586,7 @@ fn generate_highways_internal(
                         let (ax, az) = (x - dx + cx, z - dz + cz);
                         cut_memo.borrow_mut().get_or(ax, az, || {
                             cut_beside(
-                                |sx, sz| near_centreline(way, core, sx, sz),
+                                |sx, sz| near_centreline(way, verge_from, sx, sz),
                                 walls,
                                 Some(editor),
                                 |px, pz| editor.on_mapped_path(px, pz),
@@ -3579,14 +3631,47 @@ fn generate_highways_internal(
             {
                 Vec::new()
             } else {
-                carriageway_lines(
+                let mut lines = carriageway_lines(
                     highway_type,
                     way,
                     lane_range,
                     block_range,
                     args.road_detail,
                     markings,
-                )
+                );
+                if super::regional_streets::on() && is_carriageway(highway_type) {
+                    lines.extend(cycle_lanes(
+                        bike_lanes(),
+                        &way.tags,
+                        lane_range,
+                        block_range,
+                        scale_factor,
+                    ));
+                }
+                // A painted cycle path of its own has a white line on its road side.
+                if super::regional_streets::on()
+                    && highway_type == "cycleway"
+                    && is_lane(block_types)
+                    && block_range >= 1
+                {
+                    lines.push(LaneLine {
+                        offset: block_range as f32,
+                        solid: true,
+                        block: WHITE_CONCRETE,
+                        centre: false,
+                        edge: true,
+                        cycle_line: true,
+                    });
+                    lines.push(LaneLine {
+                        offset: -(block_range as f32),
+                        solid: true,
+                        block: WHITE_CONCRETE,
+                        centre: false,
+                        edge: true,
+                        cycle_line: true,
+                    });
+                }
+                lines
             };
             let (dash_on, dash_period) =
                 args.road_detail
@@ -3705,7 +3790,7 @@ fn generate_highways_internal(
                                         let (ox, oz) = c.nearest_centre(cx, cz).unwrap_or((cx, cz));
                                         cut_outward(core, cx - ox, cz - oz, |dx, dz| {
                                             cut_beside(
-                                                |sx, sz| c.in_core(core, sx, sz),
+                                                |sx, sz| c.in_core(c.verge_core(core), sx, sz),
                                                 walls,
                                                 Some(editor),
                                                 |px, pz| editor.on_mapped_path(px, pz),
@@ -3782,6 +3867,8 @@ fn generate_highways_internal(
 
                     // At-grade roads take their surface from the way's profile.
                     let flatten_width = !road_ys.is_empty();
+                    let graded =
+                        crate::grading::net_of(way.tags.get("highway").map(String::as_str));
                     // Whether the road cross-section also registers an
                     // effective-ground override is decided per bresenham
                     // point below — `offset` varies inside a segment (slope
@@ -3850,6 +3937,9 @@ fn generate_highways_internal(
                     // overlaps its first step. Flattening it doubles the next step.
                     let flat_y = |editor: &WorldEditor, cx: i32, cz: i32, offset: i32| {
                         let own = profile_y(cx, cz) + offset;
+                        if graded.is_some() && crate::grading::road_y(cx, cz, graded).is_some() {
+                            return own;
+                        }
                         if offset != 0 {
                             return own;
                         }
@@ -4057,6 +4147,7 @@ fn generate_highways_internal(
                                 // The tunnel owns columns in its footprint; depth here bares the roof.
                                 if register_ground_override
                                     && raised_ground.is_none()
+                                    && !crate::grading::off_ground(set_x, set_z, graded)
                                     && !(approach_y.is_some()
                                         && tunnel_footprint.contains(set_x, set_z))
                                 {
@@ -4103,7 +4194,7 @@ fn generate_highways_internal(
                                             );
                                         }
                                     } else {
-                                        let bg = semirandom_surface(set_x, set_z, road);
+                                        let bg = paving_block(editor.streets(), set_x, set_z, road);
                                         if use_absolute_y {
                                             editor.set_block_absolute(
                                                 bg, set_x, cell_y, set_z, None, None,
@@ -4134,6 +4225,14 @@ fn generate_highways_internal(
                                         if walks_over && editor.on_pedestrian_street(set_x, set_z) {
                                             continue;
                                         }
+                                        // One mapped as a street across a square is no band
+                                        // of its own in it either.
+                                        if highway_type == "pedestrian"
+                                            && editor.streets().is_some()
+                                            && editor.on_paved_square(set_x, set_z)
+                                        {
+                                            continue;
+                                        }
                                         if highway_type == "pedestrian" {
                                             editor.register_pedestrian(set_x, set_z);
                                         }
@@ -4143,11 +4242,44 @@ fn generate_highways_internal(
                                     }
                                     let palette = if paved_ends && !on_street {
                                         SIDEWALK_PAVING
+                                    } else if editor.streets().is_some()
+                                        && over_water_planks(editor, block_types, set_x, set_z)
+                                    {
+                                        &[SPRUCE_PLANKS]
                                     } else {
                                         block_types
                                     };
-                                    let effective_block =
-                                        race.unwrap_or_else(|| paving_block(set_x, set_z, palette));
+                                    // A lane takes its room from the road: a path on
+                                    // the street is painted over the street's cells
+                                    // only, and no street takes a lane back.
+                                    if highway_type != "cycleway" {
+                                        if editor.on_cycle_lane(set_x, set_z) {
+                                            continue;
+                                        }
+                                    } else if super::regional_streets::on()
+                                        && on_ground
+                                        && !block_types.is_empty()
+                                    {
+                                        if is_lane(block_types)
+                                            && editor.on_carriageway(*x, *z)
+                                            && !editor.on_carriageway(set_x, set_z)
+                                        {
+                                            continue;
+                                        }
+                                        if is_lane(block_types) {
+                                            // Where the path crosses at a junction the road
+                                            // keeps its surface.
+                                            if editor.on_carriageway(set_x, set_z)
+                                                && at_junction(&junction_nodes, set_x, set_z)
+                                            {
+                                                continue;
+                                            }
+                                            editor.register_cycle(set_x, set_z);
+                                        }
+                                    }
+                                    let effective_block = race.unwrap_or_else(|| {
+                                        paving_block(editor.streets(), set_x, set_z, palette)
+                                    });
                                     // A deck normally gets a slab below it. Where it meets
                                     // a building, a light block can occupy the slab's cell.
                                     let effective_block = if use_absolute_y
@@ -4239,13 +4371,6 @@ fn generate_highways_internal(
                                     if !strip.is_empty() {
                                         levels.insert((set_x, set_z), (cell_y, use_absolute_y));
                                     }
-                                    if parking_row
-                                        && on_ground
-                                        && COBBLED.contains(&effective_block)
-                                        && !editor.on_mapped_path(set_x, set_z)
-                                    {
-                                        editor.register_sett_row(set_x, set_z);
-                                    }
                                     if crossing_way {
                                         editor.mark_crossing(set_x, set_z);
                                     }
@@ -4305,7 +4430,6 @@ fn generate_highways_internal(
                                                 cell_tds,
                                                 total_bresenham_length,
                                                 use_absolute_y,
-                                                is_center,
                                             );
                                         }
                                         // Other decks stand on the piers their structure lays out.
@@ -4439,7 +4563,10 @@ fn generate_highways_internal(
                                             let top = by + 1;
                                             place_connected(editor, p, rx, top, rz);
                                             // Step the parapet where the deck changes height.
-                                            if let Some(((px, pz), prev_top)) = *prev_parapet {
+                                            let double = crate::element_processing::bridge_decks::steps_double(editor, p);
+                                            if let Some(((px, pz), prev_top)) =
+                                                prev_parapet.filter(|_| double)
+                                            {
                                                 let adjacent =
                                                     (px - rx).abs() + (pz - rz).abs() == 1;
                                                 if adjacent && prev_top == top - 1 {
@@ -4529,14 +4656,41 @@ fn generate_highways_internal(
                                         let (dx, dz) = (i64::from(jx - *x), i64::from(jz - *z));
                                         dx * dx + dz * dz <= EDGE_OPEN_REACH * EDGE_OPEN_REACH
                                     });
+                                // How far the way slants off the grid: 0 straight, 1 at 45 degrees.
+                                let slant = ux.abs().min(uz.abs()) / ux.abs().max(uz.abs());
                                 for line in lines.iter().filter(|l| l.solid || dash) {
+                                    if line.cycle_line {
+                                        if slant > CLEAN_SLANT {
+                                            continue;
+                                        }
+                                        // A path's own line only on its road side.
+                                        if highway_type == "cycleway" {
+                                            let out = line.offset + 2.0 * line.offset.signum();
+                                            let road = |o: f32| {
+                                                editor.on_carriageway(
+                                                    (*x as f32 + perp_x * o).round() as i32,
+                                                    (*z as f32 + perp_z * o).round() as i32,
+                                                )
+                                            };
+                                            // Not where the path crosses a road or a junction.
+                                            if !road(out) || road(-out) || road(0.0) {
+                                                continue;
+                                            }
+                                        }
+                                    }
                                     let (ox, oz) = line.shift((perp_x, perp_z));
                                     let (sx, sz) = (*x + ox, *z + oz);
                                     if line.edge && near_junction {
                                         // A road joining at a junction or a ramp merging opens
                                         // the edge. Probed past the road's own stamp, for two
                                         // cells, so a staircase edge alongside does not.
-                                        let out = line.offset.signum() * (lane_range + 2) as f32;
+                                        // Regional style off keeps the lines where they were.
+                                        let from = if super::regional_streets::on() {
+                                            block_range
+                                        } else {
+                                            lane_range
+                                        };
+                                        let out = line.offset.signum() * (from + 2) as f32;
                                         let joined = |along: f32| {
                                             editor.on_carriageway(
                                                 (*x as f32 + ux * along + perp_x * out).round()
@@ -4548,6 +4702,18 @@ fn generate_highways_internal(
                                         if joined(0.0) && (joined(-1.0) || joined(1.0)) {
                                             continue;
                                         }
+                                    }
+                                    let lane_paint = super::regional_streets::on()
+                                        && matches!(
+                                            line.block,
+                                            RED_TERRACOTTA
+                                                | WAXED_OXIDIZED_COPPER
+                                                | CYAN_CONCRETE
+                                                | STONE
+                                        );
+                                    // No colour across a junction.
+                                    if lane_paint && at_junction(&junction_nodes, sx, sz) {
+                                        continue;
                                     }
                                     // The shared deck row is built just once. At a gentle
                                     // bend the new normal can skip a cell of a solid line.
@@ -4567,6 +4733,27 @@ fn generate_highways_internal(
                                         paint(editor, line.block, x1 + ox, z1 + oz, block_types);
                                     }
                                     paint(editor, line.block, sx, sz, block_types);
+                                    // On a slant a one block lane would read as a chess
+                                    // board: the cell towards the middle joins its corners.
+                                    if lane_paint && slant > CLEAN_SLANT {
+                                        let back = -line.offset.signum();
+                                        let (jx, jz) = if perp_x.abs() > perp_z.abs() {
+                                            (sx + (back * perp_x.signum()) as i32, sz)
+                                        } else {
+                                            (sx, sz + (back * perp_z.signum()) as i32)
+                                        };
+                                        paint(editor, line.block, jx, jz, block_types);
+                                        editor.register_cycle(jx, jz);
+                                    }
+                                    if matches!(
+                                        line.block,
+                                        RED_TERRACOTTA
+                                            | WAXED_OXIDIZED_COPPER
+                                            | CYAN_CONCRETE
+                                            | STONE
+                                    ) {
+                                        editor.register_cycle(sx, sz);
+                                    }
                                 }
                             }
 
@@ -4769,7 +4956,7 @@ fn generate_highways_internal(
                 if editor.on_sunk_street(x, z) {
                     continue;
                 }
-                let block = paving_block(x, z, block_types);
+                let block = paving_block(editor.streets(), x, z, block_types);
                 if editor.in_door_way(x, z) {
                     let y = match levels.get(&cell.from) {
                         Some(&(y, true)) => y,
@@ -4783,7 +4970,9 @@ fn generate_highways_internal(
                 match levels.get(&cell.from) {
                     Some(&(y, true)) => {
                         // A road or another strip has laid this cell at its own level.
-                        if editor.surface_override(x, z).is_some_and(|laid| laid != y) {
+                        if crate::grading::off_ground(x, z, None)
+                            || editor.surface_override(x, z).is_some_and(|laid| laid != y)
+                        {
                             continue;
                         }
                         editor.set_block_absolute(block, x, y, z, None, Some(surface_protect));
@@ -5573,7 +5762,7 @@ pub(crate) fn highway_default_lanes(highway_type: &str) -> i32 {
 /// Lanes the paint divides a way into; 1 means no lane lines.
 pub(crate) fn lane_marking_count(highway_type: &str, tags: &HashMap<String, String>) -> i32 {
     // Nothing is painted on a road that is still being built.
-    if highway_type == "construction" {
+    if highway_type == "construction" || super::regional_streets::unpainted(tags) {
         return 1;
     }
     let painted = tags.get("lane_markings").map(String::as_str);
@@ -5620,7 +5809,100 @@ struct LaneLine {
     centre: bool,
     /// Marks the carriageway's side; left out where another road joins.
     edge: bool,
+    /// A cycle lane's white line: left out where the way's slant would break it into squares.
+    cycle_line: bool,
 }
+
+/// The painted cycle lanes of a street's `cycleway*=lane` tags, as strips along it: between
+/// the driving lanes and the parked cars, two blocks where mapped two metres wide, and a
+/// white line beside an unpainted one. No paint where another road joins.
+fn cycle_lanes(
+    mode: BikeLanes,
+    tags: &HashMap<String, String>,
+    lane_range: i32,
+    block_range: i32,
+    scale: f64,
+) -> Vec<LaneLine> {
+    let tag = |k: String| tags.get(&k).map(String::as_str);
+    let country = tags.get(CYCLE_TAG).map(String::as_str);
+    let mapped_red = mode == BikeLanes::Red;
+    // `--mini-earth`: a street's `cycleway=track` is painted as a lane, red unless tagged.
+    let mini = crate::mini_earth::on();
+    if mode == BikeLanes::Arnis || country.is_none() && !mapped_red && !mini {
+        return Vec::new();
+    }
+    let oneway =
+        road_markings::oneway_sign(tags.get("highway").map_or("", String::as_str), tags) != 0;
+    let mut strips = Vec::new();
+    for (side, sign) in [("right", 1.0f32), ("left", -1.0)] {
+        let of = |suffix: &str| {
+            tag(format!("cycleway:{side}{suffix}"))
+                .or_else(|| tag(format!("cycleway:both{suffix}")))
+        };
+        // `cycleway=lane` alone: both sides, or the one of a one-way street.
+        let kind = of("").or_else(|| {
+            tags.get("cycleway")
+                .map(String::as_str)
+                .filter(|&v| match v {
+                    "opposite_lane" => side == "left",
+                    _ => !oneway || side == "right",
+                })
+        });
+        if !matches!(kind, Some("lane" | "opposite_lane")) && !(mini && kind == Some("track")) {
+            continue;
+        }
+        let colour = of(":surface:colour")
+            .or_else(|| of(":colour"))
+            .or_else(|| tag("cycleway:surface:colour".to_string()))
+            .or((mini && kind == Some("track")).then_some("red"));
+        let Some(paint) = cycle_paint(mode, colour, country) else {
+            continue;
+        };
+        let wide = of(":width")
+            .or_else(|| tag("cycleway:width".to_string()))
+            .and_then(|w| w.trim_end_matches('m').trim().parse::<f64>().ok())
+            .is_some_and(|w| w * scale >= 2.0);
+        // Room of its own beside the driving lanes, or the outermost of them.
+        // Room past the driving lanes is the cycle lane's only if the lane is kept for
+        // bicycles; else it is parked cars'.
+        let exclusive = of(":lane") == Some("exclusive");
+        let own = exclusive && block_range > lane_range;
+        let inner = if own { lane_range + 1 } else { lane_range };
+        let width = if wide && block_range > inner { 2 } else { 1 };
+        let strip = |offset: i32, block: Block, solid: bool| LaneLine {
+            offset: sign * offset as f32,
+            solid,
+            block,
+            centre: false,
+            edge: true,
+            cycle_line: block == WHITE_CONCRETE,
+        };
+        for n in 0..width {
+            strips.push(strip(inner + n, paint[0], true));
+        }
+        if is_lane(paint) && inner >= 2 {
+            strips.push(strip(inner - 1, WHITE_CONCRETE, exclusive));
+        }
+    }
+    strips
+}
+
+/// A lane's one even paint; Arnis' speckled red is not one.
+fn is_lane(paint: &[Block]) -> bool {
+    paint == RED_LANE || paint == GREEN_LANE || paint == GREY_LANE
+}
+
+/// How close to a junction node, in blocks, cycle paint gives way to the road.
+const PAINT_JUNCTION_REACH: i32 = 6;
+
+fn at_junction(junctions: &[(i32, i32)], x: i32, z: i32) -> bool {
+    junctions
+        .iter()
+        .any(|&(jx, jz)| (jx - x).abs().max((jz - z).abs()) <= PAINT_JUNCTION_REACH)
+}
+
+/// Lines of slope 1 in 4 and flatter run in whole lengths of blocks.
+const CLEAN_SLANT: f32 = 0.26;
 
 impl LaneLine {
     // Round the offset on its own, so the two sides stay symmetric.
@@ -5678,7 +5960,12 @@ fn lane_lines(
     let separators: Vec<i32> = if !two_way {
         Vec::new()
     } else if let (Some(fw), Some(bw)) = (parse("lanes:forward"), parse("lanes:backward")) {
-        let left = if markings.drives_on_left { fw } else { bw };
+        let left =
+            if super::regional_streets::drives_on_left(tags).unwrap_or(markings.drives_on_left) {
+                fw
+            } else {
+                bw
+            };
         if fw + bw + both == lanes && left > 0 && left + both < lanes {
             (left..=left + both).collect()
         } else {
@@ -5698,6 +5985,7 @@ fn lane_lines(
             offset,
             centre: true,
             edge: false,
+            cycle_line: false,
             // Wide roads and North America keep opposing traffic apart with a solid line.
             solid: lanes >= 4 || markings.yellow_centre,
             block: if markings.yellow_centre {
@@ -5727,6 +6015,7 @@ fn lane_lines(
                     block: WHITE_CONCRETE,
                     centre: false,
                     edge: false,
+                    cycle_line: false,
                 }]
             }
         })
@@ -5796,6 +6085,7 @@ fn edge_lines(
     [-1.0f32, 1.0]
         .into_iter()
         .map(|side| LaneLine {
+            cycle_line: false,
             offset: side * edge,
             solid: true,
             block: if markings.yellow_centre && left == Some(side) {
@@ -5817,9 +6107,10 @@ fn lane_dash(
     (x, z): (i32, i32),
     (dx, dz): (i32, i32),
 ) -> bool {
-    // A One World piece can clip the way at a different position. In the
-    // reduced detail modes count along the dominant axis in world space.
-    let phase = if args.road_detail != RoadDetail::Max && args.one_world_run.is_some() {
+    // A One World piece can clip the way at a different position, so it counts along the
+    // dominant axis in world space, at every --road-detail: at Max the way's own rhythm
+    // is a seam between two pieces.
+    let phase = if args.one_world_run.is_some() {
         if dx.abs() >= dz.abs() {
             i64::from(x) * i64::from(dx.signum())
         } else {
@@ -5873,6 +6164,12 @@ fn is_fast_road(highway_type: &str, tags: &HashMap<String, String>) -> bool {
     .any(|v| v.contains("rural") || v.contains("motorway") || v.contains("nsl"))
 }
 
+/// A path of bare earth has none to lie on over water, where it would dam the stream: it
+/// crosses on planks.
+fn over_water_planks(editor: &WorldEditor, surface: &[Block], x: i32, z: i32) -> bool {
+    surface == [DIRT_PATH] && editor.is_mapped_water(x, z)
+}
+
 /// Canonical road half-width in blocks, kerb to kerb. Single source of truth shared by the
 /// renderer and the prescan/bitmap/bridge consumers, so they never disagree. The rules are
 /// in `road_width`.
@@ -5918,6 +6215,18 @@ pub(crate) fn stamps_square(way: &ProcessedWay) -> bool {
 /// floors, leaves the verge green and the sidewalk paved. None for a road paved whole: a
 /// bridge deck, or a passage through a building.
 pub(crate) fn wall_core(way: &ProcessedWay, highway_type: &str, scale: f64) -> Option<i32> {
+    match super::street_room::narrowed(&way.tags) {
+        Some(least) => {
+            let kerb = road_width::road_halves(highway_type, &way.tags, scale).kerb;
+            (least < kerb).then_some(least)
+        }
+        None => own_core(way, highway_type, scale),
+    }
+}
+
+/// [`wall_core`] without the room a street makes for its walls: what lies past it stops at
+/// sidewalks and verges too.
+pub(crate) fn own_core(way: &ProcessedWay, highway_type: &str, scale: f64) -> Option<i32> {
     if stamps_square(way) || way.tags.get("tunnel").map(String::as_str) == Some("building_passage")
     {
         return None;
@@ -5938,6 +6247,21 @@ pub(crate) fn kept_core(
     wall_core(way, highway_type, scale).or_else(|| path_core(way, highway_type, scale, on_path))
 }
 
+/// How far out sidewalks and verges leave a road alone, `kept` being its [`kept_core`]: a
+/// street that makes room for its walls stops at those from further out.
+pub(crate) fn verge_core(
+    way: &ProcessedWay,
+    highway_type: &str,
+    scale: f64,
+    kept: Option<i32>,
+    on_path: impl Fn(i32, i32) -> bool,
+) -> i32 {
+    kept.filter(|_| super::street_room::narrowed(&way.tags).is_none())
+        .or_else(|| own_core(way, highway_type, scale))
+        .or_else(|| path_core(way, highway_type, scale, on_path))
+        .unwrap_or_else(|| road_width::road_halves(highway_type, &way.tags, scale).kerb)
+}
+
 /// The core `path_core` gives a street with no core of its own, before asking whether its
 /// sidewalks run inside it.
 pub(crate) fn path_core_candidate(
@@ -5945,7 +6269,7 @@ pub(crate) fn path_core_candidate(
     highway_type: &str,
     scale: f64,
 ) -> Option<i32> {
-    if wall_core(way, highway_type, scale).is_some()
+    if own_core(way, highway_type, scale).is_some()
         || stamps_square(way)
         || way.tags.get("tunnel").map(String::as_str) == Some("building_passage")
         || !is_carriageway(highway_type)
@@ -6516,8 +6840,8 @@ pub(crate) fn surface_highway_type(way: &ProcessedWay) -> Option<&str> {
     if way.tags.get("man_made").is_some_and(|v| v == "pier") {
         return None;
     }
-    // Negative levels are indoor mapping.
-    if below_street_level(&way.tags) {
+    // Negative levels are indoor mapping, and the stations dig their passages.
+    if below_street_level(&way.tags) || way.tags.contains_key(PASSAGE_TAG) {
         return None;
     }
     Some(highway_type)
@@ -7169,6 +7493,14 @@ pub(crate) fn cut_beside(
     x: i32,
     z: i32,
 ) -> bool {
+    if let Some(room) = editor.and_then(|e| e.street_room()) {
+        if room.gives_up(x, z) {
+            return true;
+        }
+        if in_core(x, z) {
+            return false;
+        }
+    }
     let paved = |sx: i32, sz: i32| footprints.contains(sx, sz) || in_core(sx, sz);
     footprints.contains(x, z)
         || on_path(x, z)
@@ -7577,6 +7909,9 @@ fn stamp_highway_surfaces(
         let kept_by_walls = kept_core(way, highway_type, scale, |x, z| {
             editor.is_none_or(|e| e.narrows_to_paths()) && paths.is_some_and(|p| p.contains(x, z))
         });
+        let verge_from = verge_core(way, highway_type, scale, kept_by_walls, |x, z| {
+            editor.is_none_or(|e| e.narrows_to_paths()) && paths.is_some_and(|p| p.contains(x, z))
+        });
         let verges = !road_width::parks_along(&way.tags);
         let sides = road_width::kerb_sides(highway_type, &way.tags, scale);
         // The stamp's cells, worked out once a segment (once a way, its kerbs alike): whether
@@ -7709,7 +8044,7 @@ fn stamp_highway_surfaces(
                     stamp(lanes, x, z);
                 }
             }
-            let Some(core) = kept_by_walls else {
+            if kept_by_walls.is_none() {
                 continue;
             };
             found.fill(Verdict::Unknown);
@@ -7752,7 +8087,7 @@ fn stamp_highway_surfaces(
                     if found[j] == Verdict::Unknown {
                         let (cx, cz) = offsets[j];
                         found[j] = if cut_beside(
-                            |sx, sz| near_centreline(way, core, sx, sz),
+                            |sx, sz| near_centreline(way, verge_from, sx, sz),
                             building_footprints,
                             editor,
                             |px, pz| paths.is_some_and(|p| p.contains(px, pz)),
@@ -8582,9 +8917,26 @@ mod tests {
 
     /// A 100 m square of ground with the ways laid in their order.
     fn lay_in_order<'a>(xzbbox: &'a XZBBox, elements: &[ProcessedElement]) -> WorldEditor<'a> {
+        lay_styled(xzbbox, elements, false)
+    }
+
+    fn lay_styled<'a>(
+        xzbbox: &'a XZBBox,
+        elements: &[ProcessedElement],
+        styled: bool,
+    ) -> WorldEditor<'a> {
         let args = Args::parse_from(["arnis", "--bbox", "1,2,3,4"].iter());
         let fills = FloodFillCache::precompute(elements, None);
         let mut editor = test_editor(xzbbox);
+        if styled {
+            let land = crate::element_processing::regional_streets::Land::survey(
+                elements,
+                xzbbox,
+                1.0,
+                |_, _| (45.8, 24.15),
+            );
+            editor.set_streets(Some(std::sync::Arc::new(land)));
+        }
         let links = build_highway_connectivity_map(elements).with_junction_reach(elements, 1.0);
         let outlines = crate::element_processing::bridge_styles::BridgeOutlineIndex::build(&[]);
         let structures = BridgeStructureMap::build(&[], &editor, &links, &outlines, 1.0);
@@ -8660,6 +9012,27 @@ mod tests {
                     assert!(editor.check_for_block(50, 0, 15, Some(off)), "{off:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_street_mapped_across_a_square_leaves_its_paving_whole_with_the_style() {
+        let xzbbox = XZBBox::rect_from_xz_lengths(100.0, 100.0).unwrap();
+        let sett = [("highway", "pedestrian"), ("surface", "sett")];
+        let mut square = way_along(1, (20, 20), (80, 20), &[]);
+        for (id, x, z) in [(3, 80, 80), (4, 20, 80), (5, 20, 20)] {
+            let mut n = square.nodes[1].clone();
+            (n.id, n.x, n.z) = (id, x, z);
+            square.nodes.push(n);
+        }
+        let square = retagged(square, &[sett[0], sett[1], ("area", "yes")]);
+        let across = retagged(way_along(2, (50, 5), (50, 95), &[]), &sett);
+        for order in [[&square, &across], [&across, &square]] {
+            let editor = lay_styled(&xzbbox, &order.map(Clone::clone), true);
+            for z in 25..=75 {
+                assert!(editor.check_for_block(50, 0, z, Some(SETT_SQUARE)), "{z}");
+            }
+            assert!(editor.check_for_block(50, 0, 10, Some(&[SMOOTH_STONE, COBBLED_DEEPSLATE])));
         }
     }
 
@@ -9322,6 +9695,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_dirt_path_crosses_water_on_planks_and_a_paved_one_as_it_is() {
+        use crate::land_cover::{LandCoverData, LC_GRASSLAND, LC_WATER};
+        let row = |_| {
+            (0..60)
+                .map(|x| if x < 20 { LC_WATER } else { LC_GRASSLAND })
+                .collect()
+        };
+        let lc = LandCoverData {
+            grid: (0..60).map(row).collect(),
+            water_distance: vec![vec![0u8; 60]; 60],
+            water_blend_cache: once_cell::sync::OnceCell::new(),
+            beach_tiles: once_cell::sync::OnceCell::new(),
+            inland_water: Default::default(),
+            width: 60,
+            height: 60,
+            cells_per_meter: 1.0,
+        };
+        let xzbbox = XZBBox::rect_from_min_max(0, 0, 59, 59).unwrap();
+        let mut editor = test_editor(&xzbbox);
+        editor.set_ground(std::sync::Arc::new(
+            crate::ground::test_support::ground_with_land_cover_and_elevation(lc, 60, 60),
+        ));
+        assert!(over_water_planks(&editor, &[DIRT_PATH], 10, 30));
+        assert!(!over_water_planks(&editor, &[DIRT_PATH], 40, 30));
+        assert!(!over_water_planks(&editor, &[GRAY_CONCRETE], 10, 30));
+    }
+
     /// A river polygon reaching over a quay edge fills under a lamp mapped there only after
     /// the lamp went up, so it comes down; one on a deck over the water stays.
     #[test]
@@ -9519,6 +9920,30 @@ mod tests {
     }
 
     #[test]
+    fn a_dash_of_a_styled_street_aslant_is_one_straight_bar() {
+        let xzbbox = XZBBox::rect_from_xz_lengths(200.0, 100.0).unwrap();
+        let tags = [("highway", "secondary"), ("arnis:road", "RO v")];
+        let mut editor = test_editor(&xzbbox);
+        build_marked_ways_at(
+            &mut editor,
+            &[way_along(1, (10, 30), (190, 70), &tags)],
+            "max",
+        );
+        let white = |x: i32, z: i32| editor.check_for_block(x, 0, z, Some(&[WHITE_CONCRETE]));
+        let row = |x: i32| (0..100).filter(|&z| white(x, z)).collect::<Vec<i32>>();
+        let mut dashes = 0;
+        for x in 30..170 {
+            let (here, next) = (row(x), row(x + 1));
+            assert!(here.len() <= 1, "{x}: {here:?}");
+            if !here.is_empty() && !next.is_empty() {
+                assert_eq!(here, next, "a jog at {x}");
+            }
+            dashes += usize::from(!here.is_empty() && next.is_empty());
+        }
+        assert!(dashes > 8, "{dashes}");
+    }
+
+    #[test]
     fn dashes_follow_world_axis() {
         // The same road whole, and clipped 37 cells in as a neighbouring piece's bbox cuts it.
         let xzbbox = XZBBox::rect_from_xz_lengths(200.0, 100.0).unwrap();
@@ -9538,6 +9963,7 @@ mod tests {
                 area_id: 0,
                 piece: None,
                 unit: None,
+                own: None,
             });
             let mut editor = test_editor(&xzbbox);
             build_marked_ways_with(&mut editor, std::slice::from_ref(way), &args);
@@ -9547,8 +9973,9 @@ mod tests {
         };
         assert!(dashes(&whole, "clean").iter().any(|&w| w));
         assert_eq!(dashes(&whole, "clean"), dashes(&clipped, "clean"));
-        // At max a piece keeps v3.4.0's rhythm from the way's start.
-        assert_ne!(dashes(&whole, "max"), dashes(&clipped, "max"));
+        // Upstream keeps v3.4.0's rhythm from the way's start at max, which is a seam in
+        // One World; this fork counts along the world axis at every detail.
+        assert_eq!(dashes(&whole, "max"), dashes(&clipped, "max"));
     }
 
     #[test]
@@ -11593,9 +12020,10 @@ mod tests {
             .unwrap_or_else(|p| p.into_inner());
         let cells = road_tunnel_under_river(0);
         let mid = cells.iter().find(|c| c.x == 100).unwrap();
+        // Dunes lift the bed from -8 by two at most.
         assert!(
-            mid.road_y <= -15,
-            "road at {} under a bed at -8",
+            mid.road_y <= -12,
+            "road at {} under a bed at -6 or lower",
             mid.road_y
         );
     }
@@ -11632,6 +12060,7 @@ mod tests {
         let field = std::sync::Arc::new(crate::water_depth::compute_big_water_field(
             &ground,
             &xzbbox,
+            &Default::default(),
             Default::default(),
             1.0,
         ));
@@ -11910,7 +12339,7 @@ mod tests {
         let spacing = editor.tree_slot_spacing();
         let slot = crate::trees::schematic::trunk_slot_s(30, 30, spacing);
         let (_, tree) = crate::ground_generation::canopy_verdict(
-            &ground, slot.0, slot.1, 0, 0, spacing, None, 1.0,
+            &ground, slot.0, slot.1, 0, 0, spacing, None, 1.0, 1.0,
         );
         assert!(tree, "a closed canopy plants its slot");
         assert!(editor.keeps_its_ground(slot.0 + 1, slot.1, open));
@@ -13607,6 +14036,67 @@ mod tests {
         // A cross street's sidewalk ending at it is not its own.
         let end = |x: i32, z: i32| x <= 2 && z.abs() == kerb;
         assert_eq!(kept_core(&street, "tertiary", 1.0, end), None);
+    }
+
+    #[test]
+    fn cycle_lanes_follow_the_country_the_map_and_the_setting() {
+        let tags = |kv: &[(&str, &str)]| -> HashMap<String, String> {
+            kv.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let lanes = |mode, kv: &[(&str, &str)], range| {
+            cycle_lanes(mode, &tags(kv), 3, range, 1.0)
+                .iter()
+                .map(|l| (l.offset as i32, l.block))
+                .collect::<Vec<_>>()
+        };
+        let both = [
+            ("highway", "secondary"),
+            ("cycleway:both", "lane"),
+            (CYCLE_TAG, "green"),
+        ];
+        assert_eq!(
+            lanes(BikeLanes::Realistic, &both, 3),
+            vec![
+                (3, WAXED_OXIDIZED_COPPER),
+                (2, WHITE_CONCRETE),
+                (-3, WAXED_OXIDIZED_COPPER),
+                (-2, WHITE_CONCRETE)
+            ]
+        );
+        assert!(lanes(BikeLanes::Arnis, &both, 3).is_empty());
+        assert_eq!(lanes(BikeLanes::Red, &both, 3)[0].1, RED_TERRACOTTA);
+        let grey = [
+            ("highway", "secondary"),
+            ("cycleway:right", "lane"),
+            ("cycleway:right:width", "2"),
+            ("cycleway:right:lane", "exclusive"),
+            (CYCLE_TAG, "red"),
+        ];
+        assert_eq!(
+            lanes(BikeLanes::Realistic, &grey, 5),
+            vec![
+                (4, RED_TERRACOTTA),
+                (5, RED_TERRACOTTA),
+                (3, WHITE_CONCRETE)
+            ]
+        );
+        // Without the country's mark, as with style off, no lane is painted.
+        assert!(lanes(BikeLanes::Realistic, &grey[..4], 5).is_empty());
+        let shared = tags(&[("foot", "designated"), (CYCLE_TAG, "red")]);
+        assert_eq!(surface_palette("cycleway", &shared), SIDEWALK_PAVING);
+        let painted = tags(&[("surface:colour", "blue"), (CYCLE_TAG, "red")]);
+        assert_eq!(surface_palette("cycleway", &painted), &[CYAN_CONCRETE]);
+    }
+
+    #[test]
+    fn regional_setts_are_not_as_dark_as_asphalt() {
+        assert_eq!(sett_paving(false), SETTS);
+        let granite = sett_paving(true);
+        assert!(!granite.contains(&COBBLED_DEEPSLATE));
+        // Still known as a cobbled street by what is laid.
+        assert!(granite.iter().all(|b| COBBLED.contains(b)));
     }
 
     #[test]

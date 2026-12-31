@@ -13,6 +13,8 @@ use crate::floodfill_cache::{
 };
 use crate::ground_generation::FOREST_LITTER;
 use crate::osm_parser::{ProcessedMemberRole, ProcessedRelation, ProcessedWay};
+use crate::parcels::Yields;
+use crate::village_args::FieldCrops;
 use crate::world_editor::WorldEditor;
 use rand::prelude::IndexedRandom;
 use rand::RngExt;
@@ -62,7 +64,25 @@ fn landuse_area(
         landuse_tag.as_str(),
         "vineyard" | "orchard" | "allotments" | "greenhouse_horticulture"
     ) {
-        let fill = flood_fill_cache.get_or_compute(element, args.timeout.as_ref());
+        let mut fill = flood_fill_cache.get_or_compute(element, args.timeout.as_ref());
+        if let Some((parcels, yields)) = editor.parcels().zip(yields_to_parcels(&element.tags)) {
+            let (left, kept): (Vec<_>, Vec<_>) = fill
+                .iter()
+                .copied()
+                .partition(|&(x, z)| parcels.takes(yields, x, z));
+            for (x, z) in left {
+                editor.leave_to_parcels(x, z);
+            }
+            fill = std::sync::Arc::new(kept);
+        }
+        if crate::mini_earth::on() {
+            let bare = fill
+                .iter()
+                .copied()
+                .filter(|&(x, z)| !editor.mini_snowed(x, z))
+                .collect();
+            fill = std::sync::Arc::new(bare);
+        }
         if landuse_tag == "greenhouse_horticulture" {
             super::greenhouses::horticulture_area(
                 editor,
@@ -199,10 +219,16 @@ fn landuse_area(
             Some("training_area" | "range" | "danger_area" | "trench")
         );
     let area_climate = editor.climate();
+    let nature = editor.nature().cloned();
+    let crop = crate::nature_region::fields::tagged(&element.tags);
 
     let field_layout = (landuse_tag == "farmland")
         .then(|| FieldLayout::of_way(args.fields, args.scale, element))
-        .flatten();
+        .flatten()
+        .map(|layout| match args.villages.field_crops {
+            FieldCrops::Classic => layout,
+            FieldCrops::Climate => layout.in_climate(|x, z| editor.local_climate(x, z)),
+        });
 
     let draws_per_cell = landuse_tag == "quarry";
     let plants_here = crate::element_processing::natural::piece_plants_at(args);
@@ -210,8 +236,26 @@ fn landuse_area(
     // Commercial land and the like are marked from the element list (`garden_areas`).
     let wild = matches!(landuse_tag.as_str(), "forest" | "meadow");
     let mown = mows(landuse_tag, floor_area.len(), args.scale);
+    let parcels = editor.parcels().zip(yields_to_parcels(&element.tags));
+    // A Mini Earth is built in pieces: every cell draws from its own stream, so the piece that
+    // cuts a field draws what the whole field would.
+    let by_cell = crate::mini_earth::get().is_some();
     for &(x, z) in floor_area.iter() {
+        if by_cell {
+            rng = coord_rng(x, z, element.id);
+        }
         if in_hole(holes, x, z) {
+            continue;
+        }
+        let grows = matches!(
+            landuse_tag.as_str(),
+            "farmland" | "forest" | "meadow" | "grass" | "orchard" | "vineyard"
+        );
+        if grows && editor.mini_snowed(x, z) {
+            continue;
+        }
+        if parcels.as_ref().is_some_and(|(p, y)| p.takes(*y, x, z)) {
+            editor.leave_to_parcels(x, z);
             continue;
         }
         // A tile reads the whole area, but nothing lands outside its editor; only the
@@ -223,10 +267,20 @@ fn landuse_area(
             }
             continue;
         }
+        if woods_by_cell {
+            rng = crate::element_processing::natural::cell_rng(x, z, element.id);
+        }
         if wild {
             editor.mark_ground(crate::world_editor::GroundMark::Wild, x, z);
         }
-        let plot = field_layout.as_ref().map(|l| l.plot_at(x, z));
+        // ponytail: to the nearest 4 blocks, so a planted tree just outside a field goes too.
+        if landuse_tag == "farmland" {
+            editor.mark_ground(crate::world_editor::GroundMark::Field, x, z);
+        }
+        let plot = field_layout.as_ref().map(|l| {
+            l.plot_at(x, z)
+                .on_mapped_field(nature.as_deref(), crop, x, z)
+        });
         let climate = editor.local_climate(x, z).unwrap_or(area_climate);
         let forest_floor = (landuse_tag == "forest")
             .then(|| editor.forest_floor_at(x, z))
@@ -286,6 +340,9 @@ fn landuse_area(
         } else if !is_protected {
             editor.set_block(actual_block, x, 0, z, None, None);
         }
+        if matches!(landuse_tag.as_str(), "allotments" | "vineyard" | "orchard") {
+            editor.mark_ground(crate::world_editor::GroundMark::Clean, x, z);
+        }
         if landuse_tag == "industrial" && actual_block == GRASS_BLOCK {
             editor.mark_ground(crate::world_editor::GroundMark::Lawn, x, z);
         }
@@ -305,7 +362,6 @@ fn landuse_area(
         if editor.is_lc_water(x, z) || !editor.owns(x, z) {
             continue;
         }
-        // A piece's halo cells take their draws but root no trees or bushes.
         let roots = plants_here(x, z);
         // A playground's ground takes no plants, so where its sand pads go moves none elsewhere.
         if editor.surface_is_sealed(x, z)
@@ -328,6 +384,17 @@ fn landuse_area(
                 // Density-modulated spawn: thickets in some patches, clearings in others.
                 let density = crate::ground_generation::value_noise_01(x, z, 32);
                 let tree_threshold = ((60.0 - density * 45.0) as i32).max(5);
+                if roots || woods_by_cell {
+                    Tree::create_extra_of(
+                        editor,
+                        (x, 1, z),
+                        1.0 / f64::from(tree_threshold),
+                        &trees_ok_to_generate,
+                        leaf_type_tagged,
+                        Some(building_footprints),
+                        Some(bridge_surface),
+                    );
+                }
                 let mut cell = woods_by_cell.then(|| coord_rng(x, z, element.id));
                 if cell
                     .as_mut()
@@ -421,6 +488,15 @@ fn landuse_area(
             }
             "meadow" if editor.check_for_block(x, 0, z, Some(&[GRASS_BLOCK])) => {
                 let random_choice: i32 = rng.random_range(0..1001);
+                if roots && editor.land_cover_backs_trees(x, z) {
+                    Tree::create_extra(
+                        editor,
+                        (x, 1, z),
+                        5.0 / 1001.0,
+                        Some(building_footprints),
+                        Some(bridge_surface),
+                    );
+                }
                 if random_choice < 5 && editor.land_cover_backs_trees(x, z) {
                     if roots {
                         Tree::create(
@@ -511,6 +587,20 @@ fn landuse_area(
     if landuse_tag == "farmland" {
         let floor_area = without_holes(&floor_area, holes);
         crate::structures::tractor::maybe_place_tractor(editor, floor_area.as_slice());
+    }
+}
+
+/// How far an OSM area gives way to a farm register's field blocks, if it does. Lawns and the
+/// orchards of a village keep what has no block.
+pub(crate) fn yields_to_parcels(
+    tags: &std::collections::HashMap<String, String>,
+) -> Option<Yields> {
+    let tag = |key: &str| tags.get(key).map(String::as_str);
+    match (tag("landuse"), tag("natural")) {
+        (Some("farmland" | "meadow"), _) | (None, Some("grassland")) => Some(Yields::Land),
+        (Some("orchard" | "vineyard"), _) => Some(Yields::Edges),
+        (Some("grass"), _) => Some(Yields::Blocks),
+        _ => None,
     }
 }
 
@@ -715,7 +805,9 @@ pub fn generate_place(
 
     // Place ground blocks
     for &(x, z) in floor_area.iter() {
-        let block = paving.map_or(block_type, |p| highways::paving_block(x, z, p));
+        let block = paving.map_or(block_type, |p| {
+            highways::paving_block(editor.streets(), x, z, p)
+        });
         editor.set_block(block, x, 0, z, None, None);
         editor.register_pedestrian(x, z);
     }

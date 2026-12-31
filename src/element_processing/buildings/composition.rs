@@ -291,10 +291,13 @@ pub(super) fn plan_stair_sections(
     let sections = sections.clamp(1, layout.count);
     // Each section's stair takes the window bay nearest its middle.
     let bay_centre = |bay: i32| {
-        let ps: Vec<i32> = (0..layout.len)
-            .filter(|&p| matches!(layout.slot(p), BaySlot::Window { bay: b, .. } if b == bay))
-            .collect();
-        (ps[0] + ps[ps.len() - 1]) as f64 / 2.0
+        let ends = wall
+            .iter()
+            .filter(|c| matches!(c.slot(), BaySlot::Window { bay: b, .. } if b == bay))
+            .fold((i32::MAX, i32::MIN), |e, c| {
+                (e.0.min(c.pos), e.1.max(c.pos))
+            });
+        f64::from(ends.0.saturating_add(ends.1)) / 2.0
     };
     let mut bays: Vec<i32> = Vec::new();
     for s in 0..sections {

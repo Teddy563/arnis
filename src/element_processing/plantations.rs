@@ -28,7 +28,21 @@ pub fn vineyard_area(
         return;
     };
     let (dx, _) = row_axis(editor, way, &frame);
-    let h = mix(way.id ^ 0x0071_11E5);
+    vines(editor, way.id, dx != 0, fill, road_mask, footprints, holes);
+}
+
+/// Vine rows along the world's x or z axis on the cells of `fill`.
+pub(crate) fn vines(
+    editor: &mut WorldEditor,
+    id: u64,
+    along_x: bool,
+    fill: &[(i32, i32)],
+    road_mask: &RoadMaskBitmap,
+    footprints: &BuildingFootprintBitmap,
+    holes: Option<&Holes>,
+) {
+    let dx = i32::from(along_x);
+    let h = mix(crate::deterministic_rng::seeded_v2(id) ^ 0x0071_11E5);
     let phase = (h % VINE_PITCH as u64) as i32;
     let lane_phase = ((h >> 8) % VINE_RUN as u64) as i32;
     // Some growers keep a green cover between the rows, others till it.
@@ -266,9 +280,26 @@ pub fn orchard_area(
     footprints: &BuildingFootprintBitmap,
     holes: Option<&Holes>,
 ) {
+    let Some(way) = crate::nature_region::fields::orchard(editor, way, fill, holes) else {
+        return;
+    };
+    let way = way.as_ref();
     let Some(frame) = Frame::of(&way.nodes) else {
         return;
     };
+    fruit_trees(editor, way, frame, fill, road_mask, footprints, holes);
+}
+
+/// The trees `way` is tagged with in rows along `frame`, on the cells of `fill`.
+pub(crate) fn fruit_trees(
+    editor: &mut WorldEditor,
+    way: &ProcessedWay,
+    frame: Frame,
+    fill: &[(i32, i32)],
+    road_mask: &RoadMaskBitmap,
+    footprints: &BuildingFootprintBitmap,
+    holes: Option<&Holes>,
+) {
     let orchard = Orchard::of(way, editor.scale());
     let mask = AreaMask::new(fill, |x, z| !in_hole(holes, x, z));
     let reach = orchard.fruit.radius.ceil() + orchard.jitter.ceil() + 1.0;

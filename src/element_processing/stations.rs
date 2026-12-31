@@ -7,7 +7,7 @@ use crate::coordinate_system::cartesian::XZBBox;
 use crate::element_processing::bridges::{BridgeStructureMap, RailDeck};
 use crate::element_processing::rail_track::{straight_cells, track_cells, RailJoins, TrackLevel};
 use crate::element_processing::railways::{
-    renders_as_rail_bridge, track_level, RAIL_TUNNEL_FLOOR_DEPTH,
+    renders_as_rail_bridge, track_level, RAIL_TUNNEL_FLOOR_DEPTH, RAIL_TUNNEL_ROOF,
 };
 use crate::element_processing::structure_kit::{concrete_for_colour, mix, with_props};
 use crate::floodfill_cache::CoordinateBitmap;
@@ -17,6 +17,8 @@ use fnv::{FnvHashMap, FnvHashSet};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+
+pub(crate) mod passages;
 
 /// Furthest a track's centre lies from a platform it serves, in cells.
 const TRACK_REACH: i32 = 3;
@@ -36,10 +38,6 @@ const WALK_HEIGHT: i32 = 4;
 const MAX_PLATFORM_CELLS: usize = 40_000;
 /// Cells either side of a surface track trees keep their trunks off (one beside a tram).
 const TRACK_TREE_REACH: i32 = 2;
-/// Furthest a subway entrance lies from the platform it leads down to, in blocks.
-const ENTRANCE_REACH: i32 = 160;
-/// Platform cells tried for the foot of the flight into a hall, nearest the entrance first.
-const LANDING_TRIES: usize = 48;
 /// Steps of the flight from a platform up to the walk over the hall, one per block it climbs.
 const HALL_FLIGHT: i32 = HALL_HEIGHT - 1;
 /// How close halls of one line lie to share a floor.
@@ -52,7 +50,7 @@ const STACK_REACH: i32 = 48;
 const PARALLEL_DEG: f64 = 25.0;
 
 /// Blocks nothing in a station overwrites: rails laid by the tracks.
-const RAILS: &[Block] = &[
+pub(crate) const RAILS: &[Block] = &[
     RAIL,
     RAIL_NORTH_SOUTH,
     RAIL_EAST_WEST,
@@ -174,6 +172,8 @@ struct Platform {
     /// Under ground by its level alone, so the tracks beside it may say otherwise.
     level_only: bool,
     surface: bool,
+    /// Not on the map: laid for a stop that has none.
+    drawn: bool,
 }
 
 /// The cells a closed ring covers, its outline included.
@@ -296,9 +296,259 @@ fn collect_platforms(elements: &[ProcessedElement], timeout: Option<&Duration>) 
             underground: tagged_underground(tags),
             level_only: underground_by_level_only(tags),
             surface: tagged_surface(tags),
+            drawn: false,
         });
     }
     out
+}
+
+/// Half the length, in metres, of a platform drawn for a stop whose platform nobody mapped.
+const STOP_HALF_M: f64 = 45.0;
+/// Widest gap between two tracks an unmapped platform fills; wider apart they are not one station.
+const STOP_GAP: i32 = 14;
+/// Cells of track a platform runs along, more than one crossing it does, to be the stop's own.
+const SERVED_CELLS: usize = 16;
+/// Furthest a station's node lies from the track it stops on, in blocks.
+const STATION_TRACK_REACH: i32 = 32;
+
+/// Platforms for the underground stations of which the map has only the stop or the station's
+/// node: between the two tracks where there is room, else outside them. Read from the tracks
+/// round the stop alone, so every area draws them alike.
+fn stop_platforms(
+    elements: &[ProcessedElement],
+    mapped: &[Platform],
+    joins: &RailJoins,
+    scale: f64,
+) -> Vec<Platform> {
+    let is =
+        |t: &HashMap<String, String>, k: &str, v: &str| t.get(k).map(String::as_str) == Some(v);
+    let metro = |t: &HashMap<String, String>| {
+        ["subway", "light_rail"]
+            .iter()
+            .any(|k| yes(t, k) || is(t, "station", k))
+    };
+    // (is a station's own node, node), stops first: they lie on the track they serve.
+    let mut nodes: Vec<(bool, &ProcessedNode)> = elements
+        .iter()
+        .filter_map(|e| match e {
+            ProcessedElement::Node(n) => {
+                let t = &n.tags;
+                if is(t, "railway", "stop")
+                    || (is(t, "public_transport", "stop_position")
+                        && (metro(t) || yes(t, "train") || yes(t, "tram")))
+                {
+                    Some((false, n))
+                } else if is(t, "railway", "station") && metro(t) {
+                    Some((true, n))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    nodes.sort_by_key(|(station, n)| (*station, n.id));
+
+    let ways: FnvHashMap<u64, (&ProcessedWay, Vec<Xz>)> = elements
+        .iter()
+        .filter_map(|e| match e {
+            ProcessedElement::Way(w) => {
+                let level = joins.laid(w.id).flatten().or_else(|| track_level(w));
+                (level == Some(TrackLevel::Tunnel)).then(|| (w.id, (w, track_cells(w).0)))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut at: FnvHashMap<Xz, Vec<(u64, usize)>> = FnvHashMap::default();
+    for (id, (_, cells)) in &ways {
+        for (j, &c) in cells.iter().enumerate() {
+            at.entry(c).or_default().push((*id, j));
+        }
+    }
+    at.values_mut().for_each(|v| v.sort_unstable());
+    let served: FnvHashSet<Xz> = mapped
+        .iter()
+        .filter(|p| p.underground || !(p.surface || p.low))
+        .flat_map(|p| p.cells.iter().copied())
+        .collect();
+    let half = (STOP_HALF_M * scale).round().max(12.0) as usize;
+    // The track from cell `j` of a way on, `half` cells into the ways it runs on in.
+    let walk = |way: u64, j: usize, dir: isize| {
+        let mut out = Vec::new();
+        let (mut way, mut j, mut dir) = (way, j as isize, dir);
+        // Bounded, for a ring of ways too short to add a cell.
+        for _ in 0..half * 4 {
+            if out.len() >= half {
+                break;
+            }
+            let cells = &ways[&way].1;
+            j += dir;
+            if let Some(&c) = usize::try_from(j).ok().and_then(|j| cells.get(j)) {
+                if out.last() != Some(&c) {
+                    out.push(c);
+                }
+                continue;
+            }
+            match joins.ends(way)[usize::from(dir > 0)].into {
+                Some((w, i, d)) if ways.contains_key(&w) => (way, j, dir) = (w, i as isize, d),
+                _ => break,
+            }
+        }
+        out
+    };
+    let unit = |path: &[Xz], i: usize| {
+        let a = path[i.saturating_sub(HEADING_CELLS)];
+        let b = path[(i + HEADING_CELLS).min(path.len() - 1)];
+        let (dx, dz) = (f64::from(b.0 - a.0), f64::from(b.1 - a.1));
+        let len = dx.hypot(dz).max(1e-3);
+        (dx / len, dz / len)
+    };
+
+    let mut done: FnvHashSet<Xz> = FnvHashSet::default();
+    let mut out = Vec::new();
+    for (station, node) in nodes {
+        let reach = if station { STATION_TRACK_REACH } else { 1 };
+        let Some((way, j)) = (-reach..=reach)
+            .flat_map(|dx| (-reach..=reach).map(move |dz| (dx * dx + dz * dz, dx, dz)))
+            .filter_map(|(d, dx, dz)| {
+                let on = at.get(&(node.x + dx, node.z + dz))?;
+                let &(w, j) = on
+                    .iter()
+                    .find(|(w, _)| !station || metro_track(&ways[w].0.tags))?;
+                Some((d, w, j))
+            })
+            .min()
+            .map(|(_, w, j)| (w, j))
+        else {
+            continue;
+        };
+        let (track, cells) = &ways[&way];
+        let mut path = walk(way, j, -1);
+        path.reverse();
+        let mid = path.len();
+        path.push(cells[j]);
+        path.extend(walk(way, j, 1));
+        // A platform somebody mapped serves the stop, and so does one laid for the track already.
+        let along = path
+            .iter()
+            .filter(|&&(x, z)| {
+                (-TUNNEL_TRACK_REACH..=TUNNEL_TRACK_REACH).any(|dx| {
+                    (-TUNNEL_TRACK_REACH..=TUNNEL_TRACK_REACH)
+                        .any(|dz| served.contains(&(x + dx, z + dz)))
+                })
+            })
+            .count();
+        if along >= SERVED_CELLS || path.len() < 12 || done.contains(&path[mid]) {
+            continue;
+        }
+        let layer = depth_key(&track.tags);
+        // The nearest track running alongside on each side: how far off, where most cells agree.
+        let gap = |side: f64| -> Option<i32> {
+            let mut gaps: Vec<i32> = (0..path.len())
+                .filter_map(|i| {
+                    let (ux, uz) = unit(&path, i);
+                    (3..=STOP_GAP).find(|&d| {
+                        let x = f64::from(path[i].0) - uz * side * f64::from(d);
+                        let z = f64::from(path[i].1) + ux * side * f64::from(d);
+                        at.get(&(x.round() as i32, z.round() as i32))
+                            .into_iter()
+                            .flatten()
+                            .any(|&(w, k)| {
+                                let (other, cells) = &ways[&w];
+                                let v = unit(cells, k);
+                                depth_key(&other.tags) == layer && (v.0 * ux + v.1 * uz).abs() > 0.9
+                            })
+                    })
+                })
+                .collect();
+            gaps.sort_unstable();
+            (gaps.len() * 2 > path.len()).then(|| gaps[gaps.len() / 2])
+        };
+        let gaps = [gap(1.0), gap(-1.0)];
+        let room = |g: Option<i32>| g.filter(|&g| g >= 6);
+        // World directions break ties, never the way's own drawn one.
+        let (ux, uz) = unit(&path, mid);
+        let east = if (-uz, ux) > (0.0, 0.0) { 0 } else { 1 };
+        let bands: Vec<(usize, i32, i32)> = match (room(gaps[0]), room(gaps[1])) {
+            (Some(a), Some(b)) if a < b || (a == b && east == 0) => vec![(0, 2, a - 2)],
+            (_, Some(b)) => vec![(1, 2, b - 2)],
+            (Some(a), None) => vec![(0, 2, a - 2)],
+            (None, None) => match gaps {
+                [Some(a), None] => vec![(1, 2, 5), (0, a + 2, a + 5)],
+                [None, Some(b)] => vec![(0, 2, 5), (1, b + 2, b + 5)],
+                _ => vec![(east, 2, 5)],
+            },
+        };
+        let mut deck: Vec<(Xz, usize)> = Vec::new();
+        for i in 0..path.len() {
+            let (ux, uz) = unit(&path, i);
+            for &(side, from, to) in &bands {
+                let s = if side == 0 { 1.0 } else { -1.0 };
+                for d in from * 2..=to * 2 {
+                    let d = f64::from(d) / 2.0 * s;
+                    for half in [0.0, 0.5] {
+                        let x = f64::from(path[i].0) - uz * d + ux * half;
+                        let z = f64::from(path[i].1) + ux * d + uz * half;
+                        deck.push(((x.round() as i32, z.round() as i32), i));
+                    }
+                }
+            }
+        }
+        deck.sort_unstable();
+        deck.dedup_by_key(|c| c.0);
+        // Off every track, and out of reach of another line running alongside, which the hall
+        // would hold at its floor.
+        let r = TUNNEL_TRACK_REACH;
+        deck.retain(|&((x, z), i)| {
+            let own = unit(&path, i);
+            !(-r..=r).any(|dx| {
+                (-r..=r).any(|dz| {
+                    let near = dx.abs().max(dz.abs()) <= 1;
+                    at.get(&(x + dx, z + dz))
+                        .into_iter()
+                        .flatten()
+                        .any(|&(w, k)| {
+                            let (other, cells) = &ways[&w];
+                            let v = unit(cells, k);
+                            near || (depth_key(&other.tags) != layer
+                                && (v.0 * own.0 + v.1 * own.1).abs() > 0.9)
+                        })
+                })
+            })
+        });
+        if deck.is_empty() {
+            continue;
+        }
+        done.extend(path.iter().copied());
+        out.push(Platform {
+            id: node.id,
+            cells: deck.into_iter().map(|c| c.0).collect(),
+            low: false,
+            covered: false,
+            partial: false,
+            shelter: false,
+            bare: false,
+            name: node.tags.get("name").cloned(),
+            colour: None,
+            depth: layer.or(Some(-1)),
+            underground: true,
+            level_only: false,
+            surface: false,
+            drawn: true,
+        });
+    }
+    out
+}
+
+/// Whether a track is a metro's, which a station's own node may be taken to stand over.
+fn metro_track(tags: &HashMap<String, String>) -> bool {
+    matches!(
+        tags.get("railway").map(String::as_str),
+        Some("subway" | "light_rail")
+    )
 }
 
 /// A mapped roof over platforms, which the station draws instead of the building pass.
@@ -769,6 +1019,18 @@ enum EntrancePart {
     },
     /// Glass beside the flight into the hall, from `lo` to `hi`.
     Glass { lo: i32, hi: i32 },
+    /// Room to step onto a platform, cleared of the hall's furniture.
+    Clear { lo: i32, hi: i32 },
+    /// A light let into the kerb at the end of an opening in the street.
+    Light,
+}
+
+/// What `render_entrance` lays, in this order for all the ways down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Walls,
+    Floors,
+    Open,
 }
 
 /// The stations of an area, laid out before anything is placed.
@@ -781,7 +1043,8 @@ pub struct StationIndex {
     /// Surface track cells near the platforms, kept where a shed is drawn.
     rails: FnvHashSet<(i32, i32)>,
     halls: Vec<Hall>,
-    entrances: Vec<Entrance>,
+    /// The ways down from the street, laid once the tunnels are planned.
+    passages: std::sync::OnceLock<passages::Passages>,
     /// Rail beds of surface tracks along a platform, by way and cell.
     beds: FnvHashMap<(u64, i32, i32), i32>,
     /// Floors of tunnel tracks through a hall, by way and cell.
@@ -1050,7 +1313,6 @@ pub struct StationInputs<'a> {
     pub editor: &'a WorldEditor<'a>,
     pub xzbbox: &'a XZBBox,
     pub bridges: &'a BridgeStructureMap,
-    pub tunnel_footprint: &'a CoordinateBitmap,
     pub building_footprints: &'a CoordinateBitmap,
     pub road_mask: &'a CoordinateBitmap,
     pub rail_joins: &'a RailJoins,
@@ -1068,7 +1330,15 @@ impl StationIndex {
     /// Lays out every station of the area, and the corridors trees keep off along the tracks.
     pub fn build(elements: &[ProcessedElement], inputs: &StationInputs) -> Self {
         let mut index = StationIndex::default();
-        let platforms = collect_platforms(elements, inputs.timeout);
+        let mut platforms = collect_platforms(elements, inputs.timeout);
+        if inputs.underground {
+            platforms.extend(stop_platforms(
+                elements,
+                &platforms,
+                inputs.rail_joins,
+                inputs.scale,
+            ));
+        }
 
         // Only cells near a platform are indexed; elsewhere tracks just mark the tree corridor.
         let near: FnvHashSet<(i32, i32)> = platforms
@@ -1081,7 +1351,7 @@ impl StationIndex {
             .collect();
         let mut tracks: FnvHashMap<(i32, i32), Vec<TrackCell>> = FnvHashMap::default();
         let mut tunnel_ways: FnvHashMap<u64, Vec<(i32, i32)>> = FnvHashMap::default();
-        let mut tunnel_nodes: FnvHashMap<u64, Vec<u64>> = FnvHashMap::default();
+        let mut tunnel_nodes: FnvHashMap<u64, Vec<(u64, Xz)>> = FnvHashMap::default();
         for element in elements {
             let ProcessedElement::Way(way) = element else {
                 continue;
@@ -1117,7 +1387,8 @@ impl StationIndex {
                 && cells.iter().any(|&(x, z)| near.contains(&(x >> 4, z >> 4)))
             {
                 tunnel_ways.insert(way.id, cells.clone());
-                tunnel_nodes.insert(way.id, way.nodes.iter().map(|n| n.id).collect());
+                let nodes = way.nodes.iter().map(|n| (n.id, (n.x, n.z)));
+                tunnel_nodes.insert(way.id, nodes.collect());
             }
             for (i, &(x, z)) in cells.iter().enumerate() {
                 if !near.contains(&(x >> 4, z >> 4)) {
@@ -1327,7 +1598,6 @@ impl StationIndex {
             inputs,
         );
         index.lay_joints(&tunnel_ways, inputs);
-        index.lay_entrances(elements, inputs);
         index
     }
 
@@ -2021,7 +2291,7 @@ impl StationIndex {
         adjacent: &[Vec<TrackCell>],
         sets: Vec<Vec<usize>>,
         tracks: &FnvHashMap<(i32, i32), Vec<TrackCell>>,
-        tunnel_nodes: &FnvHashMap<u64, Vec<u64>>,
+        tunnel_nodes: &FnvHashMap<u64, Vec<(u64, Xz)>>,
         inputs: &StationInputs,
     ) {
         let editor = inputs.editor;
@@ -2151,32 +2421,32 @@ impl StationIndex {
         let line: Vec<FnvHashSet<u64>> = halls
             .iter()
             .zip(&through)
-            .map(|((draft, _, _), cells)| {
+            .map(|((draft, footprint, _), cells)| {
+                // A line that meets this one further on, over a crossover, is another line here.
+                let inside = |w: &u64| -> Vec<u64> {
+                    let nodes = tunnel_nodes.get(w).into_iter().flatten();
+                    nodes
+                        .filter(|n| footprint.contains(&n.1))
+                        .map(|n| n.0)
+                        .collect()
+                };
                 let mut ways: Vec<u64> = cells.iter().map(|t| t.way).collect();
                 ways.dedup();
                 let mut line = draft.members.clone();
-                let mut nodes: FnvHashSet<u64> = line
-                    .iter()
-                    .filter_map(|w| tunnel_nodes.get(w))
-                    .flatten()
-                    .copied()
-                    .collect();
+                let mut nodes: FnvHashSet<u64> = line.iter().flat_map(inside).collect();
                 loop {
                     let joined: Vec<u64> = ways
                         .iter()
                         .copied()
                         .filter(|w| {
-                            !line.contains(w)
-                                && tunnel_nodes
-                                    .get(w)
-                                    .is_some_and(|ns| ns.iter().any(|n| nodes.contains(n)))
+                            !line.contains(w) && inside(w).iter().any(|n| nodes.contains(n))
                         })
                         .collect();
                     if joined.is_empty() {
                         break;
                     }
                     for w in joined {
-                        nodes.extend(tunnel_nodes[&w].iter().copied());
+                        nodes.extend(inside(&w));
                         line.insert(w);
                     }
                 }
@@ -2467,14 +2737,14 @@ impl StationIndex {
                 }
             }
 
-            let seed = draft
-                .platforms
-                .iter()
-                .map(|&i| platforms[i].id)
-                .min()
-                .unwrap_or(0);
-            let name_seed = draft
-                .platforms
+            // Its mapped platforms give the hall its look, so a stop past the area's margin
+            // does not change it on one side of an edge.
+            let mut own: Vec<usize> = draft.platforms.clone();
+            if own.iter().any(|&i| !platforms[i].drawn) {
+                own.retain(|&i| !platforms[i].drawn);
+            }
+            let seed = own.iter().map(|&i| platforms[i].id).min().unwrap_or(0);
+            let name_seed = own
                 .iter()
                 .find_map(|&i| platforms[i].name.as_deref())
                 .map_or(seed, |n| {
@@ -2483,8 +2753,7 @@ impl StationIndex {
                     })
                 });
             let style = HALL_STYLES[(mix(name_seed, 1) % HALL_STYLES.len() as u64) as usize];
-            let accent = draft
-                .platforms
+            let accent = own
                 .iter()
                 .find_map(|&i| platforms[i].colour)
                 .unwrap_or(HALL_ACCENTS[(mix(name_seed, 2) % HALL_ACCENTS.len() as u64) as usize]);
@@ -2511,511 +2780,47 @@ impl StationIndex {
         }
     }
 
-    /// Stairs from each subway entrance down to the nearest hall it can reach.
-    fn lay_entrances(&mut self, elements: &[ProcessedElement], inputs: &StationInputs) {
-        if self.halls.is_empty() {
-            return;
-        }
-        let editor = inputs.editor;
-        let nodes: Vec<&ProcessedNode> = elements
-            .iter()
-            .filter_map(|e| match e {
-                ProcessedElement::Node(n)
-                    if matches!(
-                        n.tags.get("railway").map(String::as_str),
-                        Some("subway_entrance" | "train_station_entrance")
-                    ) =>
-                {
-                    Some(n)
-                }
-                _ => None,
-            })
-            .collect();
-        if nodes.is_empty() {
-            return;
-        }
-        let (carriageway, fenced) = carriageway_near(elements, &nodes, inputs.scale);
-        let surface_at = |x: i32, z: i32| {
-            let g = ground_at(editor, x, z);
-            editor.lowest_carved_bed(x, z, 0).map_or(g, |b| b.min(g))
-        };
-        // The halls over each footprint cell, for the walks of the halls under them.
-        let mut cover: FnvHashMap<(i32, i32), Vec<usize>> = FnvHashMap::default();
-        for (g, hall) in self.halls.iter().enumerate() {
-            for &c in &hall.footprint {
-                cover.entry(c).or_default().push(g);
-            }
-        }
-        let ctx = EntranceContext {
-            inputs,
-            carriageway: &carriageway,
-            fenced: &fenced,
-            cover: &cover,
-        };
-        // Routed in parallel, then accepted in order; a clash is re-routed round the taken cells.
-        let routes: Vec<Option<Route>> = nodes
-            .par_iter()
-            .map(|n| self.route_entrance(n, &ctx, &FnvHashSet::default()))
-            .collect();
-        let mut taken: FnvHashSet<(i32, i32)> = FnvHashSet::default();
-        for (node, route) in nodes.iter().zip(routes) {
-            let route = match route {
-                Some(r) if !r.cells_used().any(|c| taken.contains(&c)) => Some(r),
-                Some(_) => self.route_entrance(node, &ctx, &taken),
-                None => None,
-            };
-            let Some(route) = route else {
-                continue;
-            };
-            taken.extend(route.cells_used());
-            self.build_entrance(route, &surface_at);
-        }
-    }
-
-    /// The way down from one entrance, if any fits clear of `taken`.
-    fn route_entrance(
-        &self,
-        node: &ProcessedNode,
-        ctx: &EntranceContext,
-        taken: &FnvHashSet<(i32, i32)>,
-    ) -> Option<Route> {
-        let inputs = ctx.inputs;
-        let editor = inputs.editor;
-        let (carriageway, fenced, cover) = (ctx.carriageway, ctx.fenced, ctx.cover);
-        let surface_at = |x: i32, z: i32| {
-            let g = ground_at(editor, x, z);
-            editor.lowest_carved_bed(x, z, 0).map_or(g, |b| b.min(g))
-        };
-        let in_world = |x: i32, z: i32| {
-            inputs
-                .xzbbox
-                .contains(&crate::coordinate_system::cartesian::XZPoint::new(x, z))
-        };
-        let (ex, ez) = (node.x, node.z);
-        if !in_world(ex, ez) || inputs.building_footprints.contains(ex, ez) {
-            return None;
-        }
-        // The nearest platform any hall has.
-        let (h, _) = self
-            .halls
-            .iter()
-            .enumerate()
-            .filter(|(_, hall)| {
-                let b = hall.bbox;
-                ex >= b.0 - ENTRANCE_REACH
-                    && ex <= b.2 + ENTRANCE_REACH
-                    && ez >= b.1 - ENTRANCE_REACH
-                    && ez <= b.3 + ENTRANCE_REACH
-            })
-            .filter_map(|(h, hall)| {
-                hall.platform
-                    .iter()
-                    .map(|&(x, z)| {
-                        let (dx, dz) = ((x - ex) as i64, (z - ez) as i64);
-                        dx * dx + dz * dz
-                    })
-                    .min()
-                    .map(|d| (h, d))
-            })
-            .filter(|&(_, d)| d <= (ENTRANCE_REACH as i64).pow(2))
-            .min_by_key(|&(h, d)| (d, h))?;
-        let hall = &self.halls[h];
-        let floor = hall.floor;
-        let walk = floor + HALL_HEIGHT;
-        let roof = walk + WALK_HEIGHT;
-        let street = surface_at(ex, ez);
-        let steps = street - walk - 1;
-        if steps < 1 {
-            return None;
-        }
-        // Memoised per entrance.
-        let mut surface_memo: FnvHashMap<(i32, i32), i32> = FnvHashMap::default();
-        let mut surface = |c: (i32, i32)| {
-            *surface_memo
-                .entry(c)
-                .or_insert_with(|| surface_at(c.0, c.1))
-        };
-        let mut free_memo: FnvHashMap<(i32, i32), bool> = FnvHashMap::default();
-        let mut free = |c: (i32, i32)| {
-            *free_memo.entry(c).or_insert_with(|| {
-                let (x, z) = c;
-                in_world(x, z)
-                    && (!inputs.tunnel_footprint.contains(x, z) || hall.footprint.contains(&c))
-                    && !cover.get(&c).is_some_and(|gs| {
-                        gs.iter().any(|&g| g != h && self.halls[g].floor >= floor)
-                    })
-                    && !taken.contains(&c)
-            })
-        };
-
-        // Feet of the flight into the hall: cells of a platform with room either side.
-        let frame_dir = Frame {
-            cx: 0.0,
-            cz: 0.0,
-            ux: hall.heading.0,
-            uz: hall.heading.1,
-        }
-        .grid_along();
-        let mut landings: Vec<(i64, (i32, i32))> = hall
-            .platform
-            .iter()
-            .map(|&(x, z)| {
-                let (dx, dz) = ((x - ex) as i64, (z - ez) as i64);
-                (dx * dx + dz * dz, (x, z))
-            })
-            .collect();
-        landings.sort_unstable();
-        let mut flights: Vec<Flight> = Vec::new();
-        for &(_, p) in &landings {
-            if flights.len() >= LANDING_TRIES {
-                break;
-            }
-            for d in [frame_dir, (-frame_dir.0, -frame_dir.1)] {
-                // Clear of upper halls and the stairs of entrances taken before.
-                let Some(f) = Flight::fit(hall, p, d) else {
-                    continue;
-                };
-                if f.cells
-                    .iter()
-                    .copied()
-                    .chain(f.sides.iter().map(|s| s.0))
-                    .all(&mut free)
-                {
-                    flights.push(f);
-                    break;
-                }
-            }
-        }
-        if flights.is_empty() {
-            return None;
-        }
-
-        // The flights from the street that fit, one per heading and side of the post.
-        let mut street_flights: Vec<(Xz, Xz, Xz)> = Vec::new();
-        for e in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            for side in [1, -1] {
-                let q = (-e.1 * side, e.0 * side);
-                let c0 = (ex + 2 * q.0, ez + 2 * q.1);
-                let at = |j: i32, l: i32| (c0.0 + e.0 * j + q.0 * l, c0.1 + e.1 * j + q.1 * l);
-                // Open while a roof would not fit under the street.
-                let fits = (0..=steps + 1).all(|j| {
-                    (-2..=2).all(|l| {
-                        let c = at(j, l);
-                        if !in_world(c.0, c.1)
-                            || inputs.building_footprints.contains(c.0, c.1)
-                            || carriageway.contains(&c)
-                            || editor.is_lc_water(c.0, c.1)
-                            || !free(c)
-                        {
-                            return false;
-                        }
-                        let s = surface(c);
-                        let step = j.clamp(1, steps);
-                        let open = street - step + 4 > s - 1;
-                        // An open stairwell would undercut a track or platform beside it.
-                        if open && self.tree_free.contains(c.0, c.1) {
-                            return false;
-                        }
-                        if open {
-                            j > steps || (s - street).abs() <= 1
-                        } else {
-                            j < 1 || s >= street - step + 5
-                        }
-                    })
-                });
-                // The way out at the top: level with the street or under it, and open.
-                let entry = fits
-                    && (-1..=1).all(|l| {
-                        let c = at(-1, l);
-                        in_world(c.0, c.1)
-                            && !inputs.building_footprints.contains(c.0, c.1)
-                            && !fenced.contains(&c)
-                            && !self.on_platform.contains(c.0, c.1)
-                            && !editor.is_lc_water(c.0, c.1)
-                            && surface(c) <= street
-                    });
-                if entry {
-                    street_flights.push((e, q, c0));
-                }
-            }
-        }
-        if street_flights.is_empty() {
-            return None;
-        }
-
-        // Shortest first; the first whose walk fits wins.
-        let mut routes: Vec<(i32, usize, usize, bool)> = Vec::new();
-        for (fi, flight) in flights.iter().enumerate() {
-            for (si, &(e, _, c0)) in street_flights.iter().enumerate() {
-                let b = (c0.0 + e.0 * (steps + 1), c0.1 + e.1 * (steps + 1));
-                let t = flight.top;
-                let est = (b.0 - t.0).abs() + (b.1 - t.1).abs();
-                for x_first in [true, false] {
-                    routes.push((est, fi, si, x_first));
-                }
-            }
-        }
-        routes.sort_unstable();
-        let mut chosen = None;
-        for &(_, fi, si, x_first) in &routes {
-            let flight = &flights[fi];
-            let (e, q, c0) = street_flights[si];
-            let at = |j: i32, l: i32| (c0.0 + e.0 * j + q.0 * l, c0.1 + e.1 * j + q.1 * l);
-            let flight_cells: FnvHashSet<(i32, i32)> = (1..=steps)
-                .flat_map(|j| (-1..=1).map(move |l| (j, l)))
-                .map(|(j, l)| at(j, l))
-                .collect();
-            // The street flight comes down beside the flight into the hall, never over it.
-            let hall_flight: FnvHashSet<(i32, i32)> = flight
-                .cells
-                .iter()
-                .copied()
-                .chain(flight.sides.iter().map(|s| s.0))
-                .chain([flight.top])
-                .collect();
-            if (0..=steps + 1).any(|j| (-2..=2).any(|l| hall_flight.contains(&at(j, l)))) {
-                continue;
-            }
-            // The walk may pass the stairwells, not run down either of them.
-            let path = l_path(at(steps + 1, 0), flight.top, x_first);
-            if path.iter().skip(1).any(|c| flight_cells.contains(c))
-                || path[..path.len() - 1]
-                    .iter()
-                    .any(|c| flight.cells.contains(c))
-            {
-                continue;
-            }
-            let walk_set: FnvHashSet<(i32, i32)> = path.iter().copied().collect();
-            if dilate(&walk_set, 2)
-                .into_iter()
-                .any(|c| !free(c) || surface(c) < roof + 1)
-            {
-                continue;
-            }
-            let opening: Vec<(i32, i32)> = (0..=steps + 1)
-                .flat_map(|j| (-2..=2).map(move |l| (j, l)))
-                .chain((-1..=1).map(|l| (-1, l)))
-                .map(|(j, l)| at(j, l))
-                .collect();
-            chosen = Some((fi, e, q, c0, path, opening, flight_cells));
-            break;
-        }
-        let (fi, e, q, c0, path, opening, flight_cells) = chosen?;
-        Some(Route {
-            hall: h,
-            street,
-            steps,
-            e,
-            q,
-            c0,
-            flight: flights[fi].clone(),
-            path,
-            opening,
-            flight_cells,
-        })
-    }
-
-    /// Lays out the cells of a routed entrance and keeps the hall's furniture off its stairs.
-    fn build_entrance(&mut self, route: Route, surface_at: &impl Fn(i32, i32) -> i32) {
-        let Route {
-            hall: h,
-            street,
-            steps,
-            e,
-            q,
-            c0,
-            flight,
-            path,
-            opening,
-            flight_cells,
-        } = route;
-        let floor = self.halls[h].floor;
-        let walk = floor + HALL_HEIGHT;
-        let roof = walk + WALK_HEIGHT;
-        let at = |j: i32, l: i32| (c0.0 + e.0 * j + q.0 * l, c0.1 + e.1 * j + q.1 * l);
-        let mut cells: Vec<EntranceCell> = Vec::new();
-        let climb = facing_of((-e.0, -e.1));
-        let roof_at = |j: i32, c: (i32, i32)| {
-            let y = street - j;
-            (y + 4 < surface_at(c.0, c.1)).then_some(y + 4)
-        };
-        // The top step lies in the pavement, so the last rise onto it is half a block too.
-        for l in -1..=1 {
-            let c = at(0, l);
-            cells.push(EntranceCell {
-                x: c.0,
-                z: c.1,
-                part: EntrancePart::Stair {
-                    y: street,
-                    facing: climb,
-                    base: street,
-                    roof: None,
-                },
-            });
-        }
-        for j in 1..=steps {
-            for l in -1..=1 {
-                let c = at(j, l);
-                cells.push(EntranceCell {
-                    x: c.0,
-                    z: c.1,
-                    part: EntrancePart::Stair {
-                        y: street - j,
-                        facing: climb,
-                        base: walk,
-                        roof: roof_at(j, c),
-                    },
-                });
-            }
-            for l in [-2, 2] {
-                let c = at(j, l);
-                cells.push(EntranceCell {
-                    x: c.0,
-                    z: c.1,
-                    part: EntrancePart::Wall {
-                        base: walk,
-                        top: roof_at(j, c),
-                    },
-                });
-            }
-            // Where the roof starts, a wall from it up to the street closes the opening.
-            let last_open = roof_at(j, at(j, 0)).is_none()
-                && (j == steps || roof_at(j + 1, at(j + 1, 0)).is_some());
-            if last_open {
-                let next = j + 1;
-                let base = if next > steps {
-                    roof
-                } else {
-                    street - next + 4
-                };
-                for l in -2..=2 {
-                    let c = at(next, l);
-                    cells.push(EntranceCell {
-                        x: c.0,
-                        z: c.1,
-                        part: EntrancePart::Wall { base, top: None },
-                    });
-                }
-            }
-        }
-        // The walk, three wide, from the foot of that flight over to the hall.
-        let walk_set: FnvHashSet<(i32, i32)> = path.iter().copied().collect();
-        let inside: FnvHashSet<(i32, i32)> = dilate(&walk_set, 1)
-            .into_iter()
-            .filter(|c| !flight_cells.contains(c))
-            .collect();
-        let lit: FnvHashSet<(i32, i32)> = path.iter().copied().step_by(4).collect();
-        let mut inside_sorted: Vec<(i32, i32)> = inside.iter().copied().collect();
-        inside_sorted.sort_unstable();
-        for &(x, z) in &inside_sorted {
-            cells.push(EntranceCell {
-                x,
-                z,
-                part: EntrancePart::Walk {
-                    floor: walk,
-                    light: lit.contains(&(x, z)),
-                },
-            });
-        }
-        let hall_flight: FnvHashSet<(i32, i32)> = flight.cells.iter().copied().collect();
-        let mut walls: Vec<(i32, i32)> = dilate(&walk_set, 2)
-            .into_iter()
-            .chain(flight.sides.iter().map(|s| s.0))
-            .filter(|c| {
-                !inside.contains(c) && !flight_cells.contains(c) && !hall_flight.contains(c)
-            })
-            .collect();
-        walls.sort_unstable();
-        walls.dedup();
-        for (x, z) in walls {
-            // The walls of the flight from the street stand there already.
-            let beside_flight = (1..=steps).any(|j| [-2, 2].iter().any(|&l| at(j, l) == (x, z)));
-            if beside_flight {
-                continue;
-            }
-            cells.push(EntranceCell {
-                x,
-                z,
-                part: EntrancePart::Wall {
-                    base: walk,
-                    top: Some(roof),
-                },
-            });
-        }
-        // The flight down into the hall, glass along its sides on the platform.
-        for &(c, k) in &flight.steps {
-            cells.push(EntranceCell {
-                x: c.0,
-                z: c.1,
-                part: EntrancePart::HallStair {
-                    y: floor + 1 + k,
-                    facing: facing_of(flight.dir),
-                    base: floor + 1,
-                    top: roof - 1,
-                },
-            });
-        }
-        for &(c, k) in &flight.sides {
-            if k >= 2 {
-                cells.push(EntranceCell {
-                    x: c.0,
-                    z: c.1,
-                    part: EntrancePart::Glass {
-                        lo: floor + 2,
-                        hi: floor + 1 + k,
-                    },
-                });
-            }
-        }
-
-        // The hall keeps its benches and pillars off the stairs.
-        let clear: FnvHashSet<(i32, i32)> = flight
-            .cells
-            .iter()
-            .copied()
-            .chain(flight.sides.iter().map(|s| s.0))
-            .chain(
-                (0..=1)
-                    .flat_map(|k| {
-                        flight
-                            .offsets
-                            .iter()
-                            .map(move |&l| (k, l))
-                            .collect::<Vec<_>>()
-                    })
-                    .map(|(k, l)| flight.cell(-k, l)),
-            )
-            .collect();
-        let hall = &mut self.halls[h];
-        for c in hall.cells.iter_mut() {
-            if clear.contains(&(c.x, c.z)) {
-                c.prop = Prop::None;
-            }
-        }
-        for &c in &opening {
-            self.tree_free.set(c.0, c.1);
-        }
-        for c in &cells {
+    /// Takes over the halls and the ways down of `survey`, laid out over more of the map than
+    /// this one, and keeps those that reach `area`.
+    pub fn take_underground(&mut self, survey: StationIndex, area: &XZBBox) {
+        let own = (area.min_x(), area.min_z(), area.max_x(), area.max_z());
+        self.halls = survey.halls;
+        self.halls.retain(|h| boxes_within(h.bbox, own, 0));
+        for c in self.halls.iter().flat_map(|h| &h.cells) {
             self.dug.set(c.x, c.z);
         }
-        let bbox = bbox_of(cells.iter().map(|c| (c.x, c.z)));
-        let (style, accent) = (self.halls[h].style, self.halls[h].accent);
-        self.entrances.push(Entrance {
-            bbox,
-            style,
-            accent,
-            cells,
-        });
+        self.floors = survey.floors;
+        self.joints = survey.joints;
+        self.passages = survey.passages;
+        if let Some(p) = self.passages.get_mut() {
+            p.routes.retain(|r| boxes_within(r.bbox, own, 0));
+        }
+    }
+
+    /// Lays the ways down from the street, clear of the tunnels planned by now.
+    pub fn lay_passages(
+        &self,
+        elements: &[ProcessedElement],
+        inputs: &StationInputs,
+        portals: &crate::element_processing::highways::TunnelPortalMap,
+    ) {
+        if inputs.underground {
+            let _ = self
+                .passages
+                .set(passages::lay(self, elements, inputs, portals));
+        }
     }
 
     /// Whether trees keep their trunks off (x, z): beside a surface track or on a platform.
     pub fn keeps_trees_off(&self, x: i32, z: i32) -> bool {
-        !self.tree_free.is_empty() && self.tree_free.contains(x, z)
+        (!self.tree_free.is_empty() && self.tree_free.contains(x, z))
+            || self.passages.get().is_some_and(|p| p.open.contains(x, z))
     }
 
     /// Whether a hall or an entrance is dug into the column (x, z).
     pub fn digs(&self, x: i32, z: i32) -> bool {
-        !self.dug.is_empty() && self.dug.contains(x, z)
+        (!self.dug.is_empty() && self.dug.contains(x, z))
+            || self.passages.get().is_some_and(|p| p.dug.contains(x, z))
     }
 
     /// Whether the station draws this building way: a canopy or a train shed over platforms.
@@ -3283,7 +3088,8 @@ impl StationIndex {
         &self,
         editor: &mut WorldEditor,
         voids: &mut Vec<StationVoid>,
-        post_apocalyptic: bool,
+        worn: bool,
+        dark: bool,
     ) {
         let (x0, z0, x1, z1) = editor.bounds();
         let overlaps = |b: &(i32, i32, i32, i32)| b.0 <= x1 && b.2 >= x0 && b.1 <= z1 && b.3 >= z0;
@@ -3294,19 +3100,15 @@ impl StationIndex {
             render_shed(editor, shed);
         }
         for hall in self.halls.iter().filter(|h| overlaps(&h.bbox)) {
-            render_hall(editor, hall, voids, post_apocalyptic);
+            render_hall(editor, hall, voids, worn, dark);
         }
-        let entrances: Vec<&Entrance> = self
-            .entrances
-            .iter()
-            .filter(|e| overlaps(&e.bbox))
-            .collect();
-        // Walls first, then the open space, so two walks that meet open into each other.
-        for entrance in &entrances {
-            render_entrance(editor, entrance, voids, false, post_apocalyptic);
-        }
-        for entrance in &entrances {
-            render_entrance(editor, entrance, voids, true, post_apocalyptic);
+        let routes = self.passages.get().map_or(&[][..], |p| &p.routes);
+        // Walls first, then floors, then the open space, so two walks that meet open into
+        // each other.
+        for pass in [Pass::Walls, Pass::Floors, Pass::Open] {
+            for route in routes.iter().filter(|r| overlaps(&r.bbox)) {
+                render_entrance(editor, route, voids, pass, worn, dark);
+            }
         }
     }
 }
@@ -3668,7 +3470,8 @@ fn render_hall(
     editor: &mut WorldEditor,
     hall: &Hall,
     voids: &mut Vec<StationVoid>,
-    post_apocalyptic: bool,
+    worn: bool,
+    dark: bool,
 ) {
     let start = voids.len();
     let f = hall.floor;
@@ -3679,9 +3482,9 @@ fn render_hall(
         if !editor.in_bounds(x, z) {
             continue;
         }
-        let wear = |block, y| aged(block, x, y, z, post_apocalyptic);
+        let wear = |block, y| aged(block, x, y, z, worn);
         // Post-Apocalypse puts every light out.
-        let ceiling = if c.light && !post_apocalyptic {
+        let ceiling = if c.light && !dark {
             SEA_LANTERN
         } else {
             wear(s.ceiling, roof)
@@ -3730,7 +3533,7 @@ fn render_hall(
             match c.prop {
                 Prop::Pillar => {
                     for y in f + 2..roof {
-                        put(editor, aged(s.pillar, x, y, z, post_apocalyptic), x, y, z);
+                        put(editor, aged(s.pillar, x, y, z, worn), x, y, z);
                     }
                 }
                 Prop::Bench(a, b) => {
@@ -3752,7 +3555,7 @@ fn render_hall(
         }
     }
     seal(editor, &voids[start..], |x, y, z| {
-        aged(s.wall, x, y, z, post_apocalyptic)
+        aged(s.wall, x, y, z, worn)
     });
 }
 
@@ -3815,97 +3618,13 @@ impl Flight {
     }
 }
 
-/// Cells from `a` to `b` along the grid, one leg along x and one along z.
-fn l_path(a: (i32, i32), b: (i32, i32), x_first: bool) -> Vec<(i32, i32)> {
-    let corner = if x_first { (b.0, a.1) } else { (a.0, b.1) };
-    let mut out = vec![a];
-    for (from, to) in [(a, corner), (corner, b)] {
-        let (dx, dz) = ((to.0 - from.0).signum(), (to.1 - from.1).signum());
-        let mut c = from;
-        while c != to {
-            c = (c.0 + dx, c.1 + dz);
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// The carriageway cells round the entrances, which their stairs keep off, and the barriers
-/// there, which none may open onto.
-fn carriageway_near(
-    elements: &[ProcessedElement],
-    nodes: &[&ProcessedNode],
-    scale: f64,
-) -> (FnvHashSet<Xz>, FnvHashSet<Xz>) {
-    const NEAR: i32 = 32;
-    let buckets: FnvHashSet<(i32, i32)> = nodes
-        .iter()
-        .flat_map(|n| {
-            let (bx, bz) = (n.x >> 5, n.z >> 5);
-            (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (bx + dx, bz + dz)))
-        })
-        .collect();
-    let near_nodes = |way: &crate::osm_parser::ProcessedWay| {
-        let (x0, z0, x1, z1) = bbox_of(way.nodes.iter().map(|n| (n.x, n.z)));
-        (((x0 - NEAR) >> 5)..=((x1 + NEAR) >> 5)).any(|bx| {
-            (((z0 - NEAR) >> 5)..=((z1 + NEAR) >> 5)).any(|bz| buckets.contains(&(bx, bz)))
-        })
-    };
-    let mut out = FnvHashSet::default();
-    let mut fenced = FnvHashSet::default();
-    for element in elements {
-        let ProcessedElement::Way(way) = element else {
-            continue;
-        };
-        if way
-            .tags
-            .get("barrier")
-            .is_some_and(|b| b != "kerb" && b != "ditch")
-            && near_nodes(way)
-        {
-            for w in way.nodes.windows(2) {
-                for (x, _, z) in bresenham_line(w[0].x, 0, w[0].z, w[1].x, 0, w[1].z) {
-                    fenced.insert((x, z));
-                }
-            }
-            continue;
-        }
-        let Some(kind) = crate::element_processing::highways::surface_highway_type(way) else {
-            continue;
-        };
-        if !crate::element_processing::highways::is_carriageway(kind)
-            || ["tunnel", "bridge"]
-                .iter()
-                .any(|k| way.tags.get(*k).is_some_and(|v| v != "no"))
-        {
-            continue;
-        }
-        if !near_nodes(way) {
-            continue;
-        }
-        let r = crate::element_processing::highways::highway_block_range(kind, &way.tags, scale);
-        for w in way.nodes.windows(2) {
-            for (x, _, z) in bresenham_line(w[0].x, 0, w[0].z, w[1].x, 0, w[1].z) {
-                if !buckets.contains(&(x >> 5, z >> 5)) {
-                    continue;
-                }
-                for dx in -r..=r {
-                    for dz in -r..=r {
-                        out.insert((x + dx, z + dz));
-                    }
-                }
-            }
-        }
-    }
-    (out, fenced)
-}
-
 fn render_entrance(
     editor: &mut WorldEditor,
     entrance: &Entrance,
     voids: &mut Vec<StationVoid>,
-    open: bool,
-    post_apocalyptic: bool,
+    pass: Pass,
+    worn: bool,
+    dark: bool,
 ) {
     let start = voids.len();
     let s = entrance.style;
@@ -3914,8 +3633,8 @@ fn render_entrance(
         if !editor.in_bounds(x, z) {
             continue;
         }
-        let wear = |block, y| aged(block, x, y, z, post_apocalyptic);
-        match (c.part, open) {
+        let wear = |block, y| aged(block, x, y, z, worn);
+        match (c.part, pass) {
             (
                 EntrancePart::Stair {
                     y,
@@ -3923,7 +3642,7 @@ fn render_entrance(
                     base,
                     roof,
                 },
-                false,
+                Pass::Floors,
             ) => {
                 for fy in base..y {
                     put(editor, wear(s.wall, fy), x, fy, z);
@@ -3939,7 +3658,7 @@ fn render_entrance(
                     put(editor, wear(s.ceiling, r), x, r, z);
                 }
             }
-            (EntrancePart::Stair { y, roof, .. }, true) => match roof {
+            (EntrancePart::Stair { y, roof, .. }, Pass::Open) => match roof {
                 Some(r) => void(editor, voids, x, z, y + 1, r - 1),
                 None => {
                     let street = editor.get_ground_level(x, z);
@@ -3949,7 +3668,7 @@ fn render_entrance(
                     }
                 }
             },
-            (EntrancePart::Wall { base, top }, false) => {
+            (EntrancePart::Wall { base, top }, Pass::Walls) => {
                 let t = top.unwrap_or_else(|| editor.get_ground_level(x, z));
                 for y in base..=t {
                     let block = if top.is_none() && y == t {
@@ -3962,7 +3681,7 @@ fn render_entrance(
                     put(editor, block, x, y, z);
                 }
             }
-            (EntrancePart::Wall { top: None, .. }, true) => {
+            (EntrancePart::Wall { top: None, .. }, Pass::Open) => {
                 let t = editor.get_ground_level(x, z);
                 editor.set_block_absolute(AIR, x, t + 1, z, Some(LOOSE), None);
                 crate::element_processing::connected_blocks::place_connected(
@@ -3973,17 +3692,17 @@ fn render_entrance(
                     z,
                 );
             }
-            (EntrancePart::Walk { floor, light }, false) => {
+            (EntrancePart::Walk { floor, light }, Pass::Floors) => {
                 put(editor, wear(s.floor, floor), x, floor, z);
                 let top = floor + WALK_HEIGHT;
-                let ceiling = if light && !post_apocalyptic {
+                let ceiling = if light && !dark {
                     SEA_LANTERN
                 } else {
                     wear(s.ceiling, top)
                 };
                 put(editor, ceiling, x, top, z);
             }
-            (EntrancePart::Walk { floor, .. }, true) => {
+            (EntrancePart::Walk { floor, .. }, Pass::Open) => {
                 void(editor, voids, x, z, floor + 1, floor + WALK_HEIGHT - 1);
             }
             (
@@ -3993,7 +3712,7 @@ fn render_entrance(
                     base,
                     top,
                 },
-                false,
+                Pass::Floors,
             ) => {
                 for fy in base..y {
                     put(editor, wear(s.floor, fy), x, fy, z);
@@ -4007,10 +3726,10 @@ fn render_entrance(
                 );
                 put(editor, wear(s.ceiling, top + 1), x, top + 1, z);
             }
-            (EntrancePart::HallStair { y, top, .. }, true) => {
+            (EntrancePart::HallStair { y, top, .. }, Pass::Open) => {
                 void(editor, voids, x, z, y + 1, top);
             }
-            (EntrancePart::Glass { lo, hi }, true) => {
+            (EntrancePart::Glass { lo, hi }, Pass::Open) => {
                 for y in lo..=hi {
                     editor.set_block_absolute(AIR, x, y, z, Some(&[VOID]), None);
                     crate::element_processing::connected_blocks::place_connected(
@@ -4018,48 +3737,19 @@ fn render_entrance(
                     );
                 }
             }
+            (EntrancePart::Clear { lo, hi }, Pass::Floors) => {
+                void(editor, voids, x, z, lo, hi);
+            }
+            (EntrancePart::Light, Pass::Floors) if !dark => {
+                put(editor, SEA_LANTERN, x, editor.get_ground_level(x, z), z);
+            }
             _ => {}
         }
     }
-    if open {
+    if pass == Pass::Open {
         seal(editor, &voids[start..], |x, y, z| {
-            aged(s.wall, x, y, z, post_apocalyptic)
+            aged(s.wall, x, y, z, worn)
         });
-    }
-}
-
-/// What every entrance's route reads.
-struct EntranceContext<'a> {
-    inputs: &'a StationInputs<'a>,
-    carriageway: &'a FnvHashSet<(i32, i32)>,
-    fenced: &'a FnvHashSet<(i32, i32)>,
-    cover: &'a FnvHashMap<(i32, i32), Vec<usize>>,
-}
-
-/// A routed entrance: street flight along `e`, walk `path` and flight into the hall.
-struct Route {
-    hall: usize,
-    street: i32,
-    steps: i32,
-    e: (i32, i32),
-    q: (i32, i32),
-    c0: (i32, i32),
-    flight: Flight,
-    path: Vec<(i32, i32)>,
-    opening: Vec<(i32, i32)>,
-    flight_cells: FnvHashSet<(i32, i32)>,
-}
-
-impl Route {
-    /// Every column the route digs, for keeping the next ones clear of it.
-    fn cells_used(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
-        let walk: FnvHashSet<(i32, i32)> = self.path.iter().copied().collect();
-        let walls: Vec<(i32, i32)> = dilate(&walk, 2).into_iter().collect();
-        walls
-            .into_iter()
-            .chain(self.opening.iter().copied())
-            .chain(self.flight.cells.iter().copied())
-            .chain(self.flight.sides.iter().map(|s| s.0))
     }
 }
 
@@ -4117,27 +3807,39 @@ mod tests {
         elements: &[ProcessedElement],
         xzbbox: &XZBBox,
     ) -> StationIndex {
+        lay_out_among(editor, elements, xzbbox, None)
+    }
+
+    fn lay_out_among(
+        editor: &WorldEditor,
+        elements: &[ProcessedElement],
+        xzbbox: &XZBBox,
+        houses: Option<&CoordinateBitmap>,
+    ) -> StationIndex {
         let outlines = BridgeOutlineIndex::build(&[]);
         let bridges =
             BridgeStructureMap::build(&[], editor, &HighwayConnectivityMap::new(), &outlines, 1.0);
         let none = CoordinateBitmap::new(xzbbox);
-        StationIndex::build(
-            elements,
-            &StationInputs {
-                editor,
-                xzbbox,
-                bridges: &bridges,
-                tunnel_footprint: &none,
-                building_footprints: &none,
-                road_mask: &none,
-                rail_joins: &RailJoins::default(),
-                scale: 1.0,
-                timeout: None,
-                underground: true,
-                roofs: true,
-                skips: &HashSet::new(),
-            },
-        )
+        let inputs = StationInputs {
+            editor,
+            xzbbox,
+            bridges: &bridges,
+            building_footprints: houses.unwrap_or(&none),
+            road_mask: &none,
+            rail_joins: &RailJoins::default(),
+            scale: 1.0,
+            timeout: None,
+            underground: true,
+            roofs: true,
+            skips: &HashSet::new(),
+        };
+        let index = StationIndex::build(elements, &inputs);
+        index.lay_passages(elements, &inputs, &Default::default());
+        index
+    }
+
+    fn routes(index: &StationIndex) -> &[Entrance] {
+        &index.passages.get().unwrap().routes
     }
 
     fn open(editor: &WorldEditor, x: i32, y: i32, z: i32) -> bool {
@@ -4193,20 +3895,6 @@ mod tests {
                 assert_eq!(fast.contains(x, z), slow.contains(x, z), "({x}, {z})");
             }
         }
-    }
-
-    #[test]
-    fn an_l_path_steps_one_cell_at_a_time_round_its_corner() {
-        for x_first in [true, false] {
-            let path = l_path((2, 3), (-1, 7), x_first);
-            assert_eq!((path[0], path[path.len() - 1]), ((2, 3), (-1, 7)));
-            assert_eq!(path.len(), 8);
-            assert!(path
-                .windows(2)
-                .all(|w| (w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs() == 1));
-            assert!(path.contains(&if x_first { (-1, 3) } else { (2, 7) }));
-        }
-        assert_eq!(l_path((5, 5), (5, 5), true), vec![(5, 5)]);
     }
 
     #[test]
@@ -4633,7 +4321,7 @@ mod tests {
 
         let mut editor = test_editor(&xzbbox);
         let mut voids = Vec::new();
-        index.render(&mut editor, &mut voids, false);
+        index.render(&mut editor, &mut voids, false, false);
         assert!(open(&editor, 100, 10, 56));
         assert!(matches!(
             editor.get_block_absolute(100, 20, 56),
@@ -4676,7 +4364,6 @@ mod tests {
                 editor: &editor,
                 xzbbox: &xzbbox,
                 bridges: &bridges,
-                tunnel_footprint: &none,
                 building_footprints: &none,
                 road_mask: &none,
                 rail_joins: &RailJoins::default(),
@@ -4833,11 +4520,11 @@ mod tests {
         });
         assert_eq!(index.tunnel_pin(1, 90, 50), pin);
         assert_eq!(index.tunnel_pin(1, 20, 50), None);
-        assert_eq!(index.entrances.len(), 1);
+        assert_eq!(routes(&index).len(), 1);
 
         let mut editor = test_editor(&xzbbox);
         let mut voids = Vec::new();
-        index.render(&mut editor, &mut voids, false);
+        index.render(&mut editor, &mut voids, false, false);
         carve_voids(&mut editor, &voids);
         for &(x, z, lo, hi) in &voids {
             assert!((lo..=hi).all(|y| editor.get_block_absolute(x, y, z) != Some(VOID)));
@@ -4871,7 +4558,7 @@ mod tests {
             }
         }
         // Clear headroom over every platform cell free of the stairs and furniture.
-        let entrance = &index.entrances[0];
+        let entrance = &routes(&index)[0];
         let hall = &index.halls[0];
         let mut taken: FnvHashSet<(i32, i32)> = entrance.cells.iter().map(|c| (c.x, c.z)).collect();
         for c in &hall.cells {
@@ -4916,12 +4603,12 @@ mod tests {
 
         let mut ruined = test_editor(&xzbbox);
         let mut ruined_voids = Vec::new();
-        index.render(&mut ruined, &mut ruined_voids, true);
+        index.render(&mut ruined, &mut ruined_voids, true, true);
         assert_eq!(ruined_voids, voids);
         carve_voids(&mut ruined, &ruined_voids);
 
         // Post-Apocalypse only wears the finish and puts the lights out, in hall and entrance.
-        let ceilings = [hall.style.ceiling, entrance.style.ceiling];
+        let ceilings = [hall.style.ceiling, entrance.style.ceiling, SMOOTH_STONE];
         let (mut worn_hall, mut worn_entrance, mut lights) = (0, 0, 0);
         let cells = hall.cells.iter().map(|c| (c.x, c.z, true));
         for (x, z, in_hall) in cells.chain(entrance.cells.iter().map(|c| (c.x, c.z, false))) {
@@ -4956,6 +4643,172 @@ mod tests {
             }
         }
         assert!(lights > 0 && worn_hall > 0 && worn_entrance > 0);
+
+        // Decay2 wears the same finish with the lights on: it differs from the ruins only
+        // where the ruins put a light out.
+        let mut lit = test_editor(&xzbbox);
+        index.render(&mut lit, &mut Vec::new(), true, false);
+        carve_voids(&mut lit, &voids);
+        for (x, z, _) in hall
+            .cells
+            .iter()
+            .map(|c| (c.x, c.z, true))
+            .chain(entrance.cells.iter().map(|c| (c.x, c.z, false)))
+        {
+            for y in floor..=8 {
+                let (a, b) = (
+                    lit.get_block_absolute(x, y, z),
+                    ruined.get_block_absolute(x, y, z),
+                );
+                assert_eq!(
+                    a == Some(SEA_LANTERN),
+                    editor.get_block_absolute(x, y, z) == Some(SEA_LANTERN)
+                );
+                assert!(a == b || a == Some(SEA_LANTERN));
+            }
+        }
+    }
+
+    /// The cells one gets to on foot from the street at `from`, never more than a block up or
+    /// down at a step, for all of `xzbbox`.
+    fn on_foot_from(
+        (editor, voids): &(WorldEditor, Vec<StationVoid>),
+        from: Xz,
+        xzbbox: &XZBBox,
+    ) -> FnvHashSet<(i32, i32, i32)> {
+        let dug: FnvHashSet<(i32, i32, i32)> = voids
+            .iter()
+            .flat_map(|&(x, z, lo, hi)| (lo..=hi).map(move |y| (x, y, z)))
+            .collect();
+        // The ground is not laid in these tests; it lies at 0.
+        let solid = |x, y, z| match editor.get_block_absolute(x, y, z) {
+            Some(b) => b != AIR,
+            None => y <= 0 && !dug.contains(&(x, y, z)),
+        };
+        let stands = |x, y, z| solid(x, y - 1, z) && !solid(x, y, z) && !solid(x, y + 1, z);
+        let mut seen: FnvHashSet<(i32, i32, i32)> = [(from.0, 1, from.1)].into_iter().collect();
+        let mut queue = vec![(from.0, 1, from.1)];
+        while let Some((x, y, z)) = queue.pop() {
+            for (dx, dz) in NEIGHBOURS4 {
+                for ny in [y, y - 1, y + 1] {
+                    let c = (x + dx, ny, z + dz);
+                    let inside = xzbbox
+                        .contains(&crate::coordinate_system::cartesian::XZPoint::new(c.0, c.2));
+                    if inside && stands(c.0, c.1, c.2) && seen.insert(c) {
+                        queue.push(c);
+                    }
+                }
+            }
+        }
+        seen
+    }
+
+    fn built(index: &StationIndex, xzbbox: &XZBBox) -> (WorldEditor<'static>, Vec<StationVoid>) {
+        let leaked: &'static XZBBox = Box::leak(Box::new(xzbbox.clone()));
+        let mut editor = test_editor(leaked);
+        let mut voids = Vec::new();
+        index.render(&mut editor, &mut voids, false, false);
+        carve_voids(&mut editor, &voids);
+        (editor, voids)
+    }
+
+    fn metro(x: i32, z: i32) -> ProcessedElement {
+        ProcessedElement::Node(ProcessedNode {
+            id: 3,
+            tags: tags(&[("railway", "subway_entrance")]).into(),
+            x,
+            z,
+        })
+    }
+
+    #[test]
+    fn one_walks_from_the_street_to_the_platform() {
+        let xzbbox = XZBBox::rect_from_min_max(0, 0, 200, 120).unwrap();
+        for at in [(90, 75), (70, 30), (150, 60)] {
+            let elements = [
+                way(1, &[(10, 50), (190, 50)], SUBWAY),
+                way(2, &rect(60, 52, 120, 57), UNDER),
+                metro(at.0, at.1),
+            ];
+            let index = lay_out(&elements, &xzbbox);
+            let world = built(&index, &xzbbox);
+            let feet = index.halls[0].floor + 2;
+            let seen = on_foot_from(&world, (5, 5), &xzbbox);
+            let platform = &index.halls[0].platform;
+            assert!(
+                platform.iter().any(|&(x, z)| seen.contains(&(x, feet, z))),
+                "{at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_entrance_with_no_way_down_digs_no_pit() {
+        let xzbbox = XZBBox::rect_from_min_max(0, 0, 400, 120).unwrap();
+        let track = way(1, &[(10, 50), (390, 50)], SUBWAY);
+        let platform = way(2, &rect(60, 52, 120, 57), UNDER);
+        // Too far from the platform, then houses all round.
+        let far = lay_out(&[track.clone(), platform.clone(), metro(300, 75)], &xzbbox);
+        assert!(routes(&far).is_empty());
+        let mut houses = CoordinateBitmap::new(&xzbbox);
+        for x in 60..120 {
+            for z in 60..100 {
+                houses.set(x, z);
+            }
+        }
+        let editor = test_editor(&xzbbox);
+        let elements = [track, platform, metro(90, 80)];
+        assert!(routes(&lay_out_among(&editor, &elements, &xzbbox, Some(&houses))).is_empty());
+    }
+
+    #[test]
+    fn a_foot_tunnel_is_dug_from_stair_to_stair_or_not_at_all() {
+        let xzbbox = XZBBox::rect_from_min_max(0, 0, 200, 120).unwrap();
+        let bore = &[("highway", "footway"), ("tunnel", "yes"), ("layer", "-1")];
+        let path = &[("highway", "footway")];
+        let mut elements = vec![
+            way(1, &[(60, 50), (100, 50)], bore),
+            way(2, &[(20, 50), (60, 50)], path),
+            way(3, &[(100, 50), (150, 50)], path),
+        ];
+        // The ways share the nodes they meet at.
+        for (e, n, id) in [(1, 1, 100), (2, 0, 101), (0, 0, 100), (0, 1, 101)] {
+            if let ProcessedElement::Way(w) = &mut elements[e] {
+                w.nodes[n].id = id;
+            }
+        }
+        passages::mark(&mut elements, &xzbbox, |_, _| 0);
+        let index = lay_out(&elements, &xzbbox);
+        assert_eq!(routes(&index).len(), 2);
+        let world = built(&index, &xzbbox);
+        let seen = on_foot_from(&world, (5, 5), &xzbbox);
+        // The stairs take up to 15 columns at each end.
+        let shut: Vec<i32> = (70..85).filter(|&x| !seen.contains(&(x, -4, 50))).collect();
+        assert!(shut.is_empty(), "{shut:?}");
+        // Closed over the middle, and open to the sky at the stairs alone.
+        let top = |x| {
+            world
+                .1
+                .iter()
+                .any(|&(vx, z, _, hi)| (vx, z) == (x, 50) && hi >= -1)
+        };
+        assert!(!(70..85).any(top) && (50..110).any(top));
+        // One end alone, in a field, leads nowhere.
+        elements.truncate(2);
+        assert!(routes(&lay_out(&elements, &xzbbox)).is_empty());
+        // Level into a bank it stays a road tunnel's.
+        let ProcessedElement::Way(w) = &mut elements[0] else {
+            unreachable!()
+        };
+        w.tags.remove(passages::PASSAGE_TAG);
+        passages::mark(&mut elements, &xzbbox, |x, _| {
+            if (64..96).contains(&x) {
+                9
+            } else {
+                0
+            }
+        });
+        assert!(!elements[0].tags().contains_key(passages::PASSAGE_TAG));
     }
 
     #[test]
@@ -5016,6 +4869,67 @@ mod tests {
     }
 
     const UNDER: &[(&str, &str)] = &[("railway", "platform"), ("location", "underground")];
+
+    fn stop(id: u64, x: i32, z: i32, t: &[(&str, &str)]) -> ProcessedElement {
+        ProcessedElement::Node(ProcessedNode {
+            id,
+            tags: tags(t).into(),
+            x,
+            z,
+        })
+    }
+
+    #[test]
+    fn a_stop_without_a_mapped_platform_gets_one_beside_its_tunnel_tracks() {
+        let xzbbox = XZBBox::rect_from_min_max(0, 0, 200, 100).unwrap();
+        let track = |id, z| way(id, &[(10, z), (190, z)], SUBWAY);
+        let halted = &[("railway", "stop"), ("subway", "yes"), ("name", "A")];
+        let decks = |elements: &[ProcessedElement]| -> Vec<(usize, i32, i32)> {
+            let index = lay_out(elements, &xzbbox);
+            let zs = |h: &Hall| h.platform.iter().map(|c| c.1).collect::<Vec<_>>();
+            index
+                .halls
+                .iter()
+                .map(|h| {
+                    let zs = zs(h);
+                    (
+                        h.platform.len(),
+                        *zs.iter().min().unwrap(),
+                        *zs.iter().max().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        // Between the tracks where there is room, one hall for both tracks' stops.
+        let both = [
+            track(1, 50),
+            track(2, 60),
+            stop(8, 100, 50, halted),
+            stop(9, 100, 60, halted),
+        ];
+        let island = decks(&both);
+        assert_eq!(island.len(), 1);
+        assert!(
+            island[0].1 >= 52 && island[0].2 <= 58 && island[0].0 > 90 * 5,
+            "{island:?}"
+        );
+        // Outside them where they lie close.
+        let sides = decks(&[track(1, 50), track(2, 54), stop(8, 100, 50, halted)]);
+        assert_eq!(sides.len(), 1);
+        assert!(sides[0].1 <= 46 && sides[0].2 >= 58, "{sides:?}");
+        // The station's node serves where no stop is mapped, off the track.
+        let node = stop(8, 100, 70, &[("railway", "station"), ("station", "subway")]);
+        assert_eq!(decks(&[track(1, 50), track(2, 60), node]), island);
+        // A mapped platform is left alone, and a stop on open track asks for none.
+        let own = way(5, &rect(60, 52, 140, 57), UNDER);
+        let mapped = decks(&[track(1, 50), own.clone()]);
+        assert_eq!(
+            decks(&[track(1, 50), own, stop(8, 100, 50, halted)]),
+            mapped
+        );
+        let open = way(1, &[(10, 50), (190, 50)], &[("railway", "subway")]);
+        assert!(decks(&[open, stop(8, 100, 50, halted)]).is_empty());
+    }
 
     #[test]
     fn a_way_split_past_the_platform_keeps_the_hall_floor() {
@@ -5098,7 +5012,6 @@ mod tests {
                 editor: &editor,
                 xzbbox: &xzbbox,
                 bridges: &bridges,
-                tunnel_footprint: &none,
                 building_footprints: &none,
                 road_mask: &none,
                 rail_joins: &RailJoins::default(),
@@ -5203,7 +5116,6 @@ mod tests {
                 editor: &editor,
                 xzbbox: &xzbbox,
                 bridges: &bridges,
-                tunnel_footprint: &none,
                 building_footprints: &none,
                 road_mask: &none,
                 rail_joins: &RailJoins::default(),

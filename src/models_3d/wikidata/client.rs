@@ -2,7 +2,7 @@
 
 use crate::models_3d::{ok_status, read_capped, unless_absent, FetchError};
 use fnv::FnvHasher;
-use reqwest::blocking::{Client, ClientBuilder};
+use reqwest::blocking::Client;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ fn client() -> Result<&'static Client, String> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            ClientBuilder::new()
+            crate::phone::http()
                 .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
                 .user_agent(concat!(
                     "Arnis/",
@@ -49,6 +49,10 @@ fn url_hash(url: &str) -> String {
 
 /// Fetches an STL file by URL with on-disk cache keyed by URL hash.
 pub fn fetch_model(url: &str) -> Result<Vec<u8>, FetchError> {
+    if let Some(pins) = crate::models_3d::pins::dir() {
+        return crate::models_3d::pins::stl(pins, url)
+            .ok_or_else(|| FetchError::Absent(format!("model {url}: no pinned file")));
+    }
     let dir = cache_root();
     let key = url_hash(url);
     let path = dir.join(format!("{key}.bin"));

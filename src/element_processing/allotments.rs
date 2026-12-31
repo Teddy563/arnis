@@ -11,6 +11,7 @@ use crate::floodfill_cache::{in_hole, BuildingFootprintBitmap, Holes, RoadMaskBi
 use crate::land_cover::coord_hash;
 use crate::osm_parser::{ProcessedElement, ProcessedMemberRole, ProcessedNode, ProcessedWay};
 use crate::world_editor::WorldEditor;
+use fnv::FnvHashSet;
 use std::collections::HashMap;
 
 const CROPS: [Block; 8] = [
@@ -298,6 +299,21 @@ pub fn allotments_area(
     let Some(frame) = Frame::of(&way.nodes) else {
         return;
     };
+    // Round the houses of a dacha settlement lie yards, not a colony's beds.
+    let dachas = way
+        .tags
+        .contains_key(super::buildings::regional::yards::DACHAS);
+    const NEAR: i32 = 8;
+    let near = |(x, z): (i32, i32)| (x.div_euclid(NEAR), z.div_euclid(NEAR));
+    let homes: FnvHashSet<(i32, i32)> = fill
+        .iter()
+        .filter(|c| dachas && footprints.contains(c.0, c.1))
+        .map(|&c| near(c))
+        .collect();
+    let yards: FnvHashSet<(i32, i32)> = homes
+        .iter()
+        .flat_map(|h| (-4..=4).flat_map(move |i| (-4..=4).map(move |k| (h.0 + i, h.1 + k))))
+        .collect();
     let (mut paths, mut built) = (false, false);
     let mask = AreaMask::new(fill, |x, z| {
         paths |= road_mask.contains(x, z);
@@ -326,6 +342,10 @@ pub fn allotments_area(
 
     for &(x, z) in fill {
         if in_hole(holes, x, z) || !editor.in_bounds(x, z) || ground_is_protected(editor, x, z) {
+            continue;
+        }
+        if yards.contains(&near((x, z))) {
+            editor.set_block(GRASS_BLOCK, x, 0, z, None, None);
             continue;
         }
         let part = colony.part(x, z);
@@ -409,9 +429,16 @@ mod tests {
     use crate::element_processing::building_test_support::*;
 
     fn colony(footprints: &BuildingFootprintBitmap) -> WorldEditor<'static> {
+        colony_of(footprints, &[("landuse", "allotments")])
+    }
+
+    fn colony_of(
+        footprints: &BuildingFootprintBitmap,
+        tags: &[(&str, &str)],
+    ) -> WorldEditor<'static> {
         let xzbbox = Box::leak(Box::new(XZBBox::rect_from_xz_lengths(130.0, 80.0).unwrap()));
         let mut editor = test_editor(xzbbox);
-        let way = rect_way(21, 2, 2, 127, 77, &[("landuse", "allotments")]);
+        let way = rect_way(21, 2, 2, 127, 77, tags);
         let fill = crate::floodfill::flood_fill_area(
             &way.nodes.iter().map(|n| (n.x, n.z)).collect::<Vec<_>>(),
             None,
@@ -438,6 +465,27 @@ mod tests {
         assert!(edges > 400, "{edges} hedge and fence columns");
         assert!(beds > 100, "{beds} bed columns");
         assert!(sheds > 30, "{sheds} shed roof columns");
+    }
+
+    #[test]
+    fn round_the_houses_of_a_dacha_settlement_the_yards_have_the_land() {
+        use crate::element_processing::buildings::regional::yards::DACHAS;
+        let tags = [("landuse", "allotments"), (DACHAS, "")];
+        let mut homes =
+            BuildingFootprintBitmap::new(&XZBBox::rect_from_xz_lengths(130., 80.).unwrap());
+        (20..28).for_each(|x| (30..38).for_each(|z| homes.set(x, z)));
+        let edges = |tags: &[(&str, &str)], xs| {
+            count_blocks(
+                &colony_of(&homes, tags),
+                xs,
+                3..70,
+                1,
+                &[OAK_LEAVES, SPRUCE_FENCE],
+            )
+        };
+        assert!(edges(&tags[..1], 3..48) > 100);
+        assert_eq!(edges(&tags, 3..48), 0);
+        assert!(edges(&tags, 72..127) > 100);
     }
 
     #[test]

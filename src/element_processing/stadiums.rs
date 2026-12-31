@@ -3,7 +3,9 @@
 use crate::args::{Args, GenerationMode};
 use crate::block_definitions::*;
 use crate::bresenham::bresenham_line;
+use crate::colors::{color_text_to_rgb_tuple, rgb_to_oklab};
 use crate::element_processing::sport_pitches;
+use crate::element_processing::tree::Tree;
 use crate::land_cover::coord_hash;
 use crate::osm_parser::{ProcessedElement, ProcessedMemberRole, ProcessedNode, ProcessedWay};
 use crate::world_editor::WorldEditor;
@@ -27,6 +29,8 @@ const WALKWAY_M: f64 = 2.0;
 const SEATS_CAP_M: f64 = 48.0;
 const ROOF_CLEARANCE_M: f64 = 5.0;
 const MAST_ABOVE_M: f64 = 18.0;
+/// Width of the paving round a ground whose building site is left out.
+const FORECOURT_M: f64 = 30.0;
 /// Pitches and tracks further than this from a lone grandstand are not what it faces.
 const GRANDSTAND_REACH_M: f64 = 60.0;
 /// Venue grids above this many cells are whole sports parks mistagged as one stadium.
@@ -126,6 +130,12 @@ fn is_stand(tags: &HashMap<String, String>) -> bool {
     ) || tag(tags, "leisure") == Some("bleachers")
 }
 
+/// Stands being rebuilt, which the map calls a building site although the ground is in use.
+fn is_rebuilt_stand(tags: &HashMap<String, String>) -> bool {
+    tag(tags, "building") == Some("construction")
+        && matches!(tag(tags, "construction"), Some("stadium" | "grandstand"))
+}
+
 fn is_indoor(tags: &HashMap<String, String>) -> bool {
     tag(tags, "indoor") == Some("yes")
         || tag(tags, "covered") == Some("yes")
@@ -139,6 +149,59 @@ fn is_field(tags: &HashMap<String, String>) -> bool {
 fn is_building(tags: &HashMap<String, String>) -> bool {
     tags.get("building").is_some_and(|v| v != "no")
         || tags.get("building:part").is_some_and(|v| v != "no")
+}
+
+/// A tower, flats or offices built into a venue: a building beside the seats, not under them.
+fn is_own_building(tags: &HashMap<String, String>) -> bool {
+    if is_stand(tags) || is_roofish(tags) {
+        return false;
+    }
+    let kind = tag(tags, "building:part").or_else(|| tag(tags, "building"));
+    let levels = metres(tags, "building:levels").unwrap_or(0.0);
+    matches!(
+        kind,
+        Some(
+            "apartments"
+                | "residential"
+                | "house"
+                | "office"
+                | "commercial"
+                | "retail"
+                | "hotel"
+                | "industrial"
+                | "warehouse"
+                | "church"
+                | "school"
+                | "university"
+                | "hospital"
+                | "parking"
+                | "tower"
+        )
+    ) || (kind.is_some_and(|k| k != "no") && levels >= 9.0)
+}
+
+/// A street wide enough for cars that is neither under ground nor led through a building.
+fn is_street(tags: &HashMap<String, String>) -> bool {
+    matches!(
+        tag(tags, "highway"),
+        Some(
+            "motorway"
+                | "trunk"
+                | "primary"
+                | "secondary"
+                | "tertiary"
+                | "unclassified"
+                | "residential"
+                | "living_street"
+                | "motorway_link"
+                | "trunk_link"
+                | "primary_link"
+                | "secondary_link"
+                | "tertiary_link"
+        )
+    ) && matches!(tag(tags, "tunnel"), None | Some("no" | "building_passage"))
+        && metres(tags, "layer").is_none_or(|l| l <= 0.0)
+        && !tag(tags, "layer").is_some_and(|l| l.trim_start().starts_with('-'))
 }
 
 /// A roof, or a building part thin and high enough to be one.
@@ -508,6 +571,17 @@ struct Palette {
     accent: Block,
     wall: Block,
     rib: Block,
+    /// How the second colour is spread over the seats; only the regional look reads it.
+    layout: Layout,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Layout {
+    Plain,
+    /// Every fourth block of seats, turned by one from tier to tier.
+    Sections,
+    /// Tier by tier, the first colour below.
+    Tiers,
 }
 
 const SEATS: [(Block, Block); 6] = [
@@ -525,6 +599,60 @@ const FACADES: [(Block, Block); 3] = [
     (POLISHED_ANDESITE, LIGHT_GRAY_CONCRETE),
 ];
 
+/// A colour the map gives the seats or the club, as the nearest concrete.
+fn concrete_named(colour: &str) -> Option<Block> {
+    const SHADES: [(Block, (u8, u8, u8)); 11] = [
+        (BLUE_CONCRETE, (45, 47, 143)),
+        (LIGHT_BLUE_CONCRETE, (36, 137, 199)),
+        (CYAN_CONCRETE, (21, 119, 136)),
+        (RED_CONCRETE, (142, 33, 33)),
+        (LIME_CONCRETE, (94, 168, 24)),
+        (YELLOW_CONCRETE, (241, 175, 21)),
+        (ORANGE_CONCRETE, (224, 97, 1)),
+        (WHITE_CONCRETE, (207, 213, 214)),
+        (LIGHT_GRAY_CONCRETE, (125, 125, 115)),
+        (GRAY_CONCRETE, (55, 58, 62)),
+        (BLACK_CONCRETE, (8, 10, 15)),
+    ];
+    let (r, g, b) = color_text_to_rgb_tuple(colour)?;
+    let to = rgb_to_oklab(r, g, b);
+    let far = |c: (u8, u8, u8)| {
+        let l = rgb_to_oklab(c.0, c.1, c.2);
+        // Hue before lightness: the concretes are darker than the colours mappers write.
+        (l.0 - to.0).powi(2) * 0.4 + (l.1 - to.1).powi(2) * 3.0 + (l.2 - to.2).powi(2) * 3.0
+    };
+    SHADES
+        .iter()
+        .min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
+        .map(|s| s.0)
+}
+
+/// Seat colours of the regional look: the map's, for the seats or tier by tier, else one calm blue.
+fn styled_palette(tags: &HashMap<String, String>, tiers: &[Block], plain: Palette) -> Palette {
+    let named: Vec<Block> = ["seat:colour", "seats:colour", "club:colour", "colour"]
+        .iter()
+        .filter_map(|k| tags.get(*k))
+        .flat_map(|v| v.split([';', ',', '/']))
+        .filter_map(concrete_named)
+        .collect();
+    let (named, pair) = if named.is_empty() {
+        (tiers, Layout::Tiers)
+    } else {
+        (&named[..], Layout::Sections)
+    };
+    let (seat, accent, layout) = match *named {
+        [] => (LIGHT_BLUE_CONCRETE, LIGHT_GRAY_CONCRETE, Layout::Plain),
+        [one] => (one, LIGHT_GRAY_CONCRETE, Layout::Plain),
+        [one, two, ..] => (one, two, pair),
+    };
+    Palette {
+        seat,
+        accent,
+        layout,
+        ..plain
+    }
+}
+
 fn palette_for(id: u64, tags: &HashMap<String, String>) -> Palette {
     let h = coord_hash(id as i32, (id >> 32) as i32);
     let (seat, accent) = SEATS[(h % SEATS.len() as u64) as usize];
@@ -539,6 +667,7 @@ fn palette_for(id: u64, tags: &HashMap<String, String>) -> Palette {
         accent,
         wall,
         rib,
+        layout: Layout::Plain,
     }
 }
 
@@ -593,6 +722,8 @@ struct Venue {
     /// Chamfer distances from the stand's front row and from its back wall.
     front: Vec<u16>,
     back: Vec<u16>,
+    /// How much a bowl's rows are drawn apart or together at each cell; empty for none.
+    stretch: Vec<f32>,
     centre: (f64, f64),
     field_frame: Option<Frame>,
     straight: Option<Frame>,
@@ -609,9 +740,33 @@ struct Venue {
     mast_above: i32,
     palette: Palette,
     front_radius: f64,
+    /// The regional look: walls closed round the rows, two seat colours, gates, a level pitch.
+    styled: bool,
+    /// Outer edge of the stands, walled; filled for the regional look only.
+    wall: Vec<bool>,
+    /// Stand cells over a street, which stays open below them.
+    street: Vec<bool>,
+    /// The pitch and the strip round it inside the stands, brought to one height.
+    level: Vec<bool>,
+    /// The map calls the stands a building site, whose heaps and huts are cleared away.
+    rebuilt: bool,
+    /// Reach of the paving laid in place of that site, in chamfer units; zero for none.
+    forecourt: u16,
+    /// A model stands here; the venue only lays the forecourt.
+    model: bool,
+    /// The map has the floodlights.
+    lit: bool,
+    /// The football pitch that gets goals.
+    goals: Option<Frame>,
 }
 
 impl Venue {
+    /// Seat height, tier and walkway flag of the cell `f` blocks behind the front row.
+    fn row(&self, i: usize, f: f32) -> (i32, u8, bool) {
+        self.profile
+            .at(f * self.stretch.get(i).copied().unwrap_or(1.0))
+    }
+
     /// A pitch can be the inner ring. The wall footprint of its own stadium
     /// then includes the shared edge, even where an edge goes diagonally.
     fn pitch_interior(&self, x: i32, z: i32) -> bool {
@@ -791,11 +946,14 @@ pub fn prescan(elements: &[ProcessedElement], args: &Args, already: &HashSet<Key
         return StadiumPlan::empty();
     }
 
+    let styled = args.regional_style == crate::regional_style::RegionalStyle::On;
+    let seats = |t: &HashMap<String, String>| is_stand(t) || (styled && is_rebuilt_stand(t));
+
     let mut venues_in: Vec<Candidate> = Vec::new();
     let mut stands: Vec<Candidate> = Vec::new();
     for e in elements {
         let t = e.tags();
-        let (venue, stand) = (is_venue(t), is_stand(t));
+        let (venue, stand) = (is_venue(t), seats(t));
         if !(venue || stand) {
             continue;
         }
@@ -827,7 +985,7 @@ pub fn prescan(elements: &[ProcessedElement], args: &Args, already: &HashSet<Key
     let mut others: Vec<Candidate> = Vec::new();
     for e in elements {
         let t = e.tags();
-        if is_venue(t) || is_stand(t) {
+        if is_venue(t) || seats(t) {
             continue;
         }
         let (field, building) = (is_field(t), is_building(t));
@@ -848,6 +1006,26 @@ pub fn prescan(elements: &[ProcessedElement], args: &Args, already: &HashSet<Key
     }
 
     let scale = args.scale;
+    let mut streets: Vec<&ProcessedWay> = Vec::new();
+    if styled {
+        streets.extend(elements.iter().filter_map(|e| {
+            match e {
+                ProcessedElement::Way(w)
+                    if is_street(&w.tags)
+                        && quick_bbox(e)
+                            .is_some_and(|b| region_cells(b).any(|c| near.contains(&c))) =>
+                {
+                    Some(w)
+                }
+                _ => None,
+            }
+        }));
+    }
+    let look = Look {
+        scale,
+        styled,
+        streets: &streets,
+    };
     let mut plan = StadiumPlan::empty();
     let mut claimed: HashSet<Key> = HashSet::new();
 
@@ -857,7 +1035,7 @@ pub fn prescan(elements: &[ProcessedElement], args: &Args, already: &HashSet<Key
         if claimed.contains(&v.key()) {
             continue;
         }
-        if let Some(p) = plan_venue(v, &stands, &fields, &others, &claimed, scale) {
+        if let Some(p) = plan_venue(v, &stands, &fields, &others, &claimed, &look) {
             plan.take(p, &mut claimed);
         }
     }
@@ -873,7 +1051,7 @@ pub fn prescan(elements: &[ProcessedElement], args: &Args, already: &HashSet<Key
         if claimed.contains(&s.key()) {
             continue;
         }
-        if let Some(p) = plan_venue(s, &stands, &fields, &others, &claimed, scale) {
+        if let Some(p) = plan_venue(s, &stands, &fields, &others, &claimed, &look) {
             plan.take(p, &mut claimed);
         }
     }
@@ -931,11 +1109,83 @@ pub fn prescan(elements: &[ProcessedElement], args: &Args, already: &HashSet<Key
     group_list.sort();
     for (field_idx, members) in group_list {
         let members: Vec<&Candidate> = members.iter().map(|&i| &stands[i]).collect();
-        if let Some(p) = plan_grandstands(&fields[field_idx], &members, &others, &claimed, scale) {
+        if let Some(p) = plan_grandstands(&fields[field_idx], &members, &others, &claimed, &look) {
             plan.take(p, &mut claimed);
         }
     }
+    if styled {
+        // A model stands for a ground being rebuilt: only the paving round it is ours.
+        let modelled = elements
+            .iter()
+            .any(|e| is_rebuilt_stand(e.tags()) && already.contains(&(e.kind(), e.id())));
+        take_lights(elements, &mut plan);
+        if modelled {
+            let whole = prescan(elements, args, &HashSet::new());
+            let grounds = whole.venues.into_iter().filter(|v| v.rebuilt);
+            plan.venues.extend(grounds.filter_map(|v| {
+                let (x, z) = (v.centre.0 as i32, v.centre.1 as i32);
+                let taken = elements.iter().any(|e| {
+                    is_rebuilt_stand(e.tags())
+                        && already.contains(&(e.kind(), e.id()))
+                        && quick_bbox(e).is_some_and(|b| b.contains(x, z))
+                });
+                taken.then_some(Venue { model: true, ..v })
+            }));
+        }
+        take_sites(elements, scale, &mut plan);
+    }
     plan
+}
+
+/// The building site round a ground in use is left out; the venue lays its own forecourt.
+fn take_sites(elements: &[ProcessedElement], scale: f64, plan: &mut StadiumPlan) {
+    for v in plan.venues.iter_mut().filter(|v| v.rebuilt) {
+        let middle = Grid::of(Bbox {
+            min_x: v.centre.0 as i32,
+            max_x: v.centre.0 as i32,
+            min_z: v.centre.1 as i32,
+            max_z: v.centre.1 as i32,
+        });
+        for e in elements {
+            if tag(e.tags(), "landuse") != Some("construction")
+                || !quick_bbox(e).is_some_and(|b| b.contains(v.centre.0 as i32, v.centre.1 as i32))
+            {
+                continue;
+            }
+            let mut inside = [false];
+            if let Some(shape) = shape_of(e) {
+                rasterize(&middle, &shape.filled(), &mut inside);
+            }
+            if inside[0] {
+                v.forecourt = (m(scale, FORECOURT_M) * UNIT as f64) as u16;
+                plan.suppressed.insert((e.kind(), e.id()));
+            }
+        }
+    }
+}
+
+/// Floodlights mapped at a venue stand for ours; those over its seats hang on the roof edge,
+/// so their masts are not drawn through the rows.
+fn take_lights(elements: &[ProcessedElement], plan: &mut StadiumPlan) {
+    for e in elements {
+        let ProcessedElement::Node(n) = e else {
+            continue;
+        };
+        let light = matches!(tag(&n.tags, "man_made"), Some("mast" | "tower"))
+            && tag(&n.tags, "tower:type") == Some("lighting");
+        if !light && tag(&n.tags, "highway") != Some("street_lamp") {
+            continue;
+        }
+        for v in &mut plan.venues {
+            let Some(i) = v.grid.idx(n.x, n.z) else {
+                continue;
+            };
+            v.lit |= light;
+            if v.stand[i] {
+                plan.suppressed.insert((e.kind(), e.id()));
+            }
+        }
+    }
 }
 
 fn candidate<'a>(e: &'a ProcessedElement, already: &HashSet<Key>) -> Option<Candidate<'a>> {
@@ -1005,6 +1255,50 @@ fn m(scale: f64, metres: f64) -> f64 {
     metres * scale
 }
 
+/// What every venue of the run shares.
+struct Look<'a> {
+    scale: f64,
+    styled: bool,
+    streets: &'a [&'a ProcessedWay],
+}
+
+impl Look<'_> {
+    /// Where the goals of a mapped football pitch stand, in the regional look.
+    fn football_frame(&self, field: &Candidate) -> Option<Frame> {
+        let pitch = tag(field.tags(), "leisure") == Some("pitch");
+        if !self.styled || !pitch || sport_of(field.tags()) != Some(Sport::Soccer) {
+            return None;
+        }
+        let frame = frame_of(field.shape.rings.iter().flatten().copied())?;
+        (frame.half_len >= m(self.scale, 25.0) && frame.half_wid >= m(self.scale, 15.0))
+            .then_some(frame)
+    }
+
+    /// Cells of the grid on a street, kerb to kerb.
+    fn street_mask(&self, grid: &Grid) -> Vec<bool> {
+        let mut mask = vec![false; grid.len()];
+        let half = m(self.scale, 4.0).round().max(2.0) as i32;
+        let area = grid.bbox().pad(half);
+        for way in self.streets {
+            for w in way.nodes.windows(2) {
+                for (x, _, z) in bresenham_line(w[0].x, 0, w[0].z, w[1].x, 0, w[1].z) {
+                    if !area.contains(x, z) {
+                        continue;
+                    }
+                    for dx in -half..=half {
+                        for dz in -half..=half {
+                            if let Some(i) = grid.idx(x + dx, z + dz) {
+                                mask[i] |= dx * dx + dz * dz <= half * half;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        mask
+    }
+}
+
 /// The venue an outline makes, and the elements it replaces.
 fn plan_venue(
     outline: &Candidate,
@@ -1012,8 +1306,9 @@ fn plan_venue(
     fields: &[Candidate],
     others: &[Candidate],
     claimed: &HashSet<Key>,
-    scale: f64,
+    look: &Look,
 ) -> Option<Planned> {
+    let scale = look.scale;
     let tags = outline.tags();
     let outline_building = tags.get("building").filter(|b| b.as_str() != "no");
     // Some venues map the stands as a building=yes ring. Require a real
@@ -1078,6 +1373,10 @@ fn plan_venue(
     if outline_is_stand && !has_field && !outline.shape.has_hole {
         return None;
     }
+    // A new ground without a pitch yet stays the building site it is.
+    if !has_field && inner_stands.iter().any(|s| is_rebuilt_stand(s.tags())) {
+        return None;
+    }
     if sport == Some(Sport::Indoor) && !has_field {
         return None;
     }
@@ -1096,7 +1395,12 @@ fn plan_venue(
         bbox = bbox.union(c.shape.bbox);
     }
     let mast_pad = 4;
-    let grid = Grid::of(bbox.pad(mast_pad));
+    let pad = if stand_elems.iter().any(|s| is_rebuilt_stand(s.tags())) {
+        m(scale, FORECOURT_M).ceil() as i32 + 1
+    } else {
+        mast_pad
+    };
+    let grid = Grid::of(bbox.pad(pad));
     if grid.len() > MAX_GRID_CELLS {
         return None;
     }
@@ -1110,6 +1414,30 @@ fn plan_venue(
     let mut stand = vec![false; grid.len()];
     for s in &stand_elems {
         rasterize(&grid, &s.shape, &mut stand);
+    }
+    // Parts mapped as the stands say where the seats are; the building round them holds more.
+    if look.styled {
+        let mut parts = vec![false; grid.len()];
+        for s in stand_elems
+            .iter()
+            .filter(|s| s.tags().contains_key("building:part"))
+        {
+            rasterize(&grid, &s.shape, &mut parts);
+        }
+        let count = |mask: &[bool]| {
+            (0..grid.len())
+                .filter(|&i| mask[i] && venue_mask[i] && !field[i])
+                .count()
+        };
+        if count(&parts) * 4 >= count(&stand).max(1) {
+            for s in stand_elems
+                .iter()
+                .filter(|s| tag(s.tags(), "building") == Some("grandstand"))
+            {
+                rasterize(&grid, &s.shape, &mut parts);
+            }
+            stand = parts;
+        }
     }
     let mapped_stands = stand.iter().any(|&s| s);
 
@@ -1141,6 +1469,16 @@ fn plan_venue(
     if roofed_over * 2 >= venue_cells && stand_elems.is_empty() {
         return None;
     }
+
+    let mut own = vec![false; grid.len()];
+    let street = if look.styled {
+        for o in others.iter().filter(|o| is_own_building(o.tags())) {
+            rasterize(&grid, &o.shape, &mut own);
+        }
+        look.street_mask(&grid)
+    } else {
+        Vec::new()
+    };
 
     let mut synth_field = None;
     if !field.iter().any(|&f| f) {
@@ -1179,6 +1517,9 @@ fn plan_venue(
     if !mapped_stands {
         // No stands mapped: seat the ring between field and outline, around buildings.
         let max_d = (m(scale, MAX_DEPTH_M) * UNIT as f64) as u32 + apron;
+        for i in (0..street.len()).filter(|&i| street[i]) {
+            keep_out[i] = true;
+        }
         for i in 0..grid.len() {
             let d = field_dist[i] as u32;
             stand[i] = venue_mask[i] && !field[i] && !keep_out[i] && d >= apron && d <= max_d;
@@ -1189,7 +1530,9 @@ fn plan_venue(
             (m(scale, MIN_DEPTH_M) * UNIT as f64) as u16,
         );
     } else {
-        close_gaps(&grid, &mut stand, &venue_mask, m(scale, 4.0));
+        // Slivers between the outlines; open corners stay open in the regional look.
+        let gap = if look.styled { 1.5 } else { 4.0 };
+        close_gaps(&grid, &mut stand, &venue_mask, m(scale, gap));
         let min_gap = UNIT as u16 * 2;
         for i in 0..grid.len() {
             if field[i] || field_dist[i] < min_gap {
@@ -1197,12 +1540,18 @@ fn plan_venue(
             }
         }
     }
+    for i in (0..grid.len()).filter(|&i| own[i]) {
+        stand[i] = false;
+    }
 
     let profile_input = ProfileInput {
         tags,
         stand_elems: &stand_elems,
         sport,
         scale,
+        styled: look.styled,
+        street,
+        goals: main_field(&inner_fields).and_then(|f| look.football_frame(f)),
     };
     let mut venue = build_venue(
         outline.key(),
@@ -1316,6 +1665,10 @@ fn plan_track_stand(
         stand_elems: &[s],
         sport: None,
         scale,
+        // As mapped: the regional look is not given to a circuit's stands.
+        styled: false,
+        street: Vec::new(),
+        goals: None,
     };
     let venue = build_venue(
         s.key(),
@@ -1344,8 +1697,9 @@ fn plan_grandstands(
     members: &[&Candidate],
     others: &[Candidate],
     claimed: &HashSet<Key>,
-    scale: f64,
+    look: &Look,
 ) -> Option<Planned> {
+    let scale = look.scale;
     let mut bbox = field_elem.shape.bbox;
     for s in members {
         bbox = bbox.union(s.shape.bbox);
@@ -1373,6 +1727,13 @@ fn plan_grandstands(
         stand_elems: &stand_elems,
         sport: sport_of(field_elem.tags()),
         scale,
+        styled: look.styled,
+        street: if look.styled {
+            look.street_mask(&grid)
+        } else {
+            Vec::new()
+        },
+        goals: look.football_frame(field_elem),
     };
     let venue = build_venue(
         members[0].key(),
@@ -1550,6 +1911,9 @@ struct ProfileInput<'a> {
     stand_elems: &'a [&'a Candidate<'a>],
     sport: Option<Sport>,
     scale: f64,
+    styled: bool,
+    street: Vec<bool>,
+    goals: Option<Frame>,
 }
 
 enum Facing<'a> {
@@ -1584,6 +1948,7 @@ fn bowl_opening(grid: &Grid, outline: &[bool], stand: &[bool], field: &[bool]) -
     open
 }
 
+#[allow(clippy::needless_range_loop)]
 #[allow(clippy::too_many_arguments)]
 fn build_venue(
     key: Key,
@@ -1598,6 +1963,8 @@ fn build_venue(
     input: &ProfileInput,
 ) -> Option<Venue> {
     let scale = input.scale;
+    // Our regional look keeps a wall mask of its own.
+    let mut wall = Vec::new();
     let (front, back, straight) = match facing {
         Facing::Bowl(outline) => {
             let opening = bowl_opening(&grid, outline, &stand, &field);
@@ -1614,7 +1981,13 @@ fn build_venue(
             (front, back, None)
         }
         Facing::Field(field_dist) => {
-            let (front_seed, _) = edges(&grid, &stand, &field, field_dist);
+            let (mut front_seed, _) = edges(&grid, &stand, &field, field_dist);
+            if input.styled {
+                // An outer notch is nearer the field too; only a cell that sees it is a front row.
+                for i in 0..grid.len() {
+                    front_seed[i] = front_seed[i] && sees_field(&grid, &stand, field_dist, i);
+                }
+            }
             let front = chamfer(&grid, |i| front_seed[i]);
             let max_front = (m(scale, MAX_DEPTH_M) * UNIT as f64) as u16;
             for i in 0..grid.len() {
@@ -1622,7 +1995,31 @@ fn build_venue(
                     stand[i] = false;
                 }
             }
-            let (_, back_seed) = edges(&grid, &stand, &field, field_dist);
+            let (_, mut back_seed) = edges(&grid, &stand, &field, field_dist);
+            if input.styled {
+                let low = (m(scale, 3.0) * UNIT as f64) as u16;
+                wall = (0..grid.len())
+                    .map(|i| {
+                        let (x, z) = grid.xz(i);
+                        stand[i]
+                            && !front_seed[i]
+                            && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
+                                let n = grid.idx(x + dx, z + dz);
+                                // The first rows turning round the pitch's corners look onto it too.
+                                n.is_none_or(|n| {
+                                    !stand[n]
+                                        && !(front[i] < low
+                                            && sees_field(&grid, &stand, field_dist, n))
+                                })
+                            })
+                    })
+                    .collect();
+                // Every outer edge away from the front is a back; the ends of a lone stand are not.
+                let deep = (m(scale, 6.0) * UNIT as f64) as u16;
+                for i in 0..grid.len() {
+                    back_seed[i] = wall[i] && (back_seed[i] || front[i] >= deep);
+                }
+            }
             let back = chamfer(&grid, |i| back_seed[i]);
             (front, back, None)
         }
@@ -1640,6 +2037,12 @@ fn build_venue(
             (front, back, Some(fr))
         }
     };
+    if input.styled && wall.is_empty() {
+        // Bowls and circuits: the back edge is the wall.
+        wall = (0..grid.len())
+            .map(|i| stand[i] && back[i] < UNIT as u16)
+            .collect();
+    }
     let stand_count = stand.iter().filter(|&&s| s).count();
     if stand_count < 24 && synth_field.is_none() {
         return None;
@@ -1658,6 +2061,16 @@ fn build_venue(
         |f| (f.cx, f.cz),
     );
 
+    let enclosing = {
+        let inner = if input.styled {
+            enclosed(&grid, &stand)
+        } else {
+            Vec::new()
+        };
+        let cells = field.iter().filter(|&&f| f).count();
+        let held = (0..inner.len()).filter(|&i| inner[i] && field[i]).count();
+        cells > 0 && held * 10 >= cells * 9
+    };
     let mut depths: Vec<u32> = (0..grid.len())
         .filter(|&i| stand[i])
         .map(|i| front[i] as u32 + back[i] as u32)
@@ -1666,6 +2079,30 @@ fn build_venue(
     let median_depth = depths
         .get(depths.len() / 2)
         .map_or(0.0, |&d| d as f64 / UNIT as f64);
+    // Storeys mapped on the stands ask for steeper rows where the ground is narrow.
+    let storeys = input
+        .stand_elems
+        .iter()
+        .filter(|s| input.styled && is_stand(s.tags()) && s.tags().contains_key("building:part"))
+        .filter_map(|s| metres(s.tags(), "building:levels"))
+        .fold(0.0, f64::max);
+    let median_depth = if enclosing && median_depth >= 1.0 {
+        let steeper = m(scale, storeys * 2.6) / (median_depth * RAKE as f64);
+        median_depth * steeper.clamp(1.0, 2.0)
+    } else {
+        median_depth
+    };
+    // A bowl's rows turn from the pitch's shape into the outline's and end at one height.
+    let stretch: Vec<f32> = if enclosing && median_depth >= 1.0 {
+        (0..grid.len())
+            .map(|i| {
+                let deep = ((front[i] as f32 + back[i] as f32) / UNIT).max(1.0);
+                (median_depth as f32 / deep).clamp(0.6, 2.0)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let tier_len = m(scale, TIER_M).max(6.0);
     let tiers = if median_depth < tier_len * 1.5 {
         1
@@ -1695,9 +2132,13 @@ fn build_venue(
         tiers,
         cap: cap.max(2),
     };
-    let seats_top = depths
-        .last()
-        .map_or(profile.lip, |&d| profile.at(d as f32 / UNIT).0);
+    let seats_top = if stretch.is_empty() {
+        depths
+            .last()
+            .map_or(profile.lip, |&d| profile.at(d as f32 / UNIT).0)
+    } else {
+        profile.at(median_depth as f32).0
+    };
 
     // Roof from mapped roof parts, covered=yes, a tall outline, or a big football stand.
     let mut roof_mask = vec![false; grid.len()];
@@ -1733,6 +2174,20 @@ fn build_venue(
         (mapped_cover * 1.2).min(0.95)
     } else if covered(input.tags) || input.stand_elems.iter().any(|s| covered(s.tags())) {
         0.75
+    } else if input.styled {
+        // Only over stands mapped as buildings; a ground without them is open.
+        let built = input.stand_elems.iter().any(|s| {
+            is_stand(s.tags())
+                && ["building", "building:part"]
+                    .iter()
+                    .any(|k| s.tags().contains_key(*k))
+        });
+        let high = seats_top >= blocks(7.0) || storeys >= 2.0;
+        if built && input.sport.is_none_or(Sport::usually_roofed) && high {
+            0.65
+        } else {
+            0.0
+        }
     } else if input.sport.is_none_or(Sport::usually_roofed) && seats_top >= blocks(14.0) {
         0.65
     } else {
@@ -1742,7 +2197,7 @@ fn build_venue(
     let roof_min_depth = depths
         .get(depths.len() * 3 / 4)
         .map_or(0.0, |&d| d as f32 / UNIT * 0.5)
-        .max(m(scale, 12.0) as f32);
+        .max(m(scale, if storeys >= 2.0 { 5.0 } else { 12.0 }) as f32);
     let front_radius = {
         let (cx, cz) = centre;
         let r: Vec<f64> = (0..grid.len())
@@ -1759,6 +2214,52 @@ fn build_venue(
         }
     };
 
+    let synth = synth_field.is_some();
+    let mut tier_colours: Vec<Block> = Vec::new();
+    if input.styled {
+        // Rings round the pitch are tiers; from the lowest up, each colour once.
+        let mut rings: Vec<(f64, Block)> = others
+            .iter()
+            .filter(|o| o.shape.has_hole && o.tags().contains_key("building:part"))
+            .filter(|o| o.shape.bbox.contains(centre.0 as i32, centre.1 as i32))
+            .filter_map(|o| {
+                let t = o.tags();
+                let colour = ["seat:colour", "roof:colour", "building:colour"]
+                    .iter()
+                    .find_map(|k| concrete_named(t.get(*k)?))?;
+                Some((metres(t, "height").unwrap_or(0.0), colour))
+            })
+            .collect();
+        rings.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, colour) in rings {
+            if !tier_colours.contains(&colour) {
+                tier_colours.push(colour);
+            }
+        }
+        if tier_colours.iter().all(|c| {
+            [
+                WHITE_CONCRETE,
+                LIGHT_GRAY_CONCRETE,
+                GRAY_CONCRETE,
+                BLACK_CONCRETE,
+            ]
+            .contains(c)
+        }) {
+            // Plain greys are the concrete, not the seats.
+            tier_colours.clear();
+        }
+    }
+    let level = if input.styled {
+        let strip = (m(scale, 8.0) * UNIT as f64) as u16;
+        let inner = enclosed(&grid, &stand);
+        let field_dist = chamfer(&grid, |i| field[i]);
+        (0..grid.len())
+            .map(|i| field[i] || (inner[i] && field_dist[i] <= strip))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     Some(Venue {
         name: tags.get("name").cloned(),
         grid,
@@ -1767,6 +2268,7 @@ fn build_venue(
         level_pitch: false,
         front,
         back,
+        stretch,
         centre,
         field_frame,
         straight,
@@ -1777,9 +2279,44 @@ fn build_venue(
         roof_min_depth,
         roof_clearance: blocks(ROOF_CLEARANCE_M).max(3),
         mast_above: blocks(MAST_ABOVE_M).max(8),
-        palette: palette_for(key.1, tags),
+        palette: if input.styled {
+            styled_palette(tags, &tier_colours, palette_for(key.1, tags))
+        } else {
+            palette_for(key.1, tags)
+        },
         front_radius: front_radius.max(1.0),
+        styled: input.styled,
+        wall,
+        street: input.street.clone(),
+        level,
+        rebuilt: input.stand_elems.iter().any(|s| is_rebuilt_stand(s.tags())),
+        forecourt: 0,
+        model: false,
+        lit: false,
+        goals: input.goals.or_else(|| {
+            (input.styled && synth && input.sport.is_none_or(|s| s == Sport::Soccer))
+                .then_some(field_frame)
+                .flatten()
+        }),
     })
+}
+
+/// Whether the shortest way from a stand cell down to the field crosses no other stand.
+fn sees_field(grid: &Grid, stand: &[bool], field_dist: &[u16], from: usize) -> bool {
+    let mut at = from;
+    while field_dist[at] > 0 {
+        let (x, z) = grid.xz(at);
+        let next = (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dz| (dx, dz)))
+            .filter_map(|(dx, dz)| grid.idx(x + dx, z + dz))
+            .filter(|&n| field_dist[n] < field_dist[at] && !stand[n])
+            .min_by_key(|&n| field_dist[n]);
+        match next {
+            Some(n) => at = n,
+            None => return false,
+        }
+    }
+    true
 }
 
 /// Front-row and back-wall cells, by whether a neighbour is nearer or further from the field.
@@ -1824,6 +2361,7 @@ fn covered_buildings(venue: &Venue, others: &[Candidate], claimed: &HashSet<Key>
                 && b.max_z >= area.min_z
                 && b.min_z <= area.max_z
         })
+        .filter(|o| !(venue.styled && is_own_building(o.tags())))
         .filter(|o| venue_share(venue, &o.shape) >= 0.3)
         .map(|o| o.key())
         .collect()
@@ -1869,6 +2407,12 @@ pub fn place_stadiums(editor: &mut WorldEditor, plan: &StadiumPlan, indices: &[u
 }
 
 fn place_venue(editor: &mut WorldEditor, v: &Venue) {
+    if v.model {
+        if v.forecourt > 0 {
+            forecourt(editor, v);
+        }
+        return;
+    }
     let g = &v.grid;
     let base = field_level(editor, v);
 
@@ -1886,13 +2430,19 @@ fn place_venue(editor: &mut WorldEditor, v: &Venue) {
     if let Some(sf) = &v.synth_field {
         paint_field(editor, sf);
     }
+    if v.styled {
+        level_field(editor, v, base);
+        if let Some(fr) = &v.goals {
+            goals(editor, fr, base);
+        }
+    }
 
     let (cx, cz) = v.centre;
     let p = &v.profile;
     let roof_y = v.roof_top.map(|t| base + t).unwrap_or_else(|| {
         let top = v
             .stand_cells()
-            .map(|i| p.at(v.front[i] as f32 / UNIT).0)
+            .map(|i| v.row(i, v.front[i] as f32 / UNIT).0)
             .max()
             .unwrap_or(p.lip);
         base + top + v.roof_clearance
@@ -1905,7 +2455,7 @@ fn place_venue(editor: &mut WorldEditor, v: &Venue) {
         let (x, z) = g.xz(i);
         let f = v.front[i] as f32 / UNIT;
         let b = v.back[i] as f32 / UNIT;
-        let (h, tier, walkway) = p.at(f);
+        let (h, tier, walkway) = v.row(i, f);
         let ground = editor.get_ground_level(x, z);
         let seat_y = base + h;
         let (dx, dz) = (x as f64 - cx, z as f64 - cz);
@@ -1916,6 +2466,7 @@ fn place_venue(editor: &mut WorldEditor, v: &Venue) {
             || turn.fract() < 1.0 / AISLE_SPACING,
             |u| (u + AISLE_SPACING / 2.0).rem_euclid(AISLE_SPACING) < 1.0,
         );
+        let section = turn as i64;
         let roof_from = (1.0 - v.roof_cover) * (f + b);
         let roofed = v.roof_cover > 0.0 && f >= roof_from && f + b >= v.roof_min_depth;
 
@@ -1923,23 +2474,25 @@ fn place_venue(editor: &mut WorldEditor, v: &Venue) {
             editor.set_block_absolute(block, x, y, z, None, Some(&[]));
         };
         // Rows on a hillside are cut into it, as bowls built into slopes are.
-        for y in seat_y + 1..=ground + 2 {
+        let over = if v.rebuilt { 12 } else { 2 };
+        for y in seat_y + 1..=ground + over {
             put(y, AIR);
         }
-        if b < 1.0 {
+        let walled = if v.styled { v.wall[i] } else { b < 1.0 };
+        if walled {
             // Back wall up to the roof, a parapet, or the hillside it holds back.
             let top = if roofed { roof_y } else { seat_y + 1 }.max(ground);
             let along = along.unwrap_or_else(|| angle * dx.hypot(dz)).round() as i64;
             for y in ground.min(seat_y) + 1..=top {
-                if y == seat_y {
+                if y == seat_y && !v.styled {
                     continue;
                 }
                 put(y, facade_block(v, along, y - ground.min(seat_y)));
             }
         } else {
             // The face of an upper tier over the walkway below is a band of boxes.
-            let boxes = !walkway && tier > 0 && p.at((f - 1.0).max(0.0)).2;
-            let walk_top = base + p.at((f - 1.0).max(0.0)).0;
+            let boxes = !walkway && tier > 0 && v.row(i, (f - 1.0).max(0.0)).2;
+            let walk_top = base + v.row(i, (f - 1.0).max(0.0)).0;
             let fill = if f < 1.0 {
                 v.palette.accent
             } else {
@@ -1958,14 +2511,15 @@ fn place_venue(editor: &mut WorldEditor, v: &Venue) {
                 put(y, block);
             }
         }
-        put(
-            seat_y,
-            if walkway || aisle {
-                LIGHT_GRAY_CONCRETE
-            } else {
-                v.palette.seat
-            },
-        );
+        if v.styled && walled {
+            // The wall is drawn over its whole height.
+        } else if walkway || aisle {
+            put(seat_y, LIGHT_GRAY_CONCRETE);
+        } else if v.styled {
+            put(seat_y, seat_block(v, tier, section));
+        } else {
+            put(seat_y, v.palette.seat);
+        }
 
         if roofed {
             let block = if f < roof_from + 1.5 {
@@ -1979,10 +2533,28 @@ fn place_venue(editor: &mut WorldEditor, v: &Venue) {
             if f < roof_from + 1.5 && coord_hash(x, z).is_multiple_of(5) {
                 put(roof_y - 1, SEA_LANTERN);
             }
+            // Posts behind the last rows, under every other aisle.
+            if v.styled && aisle && section % 2 == 0 && (3.0..4.0).contains(&b) {
+                for y in seat_y + 1..roof_y {
+                    put(y, LIGHT_GRAY_CONCRETE);
+                }
+            }
+        }
+        // The street goes on under the seats.
+        if v.street.get(i) == Some(&true) {
+            for y in ground + 1..=(ground + 5).min(roof_y - 1) {
+                put(y, AIR);
+            }
         }
     }
+    if v.styled {
+        gates(editor, v, base);
+    }
+    if v.forecourt > 0 {
+        forecourt(editor, v);
+    }
 
-    if v.roof_cover < 0.3 {
+    if v.roof_cover < 0.3 && !v.lit {
         place_masts(editor, v, base);
     }
     let blocks = v.stand_cells().count();
@@ -1994,9 +2566,214 @@ fn place_venue(editor: &mut WorldEditor, v: &Venue) {
     );
 }
 
+/// A seat of the first colour, or of the second by the way they are laid.
+fn seat_block(v: &Venue, tier: u8, section: i64) -> Block {
+    let second = match v.palette.layout {
+        Layout::Plain => false,
+        Layout::Sections => (section + tier as i64) % 4 == 0,
+        Layout::Tiers => tier % 2 == 1,
+    };
+    if second {
+        v.palette.accent
+    } else {
+        v.palette.seat
+    }
+}
+
+/// Brings every column of the pitch to the height of its middle, with the lines and goals on it.
+fn level_field(editor: &mut WorldEditor, v: &Venue, base: i32) {
+    const ABOVE: i32 = 6;
+    for i in (0..v.grid.len()).filter(|&i| v.level[i]) {
+        let (x, z) = v.grid.xz(i);
+        let ground = editor.get_ground_level(x, z);
+        // A bank mapped into the pitch is not a slip of the height data.
+        if (ground - base).abs() > ABOVE {
+            continue;
+        }
+        let column: Vec<Block> = (0..=ABOVE)
+            .map(|d| {
+                let b = editor.get_block_absolute(x, ground + d, z).unwrap_or(AIR);
+                let gone = crate::ground_decoration::LOOSE_PLANTS.contains(&b)
+                    || (v.goals.is_some() && b == IRON_BARS)
+                    || v.rebuilt;
+                if d > 0 && gone {
+                    AIR
+                } else {
+                    b
+                }
+            })
+            .collect();
+        for y in ground..base {
+            editor.set_block_absolute(DIRT, x, y, z, None, Some(&[]));
+        }
+        for y in base + 1..=ground.max(base) + ABOVE {
+            let block = column.get((y - base) as usize).copied().unwrap_or(AIR);
+            editor.set_block_absolute(block, x, y, z, None, Some(&[]));
+        }
+        let surface = if v.rebuilt && !v.field[i] {
+            GRASS_BLOCK
+        } else {
+            column[0]
+        };
+        editor.set_block_absolute(surface, x, base, z, None, Some(&[]));
+    }
+}
+
+/// Paving with a few trees round the wall, on open ground only.
+fn forecourt(editor: &mut WorldEditor, v: &Venue) {
+    let g = &v.grid;
+    let away = chamfer(g, |i| v.wall[i]);
+    let inner = enclosed(g, &v.stand);
+    for i in (0..g.len()).filter(|&i| !v.stand[i] && !inner[i] && away[i] <= v.forecourt) {
+        let (x, z) = g.xz(i);
+        let y = editor.get_ground_level(x, z);
+        let open = matches!(
+            editor.get_block_absolute(x, y, z),
+            Some(GRASS_BLOCK | COARSE_DIRT | DIRT)
+        );
+        let covered = |b: Block| b != AIR && !crate::ground_decoration::LOOSE_PLANTS.contains(&b);
+        // Under a model's rim the ground stays the model's.
+        if !open || (1..=24).any(|d| editor.get_block_absolute(x, y + d, z).is_some_and(covered)) {
+            continue;
+        }
+        let loose = Some(crate::ground_decoration::LOOSE_PLANTS);
+        editor.set_block(AIR, x, 1, z, loose, None);
+        if away[i] * 2 > v.forecourt && coord_hash(x, z).is_multiple_of(160) {
+            Tree::create(editor, (x, 1, z), None, None);
+        } else {
+            editor.set_block_absolute(SMOOTH_STONE, x, y, z, None, Some(&[]));
+        }
+    }
+}
+
+/// Two football goals of white bars with a net behind, on the goal lines.
+fn goals(editor: &mut WorldEditor, fr: &Frame, base: i32) {
+    const HALF: i32 = 3;
+    let (vx, vz) = (-fr.uz, fr.ux);
+    for end in [-1.0, 1.0] {
+        // The net first, so that the bars stay whole where both round to one block.
+        for depth in [2, 1, 0] {
+            let u = end * (fr.half_len - 0.5 + depth as f64);
+            for k in -HALF * 2..=HALF * 2 {
+                let side = k as f64 / 2.0;
+                let x = (fr.cx + u * fr.ux + side * vx).round() as i32;
+                let z = (fr.cz + u * fr.uz + side * vz).round() as i32;
+                let post = k.abs() == HALF * 2;
+                for y in 1..=3 {
+                    let block = match depth {
+                        0 if post || y == 3 => WHITE_CONCRETE,
+                        2 if y < 3 => WHITE_STAINED_GLASS,
+                        1 if post && y < 3 => WHITE_STAINED_GLASS,
+                        1 if y == 3 => WHITE_STAINED_GLASS,
+                        _ => continue,
+                    };
+                    editor.set_block_absolute(block, x, base + y, z, None, Some(&[]));
+                }
+            }
+        }
+    }
+}
+
+/// Ways in from the street to the pitch: one through the middle of each side, the widest
+/// through the long side for the players.
+fn gates(editor: &mut WorldEditor, v: &Venue, base: i32) {
+    let Some(fr) = v.field_frame else {
+        return;
+    };
+    let g = &v.grid;
+    let (vx, vz) = (-fr.uz, fr.ux);
+    let sides = [
+        (vx, vz, fr.half_wid, 2),
+        (-vx, -vz, fr.half_wid, 1),
+        (fr.ux, fr.uz, fr.half_len, 1),
+        (-fr.ux, -fr.uz, fr.half_len, 1),
+    ];
+    for (dx, dz, from, half) in sides {
+        let cell = |t: f64, side: f64| {
+            let (x, z) = (fr.cx + dx * t - dz * side, fr.cz + dz * t + dx * side);
+            (x.round() as i32, z.round() as i32)
+        };
+        let mut t = from;
+        let (mut first, mut last) = (None, None);
+        // Out to the edge of the grid, which holds every stand.
+        while let Some(i) = {
+            let (x, z) = cell(t, 0.0);
+            g.idx(x, z)
+        } {
+            if v.stand[i] {
+                first.get_or_insert(t);
+                last = Some(t);
+            }
+            t += 1.0;
+        }
+        let (Some(first), Some(last)) = (first, last) else {
+            continue;
+        };
+        let len = last - first;
+        if first - from > 30.0 || len < 4.0 {
+            continue;
+        }
+        let (ox, oz) = cell(last + 2.0, 0.0);
+        let out = editor.get_ground_level(ox, oz);
+        // Steps of one block, never steeper than one in two.
+        if (out - base).abs() as f64 * 2.0 > len {
+            continue;
+        }
+        let mut done: HashSet<(i32, i32)> = HashSet::new();
+        for k in 0..=(len * 2.0).ceil() as i32 {
+            let t = first + (k as f64 / 2.0).min(len);
+            let floor = base + ((out - base) as f64 * (t - first) / len).round() as i32;
+            for q in -(half * 2 + 2)..=half * 2 + 2 {
+                let side = q as f64 / 2.0;
+                let (x, z) = cell(t, side);
+                let Some(i) = g.idx(x, z).filter(|&i| v.stand[i]) else {
+                    continue;
+                };
+                if !done.insert((x, z)) {
+                    continue;
+                }
+                let seat_y = base + v.row(i, v.front[i] as f32 / UNIT).0;
+                let mut put = |y: i32, block: Block| {
+                    editor.set_block_absolute(block, x, y, z, None, Some(&[]));
+                };
+                if side.abs() <= half as f64 + 0.3 {
+                    put(floor, SMOOTH_STONE);
+                    for y in floor + 1..=floor + 3 {
+                        put(y, AIR);
+                    }
+                    // Where the passage just fits under a row, that row is its ceiling.
+                    if seat_y > floor + 4 || v.wall[i] {
+                        let lamp = side.abs() < 0.3 && (t - first).rem_euclid(7.0) < 1.0;
+                        put(floor + 4, if lamp { SEA_LANTERN } else { v.palette.rib });
+                    }
+                } else if v.wall[i] {
+                    // The frame of the gate, in the seats' colour.
+                    for y in floor + 1..=floor + 5 {
+                        put(y, v.palette.seat);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn facade_block(v: &Venue, along: i64, rel: i32) -> Block {
+    // Lit glass doors every few bays.
+    if v.styled && (2..5).contains(&along.rem_euclid(24)) && (1..=4).contains(&rel) {
+        return if rel == 4 {
+            SEA_LANTERN
+        } else {
+            LIGHT_GRAY_STAINED_GLASS
+        };
+    }
     if along.rem_euclid(6) == 0 {
         v.palette.rib
+    } else if v.styled {
+        // Storeys of five: a gallery behind glass over a solid parapet.
+        match rel.rem_euclid(5) {
+            4 | 0 if rel > 3 => GRAY_STAINED_GLASS,
+            _ => v.palette.wall,
+        }
     } else if rel > 2 && rel % 6 == 0 {
         GRAY_STAINED_GLASS
     } else {
@@ -2046,10 +2823,9 @@ fn place_masts(editor: &mut WorldEditor, v: &Venue, base: i32) {
     };
     let g = &v.grid;
     let (vx, vz) = (-fr.uz, fr.ux);
-    let p = &v.profile;
     let top_seat = v
         .stand_cells()
-        .map(|i| p.at(v.front[i] as f32 / UNIT).0)
+        .map(|i| v.row(i, v.front[i] as f32 / UNIT).0)
         .max()
         .unwrap_or(0);
     let mast_top = base + top_seat + v.mast_above;
@@ -2751,6 +3527,350 @@ mod tests {
     fn grandstand_with_nothing_to_watch_stays_a_building() {
         let els = [way(2, &rect(0, 0, 100, 14), &[("building", "grandstand")])];
         assert_eq!(plan(&els).placement_count(), 0);
+    }
+
+    fn test_editor(xzbbox: &crate::coordinate_system::cartesian::XZBBox) -> WorldEditor<'_> {
+        let llbbox =
+            crate::coordinate_system::geographic::LLBBox::new(54.6, 9.9, 54.61, 9.91).unwrap();
+        WorldEditor::new("/dev/null/unused".into(), xzbbox, llbbox)
+    }
+
+    fn styled(elements: &[ProcessedElement]) -> StadiumPlan {
+        let mut a = args();
+        a.regional_style = crate::regional_style::RegionalStyle::On;
+        prescan(elements, &a, &HashSet::new())
+    }
+
+    fn ring_of(
+        id: u64,
+        outer: &[(i32, i32)],
+        inner: &[(i32, i32)],
+        tags: &[(&str, &str)],
+    ) -> ProcessedElement {
+        let member = |id: u64, pts: &[(i32, i32)], role| {
+            let ProcessedElement::Way(w) = way(id, pts, &[]) else {
+                unreachable!()
+            };
+            crate::osm_parser::ProcessedMember {
+                role,
+                way: std::sync::Arc::new(w),
+            }
+        };
+        ProcessedElement::Relation(crate::osm_parser::ProcessedRelation {
+            id,
+            tags: tags
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            members: vec![
+                member(id * 10, outer, ProcessedMemberRole::Outer),
+                member(id * 10 + 1, inner, ProcessedMemberRole::Inner),
+            ],
+        })
+    }
+
+    /// A complex mapped as one building, with the true bowl and an office tower as its parts.
+    fn complex() -> Vec<ProcessedElement> {
+        let hole = rect(60, 60, 170, 134);
+        vec![
+            ring_of(
+                1,
+                &rect(0, 0, 260, 194),
+                &hole,
+                &[("building", "stadium"), ("building:levels", "24")],
+            ),
+            ring_of(
+                2,
+                &rect(30, 30, 200, 164),
+                &hole,
+                &[("building:part", "stadium"), ("building:levels", "6")],
+            ),
+            way(
+                3,
+                &rect(172, 5, 202, 28),
+                &[("building:part", "office"), ("building:levels", "20")],
+            ),
+            way(
+                4,
+                &rect(63, 63, 167, 131),
+                &[("leisure", "pitch"), ("sport", "soccer")],
+            ),
+            way(5, &rect(0, 0, 260, 194), &[("leisure", "stadium")]),
+        ]
+    }
+
+    #[test]
+    fn styled_stands_follow_their_part_and_leave_the_tower_standing() {
+        let els = complex();
+        let p = styled(&els);
+        assert_eq!(p.placement_count(), 1);
+        let v = &p.venues[0];
+        let at = |x: i32, z: i32| v.stand[v.grid.idx(x, z).unwrap()];
+        assert!(at(40, 100), "the part is the stand");
+        assert!(!at(15, 100), "the building round it is not");
+        assert!(!at(190, 20));
+        assert!(!p.suppressed().contains(&("way", 3)), "the tower stays");
+        assert!(
+            plan(&els).suppressed().contains(&("way", 3)),
+            "plain look as before"
+        );
+    }
+
+    #[test]
+    fn styled_outer_rows_end_in_a_wall_of_one_height() {
+        // An outline with a notch, whose inner corner is nearer the pitch than its neighbours.
+        let outer = [
+            (0, 0),
+            (200, 0),
+            (200, 60),
+            (180, 60),
+            (180, 110),
+            (200, 110),
+            (200, 160),
+            (0, 160),
+        ];
+        let els = [
+            ring_of(
+                1,
+                &outer,
+                &rect(46, 42, 154, 118),
+                &[("building", "stadium")],
+            ),
+            way(
+                2,
+                &rect(48, 46, 152, 114),
+                &[("leisure", "pitch"), ("sport", "soccer")],
+            ),
+        ];
+        let p = styled(&els);
+        let v = &p.venues[0];
+        let g = &v.grid;
+        let (mut low, mut high) = (i32::MAX, 0);
+        for i in v.stand_cells() {
+            let (x, z) = g.xz(i);
+            let open = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|&(dx, dz)| g.idx(x + dx, z + dz).is_none_or(|n| !v.stand[n]));
+            let inner = (44..=156).contains(&x) && (40..=120).contains(&z);
+            assert_eq!(v.wall[i], open && !inner, "wall at {x},{z}");
+            if v.wall[i] {
+                let h = v.row(i, v.front[i] as f32 / UNIT).0;
+                low = low.min(h);
+                high = high.max(h);
+            }
+        }
+        assert!(high - low <= 7, "rim from {low} to {high}");
+        assert!(plan(&els).venues[0].wall.is_empty());
+    }
+
+    #[test]
+    fn styled_roof_needs_a_mapped_stand() {
+        let pitch = || {
+            way(
+                2,
+                &rect(58, 56, 162, 124),
+                &[("leisure", "pitch"), ("sport", "soccer")],
+            )
+        };
+        let bare = [
+            way(1, &rect(0, 0, 220, 180), &[("leisure", "stadium")]),
+            pitch(),
+        ];
+        assert_eq!(styled(&bare).venues[0].roof_cover, 0.0);
+        assert!(plan(&bare).venues[0].roof_cover > 0.0);
+        let built = [
+            ring_of(
+                1,
+                &rect(0, 0, 220, 180),
+                &rect(54, 52, 166, 128),
+                &[("building", "stadium")],
+            ),
+            pitch(),
+        ];
+        assert!(styled(&built).venues[0].roof_cover > 0.0);
+        // A narrow stand of four storeys inside a larger building: steep rows under a roof.
+        let hole = rect(54, 52, 166, 128);
+        let narrow = |levels| {
+            let els = [
+                ring_of(
+                    1,
+                    &rect(20, 20, 200, 160),
+                    &hole,
+                    &[("building", "stadium")],
+                ),
+                ring_of(
+                    3,
+                    &rect(42, 40, 178, 140),
+                    &hole,
+                    &[("building:part", "grandstand"), ("building:levels", levels)],
+                ),
+                pitch(),
+            ];
+            let v = styled(&els).venues.remove(0);
+            let top = v
+                .stand_cells()
+                .map(|i| v.row(i, v.front[i] as f32 / UNIT).0)
+                .max();
+            (v.roof_cover, top)
+        };
+        let (high, low) = (narrow("4"), narrow("1"));
+        assert!(high.0 > 0.0);
+        assert!(high.1 > low.1);
+    }
+
+    #[test]
+    fn styled_seat_colours_come_from_the_map_first() {
+        let seats = |els: &[ProcessedElement]| {
+            let p = styled(els).venues[0].palette;
+            (p.seat, p.accent)
+        };
+        let pitch = way(
+            2,
+            &rect(58, 56, 162, 124),
+            &[("leisure", "pitch"), ("sport", "soccer")],
+        );
+        let tagged = [
+            way(
+                1,
+                &rect(0, 0, 220, 180),
+                &[("leisure", "stadium"), ("seat:colour", "green;yellow")],
+            ),
+            pitch.clone(),
+        ];
+        assert_eq!(seats(&tagged), (LIME_CONCRETE, YELLOW_CONCRETE));
+        let untagged = [
+            way(9, &rect(0, 0, 220, 180), &[("leisure", "stadium")]),
+            pitch.clone(),
+        ];
+        assert_eq!(seats(&untagged).0, LIGHT_BLUE_CONCRETE);
+        let tier = |id, d: i32, height, colour| {
+            ring_of(
+                id,
+                &rect(58 - d - 14, 56 - d - 14, 162 + d + 14, 124 + d + 14),
+                &rect(58 - d, 56 - d, 162 + d, 124 + d),
+                &[
+                    ("building:part", "yes"),
+                    ("height", height),
+                    ("roof:colour", colour),
+                ],
+            )
+        };
+        let tiers = [
+            way(1, &rect(0, 0, 220, 180), &[("leisure", "stadium")]),
+            pitch,
+            tier(3, 24, "20", "#0979E0"),
+            tier(4, 8, "8", "#C43D60"),
+        ];
+        assert_eq!(seats(&tiers), (RED_CONCRETE, LIGHT_BLUE_CONCRETE));
+    }
+
+    #[test]
+    fn styled_ground_being_rebuilt_is_a_bowl_once_it_has_its_pitch() {
+        let site = || {
+            ring_of(
+                3,
+                &rect(10, 10, 210, 170),
+                &rect(54, 52, 166, 128),
+                &[("building", "construction"), ("construction", "stadium")],
+            )
+        };
+        let outline = || way(1, &rect(0, 0, 220, 180), &[("leisure", "stadium")]);
+        let pitch = way(
+            2,
+            &rect(58, 56, 162, 124),
+            &[("leisure", "pitch"), ("sport", "soccer")],
+        );
+        let ground = way(4, &rect(-60, -60, 280, 240), &[("landuse", "construction")]);
+        let elsewhere = way(5, &rect(300, 0, 400, 90), &[("landuse", "construction")]);
+        let els = [outline(), pitch, site(), ground, elsewhere];
+        // A model that replaces the stands and the outline gets the same ground.
+        let mut a = args();
+        a.regional_style = crate::regional_style::RegionalStyle::On;
+        let m = prescan(&els, &a, &HashSet::from([("relation", 3), ("way", 1)]));
+        assert_eq!(m.placement_count(), 1);
+        assert!(m.venues[0].model && m.venues[0].forecourt > 0);
+        assert_eq!(m.suppressed(), &HashSet::from([("way", 4)]));
+        let p = styled(&els);
+        assert_eq!(p.placement_count(), 1);
+        assert!(p.venues[0].forecourt > 0 && !p.venues[0].model);
+        assert!(p.suppressed().contains(&("way", 4)));
+        assert!(!p.suppressed().contains(&("way", 5)));
+        assert!(p.suppressed().contains(&("relation", 3)));
+        assert_eq!(p.venues[0].roof_cover, 0.0);
+        assert_eq!(styled(&[outline(), site()]).placement_count(), 0);
+    }
+
+    #[test]
+    fn styled_seats_keep_off_a_street_through_the_ground() {
+        let street = way(3, &[(20, -40), (20, 240)], &[("highway", "residential")]);
+        let els = [
+            way(1, &rect(0, 0, 220, 180), &[("leisure", "stadium")]),
+            way(
+                2,
+                &rect(58, 56, 162, 124),
+                &[("leisure", "pitch"), ("sport", "soccer")],
+            ),
+            street,
+        ];
+        let p = styled(&els);
+        let v = &p.venues[0];
+        assert!(!v.stand[v.grid.idx(20, 90).unwrap()]);
+        assert!(v.stand[v.grid.idx(40, 90).unwrap()]);
+    }
+
+    #[test]
+    fn styled_ground_is_level_with_goals_and_ways_in() {
+        let xzbbox =
+            crate::coordinate_system::cartesian::XZBBox::rect_from_xz_lengths(260.0, 220.0)
+                .unwrap();
+        let mut editor = test_editor(&xzbbox);
+        // One corner of the ground is a block higher than the rest.
+        let heights: Vec<Vec<f32>> = (0..=220)
+            .map(|z| {
+                (0..=260)
+                    .map(|x| if x > 140 && z > 100 { 5.0 } else { 4.0 })
+                    .collect()
+            })
+            .collect();
+        editor.set_ground(std::sync::Arc::new(
+            crate::ground::Ground::new_elevation_test(heights, 261, 221),
+        ));
+        let els = [
+            ring_of(
+                1,
+                &rect(10, 10, 230, 190),
+                &rect(64, 62, 176, 138),
+                &[("building", "stadium")],
+            ),
+            way(
+                2,
+                &rect(68, 66, 172, 134),
+                &[("leisure", "pitch"), ("sport", "soccer")],
+            ),
+        ];
+        let p = styled(&els);
+        place_venue(&mut editor, &p.venues[0]);
+        let base = editor.get_ground_level(100, 90);
+        for (x, z) in [(80, 80), (150, 110), (170, 130)] {
+            assert_eq!(
+                editor.get_block_absolute(x, base + 1, z).unwrap_or(AIR),
+                AIR,
+                "the pitch is level at {x},{z}"
+            );
+        }
+        let white = |x: i32, y: i32, z: i32| {
+            editor.get_block_absolute(x, base + y, z) == Some(WHITE_CONCRETE)
+        };
+        assert!((66..76).any(|x| white(x, 3, 100)), "bar of the west goal");
+        assert!((164..175).any(|x| white(x, 3, 100)), "bar of the east goal");
+        // Two blocks of headroom from the outer wall to the pitch, through every side.
+        let open = |x: i32, z: i32| {
+            (1..=6).any(|d| {
+                (d..d + 2).all(|y| editor.get_block_absolute(x, base + y, z).unwrap_or(AIR) == AIR)
+            })
+        };
+        assert!((10..64).all(|x| open(x, 100)), "way in from the west");
+        assert!((139..=190).all(|z| open(120, z)), "way in from the south");
     }
 
     #[test]

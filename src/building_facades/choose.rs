@@ -232,14 +232,17 @@ pub fn choose(
     anchor: (i32, i32),
 ) -> Option<Choice> {
     let list = shortlist(set, category, wall_h_m);
-    let entry = *list.get(slot(anchor, list.len()))?;
+    // The seed turns the whole lattice, so neighbours stay different.
+    let turn = (crate::deterministic_rng::seeded_v2(0) % list.len().max(1) as u64) as usize;
+    let entry = *list.get((slot(anchor, list.len()) + turn) % list.len().max(1))?;
     // The id decides only where along the texture the tiling starts. A phase
     // cannot make two neighbours share a picture, so this is the one place the
     // building's own id can vary the result without costing the lattice its
     // guarantee.
     let width = set.entries()[entry].metres_wide;
     let steps = 16u64;
-    let phase_m = (hash64(way_id) % steps) as f64 / steps as f64 * width;
+    let phase_m =
+        (hash64(crate::deterministic_rng::seeded_v2(way_id)) % steps) as f64 / steps as f64 * width;
     Some(Choice { entry, phase_m })
 }
 

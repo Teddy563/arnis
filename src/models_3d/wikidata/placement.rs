@@ -20,7 +20,8 @@ const COLOR_PALETTE_K: usize = 5;
 
 /// Final-extent caps in meters: tall structures pass; horizontally-massive ones don't.
 const MAX_XZ_EXTENT_M: f32 = 225.0;
-const MAX_Y_EXTENT_M: f32 = 600.0;
+/// Supertall towers (Shanghai Tower 632 m, Burj Khalifa 828 m) fit; the tall world has room.
+const MAX_Y_EXTENT_M: f32 = 1000.0;
 const MIN_EXTENT_M: f32 = 2.0;
 
 #[derive(Clone, Debug)]
@@ -889,13 +890,13 @@ pub(crate) mod tests {
             let found = prescan_with(&elements, &HashSet::new(), 0.0, 1.0, |_| serve());
             (found.placement_count(), found.suppressed_ids.len())
         };
-        assert_eq!(prescan("Q35525", &|| Ok(tetrahedron())), (1, 4));
+        assert_eq!(prescan("Q866535", &|| Ok(tetrahedron())), (1, 4));
         let failed = || Err(FetchError::Failed("reset".into()));
-        assert_eq!(prescan("Q35525", &failed), (0, 0));
+        assert_eq!(prescan("Q866535", &failed), (0, 0));
         let absent = || Err(FetchError::Absent("404".into()));
-        assert_eq!(prescan("Q35525", &absent), (0, 0));
-        assert_eq!(prescan("Q35525", &|| Ok(Vec::new())), (0, 0), "no model");
-        // Listed at 632 m, over the height cap.
+        assert_eq!(prescan("Q866535", &absent), (0, 0));
+        assert_eq!(prescan("Q866535", &|| Ok(Vec::new())), (0, 0), "no model");
+        // Listed at 632 m, its fit is over the cap.
         assert_eq!(prescan("Q18547", &|| Ok(tetrahedron())), (0, 0));
     }
 
@@ -1059,7 +1060,7 @@ pub(crate) mod tests {
         let prescan = PrescanResult {
             suppressed_ids: HashSet::new(),
             placements: vec![Placement {
-                qid: "Q35525".into(),
+                qid: "Q866535".into(),
                 anchor_x: 15,
                 anchor_z: 13,
                 footprint: Bbox {
@@ -1098,6 +1099,24 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn supertall_passes_and_a_model_over_the_cap_is_refused() {
+        // Two thin triangles spanning a 10 x 100 x 10 box, z up.
+        let tris: [[[f32; 3]; 3]; 2] = [
+            [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 100.0]],
+            [[0.0, 0.0, 0.0], [0.0, 10.0, 100.0], [10.0, 10.0, 100.0]],
+        ];
+        let mut stl = vec![0u8; 80];
+        stl.extend_from_slice(&2u32.to_le_bytes());
+        for t in tris {
+            stl.extend_from_slice(&[0u8; 12]);
+            stl.extend(t.iter().flatten().flat_map(|c| c.to_le_bytes()));
+            stl.extend_from_slice(&[0u8; 2]);
+        }
+        assert!(convert(&stl, &placement(Some(828.0), None), 1.0).is_ok());
+        assert!(convert(&stl, &placement(Some(1200.0), None), 1.0).is_err());
     }
 
     #[test]
@@ -1212,7 +1231,7 @@ pub(crate) mod tests {
     fn a_turned_landmark_keeps_its_neighbours_and_the_road_under_it() {
         use crate::models_3d::footprint::tests::{around_turned, ring, TURNED};
         let mut elements = around_turned();
-        let tags = [("wikidata", "Q35525"), ("building", "yes")];
+        let tags = [("wikidata", "Q866535"), ("building", "yes")];
         elements.push(ring(1, &TURNED, &tags));
         let road = [(45, 45), (55, 45), (55, 55)];
         elements.push(ring(9, &road, &[("highway", "service")]));

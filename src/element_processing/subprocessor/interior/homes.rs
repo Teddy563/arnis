@@ -8,11 +8,13 @@ use super::canvas::{
     bed, facing, facing_block, hanging_lantern, mix, pick, seat, top_slab, Canvas, Cell, Frame,
     Wood, DIRS,
 };
-use super::{book_shelf, chest, table_set, FloorCtx};
+use super::regional_looks::Lamp;
+use super::{book_shelf, chest, regional_looks, regional_rooms, table_set, FloorCtx};
 use crate::block_definitions::*;
 use crate::element_processing::buildings::cached_prop_block;
 use crate::element_processing::subprocessor::buildings_loot::LootTheme;
-use std::collections::{HashMap, HashSet, VecDeque};
+use fnv::{FnvHashMap, FnvHashSet};
+use std::collections::VecDeque;
 
 /// Least floor a home needs.
 const MIN_HOME_CELLS: usize = 20;
@@ -25,23 +27,28 @@ pub(super) const FLATS_MIN_CELLS: usize = 170;
 const FLAT_LEN: i32 = 11;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Room {
+pub(super) enum Room {
     Kitchen,
     Dining,
     Bedroom,
     Child,
     Bath,
     Study,
+    /// In the plans of a region, where the hall by the door is no living room.
+    Living,
+    /// In drawn plans: what is too dark or too small to live in.
+    Store,
 }
 
 impl Room {
     /// Width across the strip the room likes, and the least it makes do with.
     fn widths(self) -> (i32, i32) {
         match self {
-            Room::Bedroom => (5, 3),
+            Room::Bedroom | Room::Living => (5, 3),
             Room::Kitchen => (5, 3),
             Room::Child | Room::Dining | Room::Study => (4, 3),
             Room::Bath => (3, 2),
+            Room::Store => (2, 1),
         }
     }
 }
@@ -59,17 +66,20 @@ pub(super) enum Storey {
 
 /// The look one dwelling keeps through its rooms.
 #[derive(Clone, Copy)]
-struct Style {
-    wood: Wood,
+pub(super) struct Style {
+    pub wood: Wood,
     /// Stairs the sofa is made of, and the trapdoors at its ends.
     sofa: Block,
     arm: Block,
-    rug: Block,
+    pub rug: Block,
+    /// Clear rows from which furniture two high stands.
+    tall: i32,
     runner: Block,
     /// Carpets of the bedrooms, one per room in turn.
     carpets: [Block; 3],
     counter: Block,
     bed: Block,
+    look: Option<&'static regional_looks::Look>,
     seed: u64,
 }
 
@@ -101,7 +111,9 @@ const POTS: [Block; 4] = [
 impl Style {
     fn new(ctx: &FloorCtx, key: (i32, i32)) -> Self {
         let h = mix(key.0, key.1, ctx.seed ^ 0x40_4E5);
-        let wood = ctx.wood;
+        // A house has one look on all its storeys, a flat its own.
+        let look = regional_looks::of(ctx, regional_looks::key(ctx, key));
+        let wood = look.map_or(ctx.wood, |l| l.shell.wood);
         let arm = if wood.planks == SPRUCE_PLANKS {
             SPRUCE_TRAPDOOR
         } else if wood.planks == DARK_OAK_PLANKS {
@@ -109,20 +121,27 @@ impl Style {
         } else {
             OAK_TRAPDOOR
         };
-        let rug = pick(&RUGS, h >> 8);
+        // The hues a house draws under the style come from its look.
+        let from = |own: Option<&'static [Block]>, usual: &[Block], h: u64| match own {
+            Some(own) => pick(own, h),
+            None => pick(usual, h),
+        };
+        let rugs = look.map(|l| l.rugs);
+        let rug = from(rugs, &RUGS, h >> 8);
         let carpets = [
-            pick(&RUGS, h >> 16),
-            pick(&RUGS, (h >> 20) + 1),
-            pick(&RUGS, (h >> 24) + 2),
+            from(rugs, &RUGS, h >> 16),
+            from(rugs, &RUGS, (h >> 20) + 1),
+            from(rugs, &RUGS, (h >> 24) + 2),
         ];
         Self {
             wood,
-            sofa: pick(&SOFAS, h),
+            sofa: from(look.map(|l| l.sofas), &SOFAS, h),
             arm,
             rug,
             runner: pick(&[RED_CARPET, LIGHT_GRAY_CARPET, GREEN_CARPET], h >> 28),
             carpets,
-            counter: pick(
+            counter: from(
+                look.map(|l| l.counters),
                 &[
                     QUARTZ_BLOCK,
                     POLISHED_ANDESITE,
@@ -133,12 +152,16 @@ impl Style {
                 ],
                 h >> 32,
             ),
-            bed: if (h >> 36).is_multiple_of(3) {
+            bed: if let Some(look) = look {
+                pick(look.beds, h >> 36)
+            } else if (h >> 36).is_multiple_of(3) {
                 WHITE_BED
             } else {
                 RED_BED_NORTH_HEAD
             },
             seed: h,
+            look,
+            tall: if ctx.look.is_some() { 2 } else { 3 },
         }
     }
 }
@@ -153,11 +176,59 @@ pub(super) fn home(c: &mut Canvas, zone: u16, ctx: &FloorCtx, storey: Storey) {
     if c.area(zone) < least {
         return;
     }
+    if let Some((halls, flats)) = regional_rooms::flats_off_stairs(c, zone, ctx) {
+        let mut shared = Vec::new();
+        for hall in halls {
+            shared.push((hall, regional_rooms::tidy(c, hall, ctx)));
+        }
+        let (dark, flats): (Vec<_>, Vec<_>) = flats
+            .into_iter()
+            .partition(|f| f.1.is_none() && regional_rooms::no_home(c, f.0, ctx));
+        // Walled before anything is furnished, whose ways would lie across the flats.
+        let flats: Vec<_> = flats
+            .into_iter()
+            .map(|(flat, rooms)| {
+                let rooms = rooms.or_else(|| walled(c, flat, Storey::Whole, ctx));
+                (flat, rooms)
+            })
+            .collect();
+        for (flat, rooms) in &flats {
+            keep_whole(c, *flat, rooms.as_deref().unwrap_or(&[]), ctx);
+        }
+        for (hall, closets) in shared {
+            for closet in closets {
+                store(c, closet);
+            }
+            corridor(c, hall, ctx);
+        }
+        for (room, _) in dark {
+            store(c, room);
+        }
+        for (flat, rooms) in flats {
+            dwelling(c, flat, ctx, Storey::Whole, rooms);
+        }
+        return;
+    }
     if ctx.flats && c.area(zone) >= FLATS_MIN_CELLS {
         if let Some(split) = split_flats(c, zone) {
+            let (dark, flats): (Vec<u16>, Vec<u16>) = split
+                .rooms
+                .into_iter()
+                .partition(|&flat| regional_rooms::no_home(c, flat, ctx));
+            // Walled before any is furnished, whose ways would lie across the others.
+            let plans: Vec<_> = flats
+                .iter()
+                .map(|&flat| walled(c, flat, Storey::Whole, ctx))
+                .collect();
+            for (flat, rooms) in flats.iter().zip(&plans) {
+                keep_whole(c, *flat, rooms.as_deref().unwrap_or(&[]), ctx);
+            }
             corridor(c, split.hall, ctx);
-            for flat in split.rooms {
-                dwelling(c, flat, ctx, Storey::Whole);
+            for room in dark {
+                store(c, room);
+            }
+            for (flat, rooms) in flats.into_iter().zip(plans) {
+                dwelling(c, flat, ctx, Storey::Whole, rooms);
             }
             return;
         }
@@ -166,12 +237,22 @@ pub(super) fn home(c: &mut Canvas, zone: u16, ctx: &FloorCtx, storey: Storey) {
     // rooms on every floor, as the one ladder climbs in only one of them.
     if let Some(row) = split_row(c, zone, ctx.single_house) {
         c.claim_entries(&row);
-        for house in row {
-            dwelling(c, house, ctx, Storey::Whole);
+        // Where each has a stair of its own, each has its bedrooms upstairs.
+        let own = ctx.halls.len() >= row.len();
+        let storey = if own { storey } else { Storey::Whole };
+        let plans: Vec<_> = row
+            .iter()
+            .map(|&house| walled(c, house, storey, ctx))
+            .collect();
+        for (house, rooms) in row.iter().zip(&plans) {
+            keep_whole(c, *house, rooms.as_deref().unwrap_or(&[]), ctx);
+        }
+        for (house, rooms) in row.into_iter().zip(plans) {
+            dwelling(c, house, ctx, storey, rooms);
         }
         return;
     }
-    dwelling(c, zone, ctx, storey);
+    dwelling(c, zone, ctx, storey, None);
 }
 
 /// A long thin house, such as a terrace mapped as one outline, as houses side by side
@@ -215,18 +296,38 @@ fn split_row(c: &mut Canvas, zone: u16, single_house: bool) -> Option<Vec<u16>> 
 /// Flats off one corridor along the block, or both sides of it in a deep block.
 fn split_flats(c: &mut Canvas, zone: u16) -> Option<super::canvas::Corridor> {
     let b = c.bounds(zone)?;
-    let span = b.width().min(b.depth());
+    let depth = flat_depth(b.width().min(b.depth()))?;
+    let split = c.split_corridor_with(zone, FLAT_LEN, depth, true)?;
+    (!split.rooms.is_empty()).then_some(split)
+}
+
+/// Depth of the flats along the corridor of a block `span` across.
+pub(super) fn flat_depth(span: i32) -> Option<i32> {
     // The span counts the outer walls; a flat wants five rows of floor at least.
     let depth = if span >= 2 * (7 + 1) + 2 {
         (span - 2) / 2 - 1
     } else {
         span - 3
     };
-    if depth < 6 {
-        return None;
+    (depth >= 6).then_some(depth)
+}
+
+/// The store room of a block, at the blind end of its hall.
+pub(super) fn store(c: &mut Canvas, zone: u16) {
+    c.focus(zone);
+    for ((x, z), n) in c.wall_cells(zone) {
+        let h = mix(x, z, 7);
+        match h % 4 {
+            0 => {
+                c.put(x, 1, z, BARREL);
+            }
+            1 => {
+                c.put_with(x, 1, z, book_shelf(n, h));
+            }
+            _ => {}
+        }
     }
-    let split = c.split_corridor_with(zone, FLAT_LEN, depth, true)?;
-    (!split.rooms.is_empty()).then_some(split)
+    ceiling_lamp(c, zone, Lamp::Lantern);
 }
 
 /// The shared corridor of a block of flats: a plant at each end.
@@ -240,7 +341,13 @@ fn corridor(c: &mut Canvas, zone: u16, ctx: &FloorCtx) {
 }
 
 /// One dwelling, or one storey of a house: its rooms walled off, then furnished.
-fn dwelling(c: &mut Canvas, zone: u16, ctx: &FloorCtx, storey: Storey) {
+fn dwelling(
+    c: &mut Canvas,
+    zone: u16,
+    ctx: &FloorCtx,
+    storey: Storey,
+    rooms: Option<Vec<(u16, Room)>>,
+) {
     c.focus(zone);
     let key = if ctx.flats {
         c.bounds(zone).map_or((0, 0), |b| (b.min_x, b.min_z))
@@ -251,10 +358,25 @@ fn dwelling(c: &mut Canvas, zone: u16, ctx: &FloorCtx, storey: Storey) {
     let Some(f) = home_frame(c, zone, ctx) else {
         return;
     };
-    let rooms = carve(c, zone, &f, storey, ctx);
+    let shared = (c.partition, c.base, c.leaf);
+    let shell = style.look.map(|l| l.shell);
+    if let Some(shell) = &shell {
+        if regional_looks::plastered(c.partition) {
+            (c.partition, c.base) = (shell.wall, shell.base);
+        }
+        c.leaf = shell.door;
+    }
+    let planned = rooms.is_some() || ctx.look.is_some();
+    let rooms = rooms
+        .or_else(|| walled(c, zone, storey, ctx))
+        .unwrap_or_else(|| carve(c, zone, &f, storey, ctx));
+    keep_whole(c, zone, &rooms, ctx);
+    regional_rooms::note_wet(c, zone, &rooms, ctx);
+    (c.partition, c.base, c.leaf) = shared;
     let has = |r: Room| rooms.iter().any(|&(_, t)| t == r);
     let kitchenette = storey != Storey::Night && !has(Room::Kitchen);
     let sleeper = storey == Storey::Whole && !has(Room::Bedroom);
+    let seated = regional_rooms::settle(c, zone, &rooms, storey, &style, ctx);
     let mut bedrooms = 0;
     for &(room, kind) in &rooms {
         c.focus(room);
@@ -262,26 +384,39 @@ fn dwelling(c: &mut Canvas, zone: u16, ctx: &FloorCtx, storey: Storey) {
             Room::Kitchen => kitchen(c, room, &style, ctx),
             Room::Bath => bathroom(c, room, &style, ctx),
             Room::Bedroom | Room::Child => {
-                bedroom(
-                    c,
-                    room,
-                    &style,
-                    ctx,
-                    kind == Room::Bedroom,
-                    style.carpets[bedrooms % 3],
-                );
+                let double = kind == Room::Bedroom;
+                let carpet = style.carpets[bedrooms % 3];
+                // A drawn plan's small room may hold a single bed only.
+                bedroom(c, room, &style, ctx, (double, planned), carpet);
                 bedrooms += 1;
             }
             Room::Dining => dining(c, room, &style),
             Room::Study => study(c, room, &style),
+            Room::Store => store(c, room),
+            Room::Living => {
+                // In a drawn plan's small living room the bed goes in before the sofa.
+                if planned && sleeper {
+                    bed_on_wall(c, room, &style, false);
+                }
+                living(
+                    c,
+                    room,
+                    &style,
+                    ctx,
+                    kitchenette,
+                    sleeper && !planned,
+                    seated,
+                )
+            }
         }
+        regional_rooms::warm(c, zone, (room, kind), ctx);
     }
     // Boards on the ground floor of the living rooms, landings and bedrooms.
     if ctx.ground {
         for &(room, kind) in &rooms {
             if matches!(
                 kind,
-                Room::Bedroom | Room::Child | Room::Dining | Room::Study
+                Room::Bedroom | Room::Child | Room::Dining | Room::Study | Room::Living
             ) {
                 c.focus(room);
                 for (x, z) in room_floor(c, room) {
@@ -294,23 +429,91 @@ fn dwelling(c: &mut Canvas, zone: u16, ctx: &FloorCtx, storey: Storey) {
             c.floor(x, z, style.wood.planks);
         }
     }
+    let lay = |c: &mut Canvas| {
+        let laid = regional_rooms::floors(c, zone, &rooms, ctx);
+        if let Some(shell) = &shell {
+            regional_looks::floors(c, zone, &rooms, shell, laid, ctx);
+        }
+        c.focus(zone);
+    };
+    // In a hall people live or sleep in a carpet from wall to wall comes after the furniture, for
+    // nothing stands on a carpet.
+    let sat_in = match storey {
+        Storey::Night => !has(Room::Bedroom) && !has(Room::Child),
+        _ => !has(Room::Living),
+    };
+    if !sat_in {
+        lay(c);
+    }
     c.focus(zone);
     match storey {
         // A storey too narrow for a bedroom of its own sleeps on the landing.
         Storey::Night if !has(Room::Bedroom) && !has(Room::Child) => {
-            bedroom(c, zone, &style, ctx, true, style.carpets[0])
+            bedroom(c, zone, &style, ctx, (true, false), style.carpets[0]);
         }
         Storey::Night => hall(c, zone, &style),
-        _ => living(c, zone, &style, ctx, kitchenette, sleeper),
+        _ if has(Room::Living) => hall(c, zone, &style),
+        _ => living(c, zone, &style, ctx, kitchenette, sleeper, seated),
     }
-    ceiling_lamp(c, zone);
+    if sat_in {
+        lay(c);
+    }
+    let lamp = shell.map_or(Lamp::Lantern, |s| s.lamp);
+    ceiling_lamp(c, zone, lamp);
     for &(room, kind) in &rooms {
-        if kind != Room::Dining {
+        if !matches!(kind, Room::Dining | Room::Store) {
             c.focus(room);
-            ceiling_lamp(c, room);
+            // Lights round a lantern are for the rooms people sit in.
+            let plain = matches!(kind, Room::Bath | Room::Kitchen);
+            ceiling_lamp(
+                c,
+                room,
+                match lamp {
+                    Lamp::Chandelier if plain => Lamp::Lantern,
+                    lamp => lamp,
+                },
+            );
         }
     }
     c.focus(zone);
+    #[cfg(test)]
+    if storey == Storey::Whole {
+        super::section_flats::FLATS.with(|f| {
+            f.borrow_mut().push(super::section_flats::Flat {
+                y: c.floor_y,
+                cells: room_floor(c, zone),
+                rooms: rooms
+                    .iter()
+                    .map(|&(id, r)| (r, room_floor(c, id)))
+                    .collect(),
+            })
+        });
+    }
+}
+
+/// Furniture in a home of a region leaves every room's floor in one piece.
+fn keep_whole(c: &mut Canvas, zone: u16, rooms: &[(u16, Room)], ctx: &FloorCtx) {
+    if ctx.look.is_some() {
+        c.keep_whole(rooms.iter().map(|r| r.0).chain([zone]));
+        // One can walk up to a window of every room people sit or sleep in.
+        let sat_in = |r: &&(u16, Room)| !matches!(r.1, Room::Kitchen | Room::Bath | Room::Store);
+        let sat_in = rooms.iter().filter(sat_in).map(|r| r.0);
+        for room in sat_in.chain([zone]).collect::<Vec<_>>() {
+            regional_rooms::keep_window(c, room, ctx);
+        }
+    }
+}
+
+/// Walls the rooms of a home of a region, in its own walls and doors; what it is furnished
+/// with comes later, for its ways would lie across the homes not walled yet.
+fn walled(c: &mut Canvas, zone: u16, storey: Storey, ctx: &FloorCtx) -> Option<Vec<(u16, Room)>> {
+    ctx.look?;
+    let f = home_frame(c, zone, ctx)?;
+    let shared = regional_rooms::shell_of(c, zone, ctx);
+    let rooms = regional_rooms::drawn(c, zone, None, storey, ctx)
+        .unwrap_or_else(|| carve(c, zone, &f, storey, ctx));
+    (c.partition, c.base, c.leaf) = shared;
+    Some(rooms)
 }
 
 /// Front of the dwelling: where its door is, else where the ladder comes up.
@@ -328,7 +531,7 @@ fn home_frame(c: &Canvas, zone: u16, ctx: &FloorCtx) -> Option<Frame> {
 }
 
 /// Room floor of a unit, from the footprint.
-fn room_floor(c: &Canvas, zone: u16) -> Vec<(i32, i32)> {
+pub(super) fn room_floor(c: &Canvas, zone: u16) -> Vec<(i32, i32)> {
     c.cells_any(zone)
         .into_iter()
         .filter(|&(x, z)| c.floor_cell(x, z))
@@ -336,7 +539,7 @@ fn room_floor(c: &Canvas, zone: u16) -> Vec<(i32, i32)> {
 }
 
 /// Extent of a unit's floor in a frame: (u0, u1, v0, v1).
-fn extent(c: &Canvas, zone: u16, f: &Frame) -> Option<(i32, i32, i32, i32)> {
+pub(super) fn extent(c: &Canvas, zone: u16, f: &Frame) -> Option<(i32, i32, i32, i32)> {
     let cells = room_floor(c, zone);
     let us = cells.iter().map(|&(x, z)| f.local(x, z).0);
     let vs = cells.iter().map(|&(x, z)| f.local(x, z).1);
@@ -349,6 +552,9 @@ fn carve(c: &mut Canvas, zone: u16, f: &Frame, storey: Storey, ctx: &FloorCtx) -
     let Some((u0, u1, _, _)) = extent(c, zone, f) else {
         return Vec::new();
     };
+    if let Some(rooms) = regional_rooms::carve(c, zone, f, storey, ctx) {
+        return rooms;
+    }
     let wanted: &[Room] = match storey {
         Storey::Whole => &[Room::Bedroom, Room::Bath, Room::Kitchen, Room::Child],
         Storey::Day => &[Room::Kitchen, Room::Bath, Room::Dining, Room::Study],
@@ -360,6 +566,11 @@ fn carve(c: &mut Canvas, zone: u16, f: &Frame, storey: Storey, ctx: &FloorCtx) -
             Room::Study,
         ],
     };
+    let wanted: Vec<Room> = wanted
+        .iter()
+        .copied()
+        .filter(|&r| !regional_rooms::drops(ctx, r))
+        .collect();
     let floor = room_floor(c, zone);
     let area = floor.len() as i32;
     // Rooms the floor affords, besides the living room or landing.
@@ -572,9 +783,9 @@ type Plan = (i32, Frame, i32, Vec<Room>, Vec<i32>);
 type Spot = (i32, Vec<(i32, i32)>, (i32, i32));
 
 /// Straight stretch of room floor along one wall, with the direction into the room.
-struct Run {
-    cells: Vec<(i32, i32)>,
-    n: (i32, i32),
+pub(super) struct Run {
+    pub cells: Vec<(i32, i32)>,
+    pub n: (i32, i32),
 }
 
 impl Run {
@@ -585,9 +796,9 @@ impl Run {
 }
 
 /// Every run of a room, cells inside doorways and at the ladder left out.
-fn runs(c: &Canvas, zone: u16) -> Vec<Run> {
+pub(super) fn runs(c: &Canvas, zone: u16) -> Vec<Run> {
     let floor = room_floor(c, zone);
-    let set: HashSet<(i32, i32)> = floor.iter().copied().collect();
+    let on_floor = |x: i32, z: i32| c.zone_of(x, z) == zone && c.floor_cell(x, z);
     let mut out = Vec::new();
     for d in DIRS {
         let n = (-d.0, -d.1);
@@ -595,7 +806,7 @@ fn runs(c: &Canvas, zone: u16) -> Vec<Run> {
         let mut cells: Vec<(i32, i32)> = floor
             .iter()
             .copied()
-            .filter(|&(x, z)| !set.contains(&(x + d.0, z + d.1)) && c.cell(x, z) != Cell::Keep)
+            .filter(|&(x, z)| !on_floor(x + d.0, z + d.1) && c.cell(x, z) != Cell::Keep)
             .collect();
         cells.sort_by_key(|&(x, z)| if along_x { (z, x) } else { (x, z) });
         let t = if along_x { (1, 0) } else { (0, 1) };
@@ -619,24 +830,21 @@ fn runs(c: &Canvas, zone: u16) -> Vec<Run> {
 }
 
 /// Floor cells with walls on two sides.
-fn corners(c: &Canvas, zone: u16) -> Vec<(i32, i32)> {
+pub(super) fn corners(c: &Canvas, zone: u16) -> Vec<(i32, i32)> {
     let floor = room_floor(c, zone);
-    let set: HashSet<(i32, i32)> = floor.iter().copied().collect();
+    let on_floor = |x: i32, z: i32| c.zone_of(x, z) == zone && c.floor_cell(x, z);
     floor
         .iter()
         .copied()
         .filter(|&(x, z)| {
-            let closed: Vec<bool> = DIRS
-                .iter()
-                .map(|d| !set.contains(&(x + d.0, z + d.1)))
-                .collect();
+            let closed: Vec<bool> = DIRS.iter().map(|d| !on_floor(x + d.0, z + d.1)).collect();
             (0..4).any(|i| closed[i] && closed[(i + 1) % 4])
         })
         .collect()
 }
 
 /// Steps from \`from\` along \`d\` that stay on the room's floor.
-fn reach(c: &Canvas, zone: u16, from: (i32, i32), d: (i32, i32)) -> i32 {
+pub(super) fn reach(c: &Canvas, zone: u16, from: (i32, i32), d: (i32, i32)) -> i32 {
     let mut k = 0;
     loop {
         let (x, z) = (from.0 + d.0 * (k + 1), from.1 + d.1 * (k + 1));
@@ -648,10 +856,10 @@ fn reach(c: &Canvas, zone: u16, from: (i32, i32), d: (i32, i32)) -> i32 {
 }
 
 /// Distance of each floor cell from the room's walls, 1 against a wall.
-fn depth_map(c: &Canvas, zone: u16) -> HashMap<(i32, i32), i32> {
+fn depth_map(c: &Canvas, zone: u16) -> FnvHashMap<(i32, i32), i32> {
     let floor = room_floor(c, zone);
-    let set: HashSet<(i32, i32)> = floor.iter().copied().collect();
-    let mut dist: HashMap<(i32, i32), i32> = HashMap::new();
+    let set: FnvHashSet<(i32, i32)> = floor.iter().copied().collect();
+    let mut dist: FnvHashMap<(i32, i32), i32> = FnvHashMap::default();
     let mut queue = VecDeque::new();
     for &(x, z) in &floor {
         if DIRS.iter().any(|d| !set.contains(&(x + d.0, z + d.1))) {
@@ -673,7 +881,7 @@ fn depth_map(c: &Canvas, zone: u16) -> HashMap<(i32, i32), i32> {
 }
 
 /// Glass in the wall behind a cell, \`dy\` rows up.
-fn glass_behind(c: &Canvas, x: i32, z: i32, n: (i32, i32), dy: i32) -> bool {
+pub(super) fn glass_behind(c: &Canvas, x: i32, z: i32, n: (i32, i32), dy: i32) -> bool {
     c.editor
         .get_block_absolute(x - n.0, c.floor_y + dy, z - n.1)
         .is_some_and(|b| {
@@ -683,27 +891,27 @@ fn glass_behind(c: &Canvas, x: i32, z: i32, n: (i32, i32), dy: i32) -> bool {
 }
 
 /// No window anywhere behind the cell up to \`rows\` high.
-fn solid_behind(c: &Canvas, x: i32, z: i32, n: (i32, i32), rows: i32) -> bool {
+pub(super) fn solid_behind(c: &Canvas, x: i32, z: i32, n: (i32, i32), rows: i32) -> bool {
     (1..=rows.min(c.headroom())).all(|dy| !glass_behind(c, x, z, n, dy))
         && c.editor
             .get_block_absolute(x - n.0, c.floor_y + 2, z - n.1)
             .is_some()
 }
 
-fn all_free(c: &Canvas, cells: &[(i32, i32)]) -> bool {
+pub(super) fn all_free(c: &Canvas, cells: &[(i32, i32)]) -> bool {
     cells.iter().all(|&(x, z)| c.is_free(x, z))
 }
 
-fn add(p: (i32, i32), d: (i32, i32), k: i32) -> (i32, i32) {
+pub(super) fn add(p: (i32, i32), d: (i32, i32), k: i32) -> (i32, i32) {
     (p.0 + d.0 * k, p.1 + d.1 * k)
 }
 
-fn bottom_slab(slab: Block) -> BlockWithProperties {
+pub(super) fn bottom_slab(slab: Block) -> BlockWithProperties {
     cached_prop_block(slab, &[("type", "bottom")])
 }
 
 /// A trapdoor standing open, its leaf on the side away from \`away\`.
-fn open_trapdoor(block: Block, away: (i32, i32)) -> BlockWithProperties {
+pub(super) fn open_trapdoor(block: Block, away: (i32, i32)) -> BlockWithProperties {
     cached_prop_block(
         block,
         &[
@@ -714,7 +922,7 @@ fn open_trapdoor(block: Block, away: (i32, i32)) -> BlockWithProperties {
     )
 }
 
-fn candle() -> BlockWithProperties {
+pub(super) fn candle() -> BlockWithProperties {
     cached_prop_block(CANDLE, &[("candles", "1"), ("lit", "true")])
 }
 
@@ -802,7 +1010,7 @@ fn faucet(c: &mut Canvas, x: i32, z: i32, n: (i32, i32)) {
 }
 
 /// A lamp hung over the middle of the room.
-fn ceiling_lamp(c: &mut Canvas, zone: u16) {
+fn ceiling_lamp(c: &mut Canvas, zone: u16, lamp: Lamp) {
     let floor = room_floor(c, zone);
     if floor.is_empty() {
         return;
@@ -819,7 +1027,7 @@ fn ceiling_lamp(c: &mut Canvas, zone: u16) {
         (dx * dx + dz * dz, x, z)
     });
     for (x, z) in spots.into_iter().take(4) {
-        if c.hang(x, z, hanging_lantern()) {
+        if lamp.hang(c, x, z) {
             return;
         }
     }
@@ -837,17 +1045,34 @@ fn floor_lamp(c: &mut Canvas, x: i32, z: i32, s: &Style) -> bool {
 
 /// Living room: sofa facing a television over a rug, shelves, plants, and a kitchen
 /// corner, a dining table or a bed when the dwelling has no room for them.
-fn living(c: &mut Canvas, zone: u16, s: &Style, ctx: &FloorCtx, kitchenette: bool, sleeper: bool) {
+fn living(
+    c: &mut Canvas,
+    zone: u16,
+    s: &Style,
+    ctx: &FloorCtx,
+    kitchenette: bool,
+    sleeper: bool,
+    seated: bool,
+) {
     c.focus(zone);
     let area = room_floor(c, zone).len();
     if kitchenette {
         counter(c, zone, s, 5);
     }
-    let sat = sofa_corner(c, zone, s);
-    if sleeper {
+    // A bed in the living room has its niche before the sofa has its wall.
+    if sleeper && s.look.is_some() {
+        bed_on_wall(c, zone, s, area >= 30);
+    }
+    let sat = seated || sofa_corner(c, zone, s);
+    regional_rooms::habits(c, zone, s, ctx);
+    if let Some(look) = s.look {
+        regional_looks::furnish(c, zone, look, s.seed);
+    }
+    if sleeper && s.look.is_none() {
         bed_on_wall(c, zone, s, false);
     }
-    if kitchenette || ctx.floor == 0 || area >= 60 {
+    let eats = if s.look.is_some() { 24 } else { 60 };
+    if kitchenette || ctx.floor == 0 || area >= eats {
         dining_table(c, zone, s);
     }
     // A big room takes more shelves and greenery.
@@ -862,8 +1087,11 @@ fn living(c: &mut Canvas, zone: u16, s: &Style, ctx: &FloorCtx, kitchenette: boo
     if !sat {
         // Too small for a sofa group: an armchair.
         for run in runs(c, zone) {
-            let (x, z) = run.cells[run.cells.len() / 2];
-            if c.is_free(x, z) && c.put_with(x, 1, z, seat(s.sofa, run.n)) {
+            let mid = run.cells.len() / 2;
+            // The middle of the wall, or whichever place on it is free.
+            let more = run.cells.iter().filter(|_| s.look.is_some());
+            let mut places = std::iter::once(&run.cells[mid]).chain(more);
+            if places.any(|&(x, z)| c.is_free(x, z) && c.put_with(x, 1, z, seat(s.sofa, run.n))) {
                 break;
             }
         }
@@ -889,10 +1117,20 @@ fn sofa_corner(c: &mut Canvas, zone: u16, s: &Style) -> bool {
         }
         let len = run.cells.len().min(3);
         let start = (run.cells.len() - len) / 2;
-        let cells: Vec<(i32, i32)> = run.cells[start..start + len].to_vec();
+        let mut cells: Vec<(i32, i32)> = run.cells[start..start + len].to_vec();
         if !all_free(c, &cells) {
-            continue;
+            // Between two doors, or beside a chimney: where along the wall it does fit.
+            let beside = [3, 2].into_iter().find_map(|n| {
+                run.cells
+                    .windows(n)
+                    .find(|w| all_free(c, w) && reach(c, zone, w[n / 2], run.n) >= 2)
+            });
+            match beside {
+                Some(w) if s.look.is_some() => cells = w.to_vec(),
+                _ => continue,
+            }
         }
+        let len = cells.len();
         let mid = cells[len / 2];
         let room = reach(c, zone, mid, run.n);
         if room < 2 {
@@ -1021,7 +1259,7 @@ fn shelves(c: &mut Canvas, zone: u16, s: &Style, count: usize) {
         for &(x, z) in cells {
             let h = mix(x, z, s.seed);
             c.put_with(x, 1, z, book_shelf(run.n, h));
-            if c.headroom() >= 3 {
+            if c.headroom() >= s.tall {
                 c.put_with(x, 2, z, book_shelf(run.n, h >> 8));
             }
         }
@@ -1030,7 +1268,7 @@ fn shelves(c: &mut Canvas, zone: u16, s: &Style, count: usize) {
 }
 
 /// A table for two to four in the open middle of the room.
-fn dining_table(c: &mut Canvas, zone: u16, s: &Style) -> bool {
+pub(super) fn dining_table(c: &mut Canvas, zone: u16, s: &Style) -> bool {
     let depth = depth_map(c, zone);
     let Some(f) = c.frame(zone) else {
         return false;
@@ -1251,8 +1489,19 @@ fn bathroom(c: &mut Canvas, zone: u16, s: &Style, ctx: &FloorCtx) {
 
 /// Bed with its head to the wall facing the door, bedside tables, a wardrobe, a desk
 /// under a window and carpet over the rest.
-fn bedroom(c: &mut Canvas, zone: u16, s: &Style, ctx: &FloorCtx, double: bool, carpet: Block) {
-    bed_on_wall(c, zone, s, double);
+fn bedroom(
+    c: &mut Canvas,
+    zone: u16,
+    s: &Style,
+    ctx: &FloorCtx,
+    (double, or_single): (bool, bool),
+    carpet: Block,
+) {
+    let stands =
+        bed_on_wall(c, zone, s, double) || double && or_single && bed_on_wall(c, zone, s, false);
+    if !stands && c.is_whole(zone) {
+        bed_anywhere(c, zone, s);
+    }
     wardrobe(c, zone, s);
     desk(c, zone, s);
     if !double {
@@ -1267,9 +1516,34 @@ fn bedroom(c: &mut Canvas, zone: u16, s: &Style, ctx: &FloorCtx, double: bool, c
             }
         }
     }
+    // A look with boards to show has a rug off the walls.
+    let bare = s.look.is_some_and(|l| !l.shell.carpeted);
+    let middle = bare.then(|| depth_map(c, zone));
     for (x, z) in room_floor(c, zone) {
-        if c.cell(x, z) == Cell::Free || c.cell(x, z) == Cell::Keep {
+        let on = middle.as_ref().is_none_or(|m| m.get(&(x, z)) >= Some(&2));
+        if on && (c.cell(x, z) == Cell::Free || c.cell(x, z) == Cell::Keep) {
             c.cover(x, z, carpet);
+        }
+    }
+}
+
+/// A single bed wherever two cells are left for it, as in a narrow room between slanting
+/// walls; by a wall first.
+fn bed_anywhere(c: &mut Canvas, zone: u16, s: &Style) {
+    let floor = room_floor(c, zone);
+    let walls = |p: (i32, i32)| {
+        let open = |d: &&(i32, i32)| floor.contains(&(p.0 + d.0, p.1 + d.1));
+        4 - DIRS.iter().filter(open).count()
+    };
+    let mut spots: Vec<((i32, i32), (i32, i32))> = floor
+        .iter()
+        .flat_map(|&p| DIRS.map(|d| (p, d)))
+        .filter(|&(p, d)| floor.contains(&add(p, d, 1)))
+        .collect();
+    spots.sort_by_key(|&(p, d)| (std::cmp::Reverse(walls(p) + 2 * walls(add(p, d, 1))), p, d));
+    for (foot, toward_head) in spots {
+        if bed(c, foot, toward_head, s.bed) {
+            return;
         }
     }
 }
@@ -1278,6 +1552,8 @@ fn bedroom(c: &mut Canvas, zone: u16, s: &Style, ctx: &FloorCtx, double: bool, c
 fn bed_on_wall(c: &mut Canvas, zone: u16, s: &Style, double: bool) -> bool {
     let door = c.entry(zone).map(|e| e.cell);
     let width = if double { 2 } else { 1 };
+    // A single bed may reach from wall to wall where the way to the door stays open.
+    let deep = if c.is_whole(zone) && !double { 1 } else { 2 };
     let mut options: Vec<Spot> = Vec::new();
     for run in runs(c, zone) {
         let len = run.cells.len();
@@ -1291,7 +1567,12 @@ fn bed_on_wall(c: &mut Canvas, zone: u16, s: &Style, double: bool) -> bool {
             if !all_free(c, &heads) || !all_free(c, &feet) {
                 continue;
             }
-            if heads.iter().any(|&p| reach(c, zone, p, run.n) < 2) {
+            let ahead = heads.iter().map(|&p| reach(c, zone, p, run.n)).min();
+            if ahead < Some(deep) {
+                continue;
+            }
+            let all: Vec<(i32, i32)> = heads.iter().chain(&feet).copied().collect();
+            if c.cuts(&all) {
                 continue;
             }
             // Centred on the wall, far from the door, room for bedside tables.
@@ -1301,7 +1582,15 @@ fn bed_on_wall(c: &mut Canvas, zone: u16, s: &Style, double: bool) -> bool {
                 .iter()
                 .filter(|&&p| c.zone_of(p.0, p.1) == zone && c.floor_cell(p.0, p.1))
                 .count() as i32;
-            let score = far * 4 - centre * 3 + sides * 5 + len.min(6) as i32;
+            let tight = if ahead == Some(1) { 40 } else { 0 };
+            // Under a window only where no other wall takes the bed.
+            let window = |&(x, z): &(i32, i32)| glass_behind(c, x, z, run.n, 2);
+            let cold = if s.look.is_some() && heads.iter().any(window) {
+                60
+            } else {
+                0
+            };
+            let score = far * 4 - centre * 3 + sides * 5 + len.min(6) as i32 - tight - cold;
             options.push((score, heads, run.n));
         }
     }
@@ -1335,7 +1624,7 @@ fn bed_on_wall(c: &mut Canvas, zone: u16, s: &Style, double: bool) -> bool {
 
 /// A built-in wardrobe: two door leaves closed against a solid wall.
 fn wardrobe(c: &mut Canvas, zone: u16, s: &Style) -> bool {
-    if c.headroom() < 3 {
+    if c.headroom() < s.tall {
         return false;
     }
     let mut runs = runs(c, zone);
@@ -1445,7 +1734,12 @@ fn study(c: &mut Canvas, zone: u16, s: &Style) {
 /// Landing upstairs: a runner over its floor and a plant.
 fn hall(c: &mut Canvas, zone: u16, s: &Style) {
     corner_plants(c, zone, s.seed, 1);
+    // A look with boards to show has its runner down the middle only.
+    let bare = s.look.is_some_and(|l| !l.shell.carpeted);
+    let middle = bare.then(|| depth_map(c, zone));
     for (x, z) in room_floor(c, zone) {
-        c.cover(x, z, s.runner);
+        if middle.as_ref().is_none_or(|m| m.get(&(x, z)) >= Some(&2)) {
+            c.cover(x, z, if s.look.is_some() { s.rug } else { s.runner });
+        }
     }
 }

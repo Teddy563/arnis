@@ -2,6 +2,7 @@
 //! Falls back to the continental European look.
 
 use super::registry::SpeedStyle;
+use crate::element_processing::guide_signs::Style;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SignRegion {
@@ -19,9 +20,41 @@ pub enum SignRegion {
     Oceania,
     /// Japan: metric, "M" logo, blue blades.
     Japan,
+    /// Ireland: signs as in Britain, in km/h.
+    Ireland,
+    /// Every other country where traffic keeps left: signs as in Europe.
+    LeftHand,
 }
 
 impl SignRegion {
+    /// The region of a place: with `--regional-style on` its country's, else the rough boxes'.
+    pub fn of_place(lat: f64, lon: f64) -> SignRegion {
+        crate::element_processing::regional_streets::on()
+            .then(|| crate::country::of_place(lat, lon))
+            .flatten()
+            .map_or_else(|| Self::detect(lat, lon), Self::of_country)
+    }
+
+    /// In a Mini Earth the region of the place under block (x, z), else `self`, the area's.
+    pub fn at_block(self, x: i32, z: i32) -> SignRegion {
+        crate::mini_earth::place_at(x, z).map_or(self, |(lat, lon)| Self::of_place(lat, lon))
+    }
+
+    /// The region of a country by its ISO 3166-1 code.
+    pub fn of_country(code: &'static str) -> SignRegion {
+        match code {
+            "DE" | "AT" | "CH" | "LI" => SignRegion::Germanic,
+            "GB" | "GG" | "IM" | "JE" => SignRegion::UkIreland,
+            "IE" => SignRegion::Ireland,
+            "US" | "PR" | "AS" | "GU" | "MP" => SignRegion::NorthAmerica,
+            "CA" => SignRegion::Canada,
+            "AU" | "NZ" => SignRegion::Oceania,
+            "JP" => SignRegion::Japan,
+            _ if Style::for_country(Some(code), false).drives_on_left() => SignRegion::LeftHand,
+            _ => SignRegion::Europe,
+        }
+    }
+
     /// Picks the region for a lat/lon (degrees).
     pub fn detect(lat: f64, lon: f64) -> SignRegion {
         if (15.0..85.0).contains(&lat) && (-170.0..-50.0).contains(&lon) {
@@ -65,8 +98,11 @@ impl SignRegion {
     /// Street name blade colour family.
     pub fn blade_style(self) -> BladeStyle {
         match self {
-            SignRegion::Germanic | SignRegion::Europe | SignRegion::Japan => BladeStyle::Blue,
-            SignRegion::UkIreland => BladeStyle::White,
+            SignRegion::Germanic
+            | SignRegion::Europe
+            | SignRegion::LeftHand
+            | SignRegion::Japan => BladeStyle::Blue,
+            SignRegion::UkIreland | SignRegion::Ireland => BladeStyle::White,
             SignRegion::NorthAmerica | SignRegion::Canada | SignRegion::Oceania => {
                 BladeStyle::Green
             }
@@ -91,7 +127,11 @@ impl SignRegion {
     pub fn drives_on_left(self) -> bool {
         matches!(
             self,
-            SignRegion::UkIreland | SignRegion::Oceania | SignRegion::Japan
+            SignRegion::UkIreland
+                | SignRegion::Ireland
+                | SignRegion::Oceania
+                | SignRegion::Japan
+                | SignRegion::LeftHand
         )
     }
 

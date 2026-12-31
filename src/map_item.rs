@@ -254,7 +254,7 @@ fn map_counter(data_dir: &Path) -> i32 {
     read_counter(&data_dir.join("idcounts.dat")).max(read_counter(&data_dir.join("last_id.dat")))
 }
 
-#[cfg(test)]
+/// The first free id above the world's counter and `FIRST_MAP_ID`.
 pub(crate) fn next_map_id(data_dir: &Path) -> i32 {
     map_counter(data_dir).saturating_add(1).max(FIRST_MAP_ID)
 }
@@ -290,6 +290,52 @@ fn build_map_dat(
     root.insert("DataVersion".to_string(), Value::Int(data_version));
     root.insert("data".to_string(), Value::Compound(data));
     Value::Compound(root)
+}
+
+/// The colours of the block preview for the map centred at `centre`, `bpp` blocks a pixel;
+/// outside the area a calm plain colour, as a clear pixel shows the frame behind it.
+pub(crate) fn preview_colors(
+    img: &RgbaImage,
+    preview: &PreviewAccumulator,
+    xzbbox: &XZBBox,
+    centre: (i32, i32),
+    bpp: i32,
+) -> Vec<i8> {
+    let mut colors = build_colors(
+        img,
+        preview.min_x(),
+        preview.min_z(),
+        preview.step(),
+        xzbbox,
+        bpp,
+        centre.0,
+        centre.1,
+    );
+    let outside = nearest_map_color(153, 153, 153) as i8;
+    for c in colors.iter_mut().filter(|c| **c == TRANSPARENT as i8) {
+        *c = outside;
+    }
+    colors
+}
+
+/// One locked map for each centre, `bpp` blocks a pixel, under new ids in order; the first id.
+/// `tracking`: the game marks on it where its holders and frames are.
+pub(crate) fn write_area_maps(
+    world_path: &Path,
+    centres: &[(i32, i32)],
+    bpp: i32,
+    tracking: bool,
+    mut colors: impl FnMut(usize, (i32, i32)) -> Vec<i8>,
+) -> Result<i32, String> {
+    let store = MapStore::open(world_path)?;
+    let first = next_map_id(&store.dir);
+    let scale = bpp.ilog2().min(4) as i8;
+    for (i, &(x, z)) in centres.iter().enumerate() {
+        let dat = build_map_dat(colors(i, (x, z)), scale, tracking, x, z, store.data_version);
+        store.write_map(first + i as i32, &dat)?;
+    }
+    store.write_counter(first + centres.len() as i32 - 1)?;
+    Ok(first)
 }
 
 fn build_idcounts(map_id: i32, data_version: i32) -> Value {
@@ -454,12 +500,13 @@ fn image_map_dat_or_blank(png: &[u8], data_version: i32) -> Value {
 }
 
 // Renders the preview into locked map `map_id` covering the entire world and hands it to the
-// player; the branding map takes the next id.
+// player; with `branding`, the arnismc.com map takes the next id.
 pub fn write_map_item(
     world_path: &Path,
     preview: &PreviewAccumulator,
     xzbbox: &XZBBox,
     map_id: i32,
+    branding: bool,
 ) -> Result<(), String> {
     let w = xzbbox.max_x() - xzbbox.min_x() + 1;
     let h = xzbbox.max_z() - xzbbox.min_z() + 1;
@@ -493,12 +540,14 @@ pub fn write_map_item(
         z_center,
         store.data_version,
     );
-    store.write_counter(branding_id)?;
+    store.write_counter(if branding { branding_id } else { map_id })?;
     store.write_map(map_id, &map_dat)?;
 
     // Branding map is id+1; a decode failure yields a blank map so the frame never breaks.
-    let branding_dat = image_map_dat_or_blank(BRANDING_MAP_PNG, store.data_version);
-    store.write_map(branding_id, &branding_dat)?;
+    if branding {
+        let branding_dat = image_map_dat_or_blank(BRANDING_MAP_PNG, store.data_version);
+        store.write_map(branding_id, &branding_dat)?;
+    }
 
     // Only the preview goes in the hotbar; branding is world-only.
     if let Some((path, bytes)) = inventory {
@@ -892,7 +941,14 @@ mod tests {
             }
         }
         preview.ingest_region(0, 0, &region);
-        write_map_item(&world, &preview, &xzbbox, next_map_id(&world.join("data"))).unwrap();
+        write_map_item(
+            &world,
+            &preview,
+            &xzbbox,
+            next_map_id(&world.join("data")),
+            true,
+        )
+        .unwrap();
 
         let Value::Compound(root) = read_gzip_nbt(&map_file(&world, FIRST_MAP_ID)).unwrap() else {
             panic!("map root");
@@ -948,13 +1004,33 @@ mod tests {
     }
 
     #[test]
+    fn without_branding_the_preview_is_the_only_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        let world =
+            std::path::PathBuf::from(crate::world_utils::create_new_world(tmp.path()).unwrap());
+        let xzbbox = XZBBox::rect_from_xz_lengths(100.0, 100.0).unwrap();
+        let preview = PreviewAccumulator::new(&xzbbox);
+        write_map_item(&world, &preview, &xzbbox, FIRST_MAP_ID, false).unwrap();
+        assert_eq!(next_map_id(&world.join("data")), FIRST_MAP_ID + 1);
+        let args = <crate::args::Args as clap::Parser>::parse_from(["arnis", "--bbox=1,2,3,4"]);
+        assert!(!args.branding_map);
+    }
+
+    #[test]
     fn writes_branding_map_beside_preview_but_world_only() {
         let tmp = tempfile::tempdir().unwrap();
         let world =
             std::path::PathBuf::from(crate::world_utils::create_new_world(tmp.path()).unwrap());
         let xzbbox = XZBBox::rect_from_xz_lengths(100.0, 100.0).unwrap();
         let preview = PreviewAccumulator::new(&xzbbox);
-        write_map_item(&world, &preview, &xzbbox, next_map_id(&world.join("data"))).unwrap();
+        write_map_item(
+            &world,
+            &preview,
+            &xzbbox,
+            next_map_id(&world.join("data")),
+            true,
+        )
+        .unwrap();
 
         // The arnismc.com branding map takes the id after the preview's.
         let Value::Compound(root) = read_gzip_nbt(&map_file(&world, FIRST_MAP_ID + 1)).unwrap()
@@ -1184,7 +1260,14 @@ mod tests {
             std::path::PathBuf::from(crate::world_utils::create_new_world(tmp.path()).unwrap());
         let xzbbox = XZBBox::rect_from_xz_lengths(3000.0, 3000.0).unwrap();
         let preview = PreviewAccumulator::new(&xzbbox);
-        write_map_item(&world, &preview, &xzbbox, next_map_id(&world.join("data"))).unwrap();
+        write_map_item(
+            &world,
+            &preview,
+            &xzbbox,
+            next_map_id(&world.join("data")),
+            true,
+        )
+        .unwrap();
 
         let Value::Compound(root) = read_gzip_nbt(&map_file(&world, FIRST_MAP_ID)).unwrap() else {
             panic!("map root");
@@ -1224,7 +1307,14 @@ mod tests {
 
         let xzbbox = XZBBox::rect_from_xz_lengths(100.0, 100.0).unwrap();
         let preview = PreviewAccumulator::new(&xzbbox);
-        write_map_item(&world, &preview, &xzbbox, next_map_id(&world.join("data"))).unwrap();
+        write_map_item(
+            &world,
+            &preview,
+            &xzbbox,
+            next_map_id(&world.join("data")),
+            true,
+        )
+        .unwrap();
 
         let Value::Compound(level) = read_gzip_nbt(&world.join("level.dat")).unwrap() else {
             panic!("level root");
@@ -1266,11 +1356,25 @@ mod tests {
 
         let xzbbox = XZBBox::rect_from_xz_lengths(100.0, 100.0).unwrap();
         let preview = PreviewAccumulator::new(&xzbbox);
-        write_map_item(&world, &preview, &xzbbox, next_map_id(&world.join("data"))).unwrap();
+        write_map_item(
+            &world,
+            &preview,
+            &xzbbox,
+            next_map_id(&world.join("data")),
+            true,
+        )
+        .unwrap();
         assert!(map_file(&world, FIRST_MAP_ID + 6).exists());
 
         // A second run must not stack a second map item.
-        write_map_item(&world, &preview, &xzbbox, next_map_id(&world.join("data"))).unwrap();
+        write_map_item(
+            &world,
+            &preview,
+            &xzbbox,
+            next_map_id(&world.join("data")),
+            true,
+        )
+        .unwrap();
         let Value::Compound(level) = read_gzip_nbt(&world.join("level.dat")).unwrap() else {
             panic!("level root");
         };
@@ -1460,6 +1564,7 @@ mod tests {
             &PreviewAccumulator::new(&xzbbox),
             &xzbbox,
             FIRST_MAP_ID,
+            true,
         )
         .unwrap();
         two_areas(&world);

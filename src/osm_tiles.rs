@@ -3,6 +3,8 @@
 //! One PMTiles file per continent on static hosting, baked by the `arnis-tiles` tool. A run
 //! range-fetches only the z13 tiles its bbox covers and caches them on disk.
 
+mod covered_streams;
+
 use crate::coordinate_system::geographic::LLBBox;
 use crate::osm_parser::{OsmData, OsmElement, OsmMember};
 use crate::overture::pmtiles::{self, Archive, TILE_TYPE_UNKNOWN};
@@ -321,7 +323,7 @@ pub(crate) fn local_coverage(dir: &Path, bbox: &LLBBox) -> Option<LocalCoverage>
 }
 
 fn client() -> Result<Client> {
-    Client::builder()
+    crate::phone::http()
         // A host that never answers would otherwise hold off the Overpass fallback for 2 min.
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
@@ -429,7 +431,7 @@ struct Collected {
 pub fn fetch_data_from_tiles(bbox: LLBBox, base_url: &str, scale: f64) -> Result<OsmData> {
     println!("{} Fetching data from the tile archive...", "[1/7]".bold());
     emit_gui_progress_update(1.0, "Downloading data...");
-    let (data, tiles_read, bytes, built) = read_tiles(bbox, base_url, max_area_km2(scale))?;
+    let (data, tiles_read, bytes, built) = read_tiles(bbox, base_url, max_area_km2(scale), true)?;
     if tiles_read == 0 {
         println!("The tile archive holds nothing here: open sea or empty land");
         emit_gui_progress_update(5.0, "");
@@ -452,7 +454,7 @@ pub fn fetch_data_from_tiles(bbox: LLBBox, base_url: &str, scale: f64) -> Result
 /// [`fetch_data_from_tiles`] without progress output, held to the scale 1 limit: the facade
 /// fetch reads real buildings whatever the world's scale.
 pub fn fetch_data_from_tiles_quietly(bbox: LLBBox, base_url: &str) -> Result<OsmData> {
-    read_tiles(bbox, base_url, AREA_KM2_AT_SCALE_1).map(|(data, ..)| data)
+    read_tiles(bbox, base_url, AREA_KM2_AT_SCALE_1, true).map(|(data, ..)| data)
 }
 
 /// [`fetch_data_from_tiles`] without progress output, held to the limit at `scale`.
@@ -461,7 +463,13 @@ pub fn fetch_data_from_tiles_quietly_at(
     base_url: &str,
     scale: f64,
 ) -> Result<OsmData> {
-    read_tiles(bbox, base_url, max_area_km2(scale)).map(|(data, ..)| data)
+    read_tiles(bbox, base_url, max_area_km2(scale), true).map(|(data, ..)| data)
+}
+
+/// As `fetch_data_from_tiles_quietly_at`, for rivers and coasts alone: whether a stream runs
+/// under houses is not looked at.
+pub fn fetch_rivers_from_tiles(bbox: LLBBox, base_url: &str, scale: f64) -> Result<OsmData> {
+    read_tiles(bbox, base_url, max_area_km2(scale), false).map(|(data, ..)| data)
 }
 
 /// Whether a read of `bbox` comes wholly from the cache or a local archive.
@@ -514,119 +522,448 @@ fn size_limit(bbox: &LLBBox, max_area_km2: f64) -> Result<()> {
     Ok(())
 }
 
-/// The area's data, the tiles read, the bytes fetched and the bake dates of the archives used.
-fn read_tiles(
-    bbox: LLBBox,
-    base_url: &str,
-    max_area_km2: f64,
-) -> Result<(OsmData, usize, u64, Vec<String>)> {
-    size_limit(&bbox, max_area_km2)?;
-    let client = client()?;
-    let manifest = manifest(&client, base_url)?;
+/// Why a tile of a local archive folder is asked of the public archive.
+struct Trouble {
+    tile: (u32, u32),
+    reason: &'static str,
+    detail: String,
+    /// The archive file whose failure took the tile, for one event per file.
+    file: Option<String>,
+}
+
+/// What a read has gathered so far, across the archives (local and public) it opened.
+#[derive(Default)]
+struct TileRead {
+    collected: Collected,
+    /// Relation id -> the opened archives whose tiles carried it.
+    seen_in: HashMap<u64, Vec<usize>>,
+    opened: Vec<Archive>,
+    /// Only AOT2 archives hold whole relations; AOT1 ones are not searched for them.
+    aot2: Vec<bool>,
+    tiles_read: usize,
+    bytes: u64,
+    built: Vec<String>,
+}
+
+/// The archive index at `base_url`, checked against what this build reads.
+fn checked_manifest(client: &Client, base_url: &str) -> Result<Manifest> {
+    let manifest = manifest(client, base_url)?;
     if manifest.zoom != ZOOM {
         return Err(format!(
             "archive is zoom {} but this build reads zoom {ZOOM}",
             manifest.zoom
         ));
     }
-
-    let (xs, xe, ys, ye) = pmtiles::tile_range(&bbox, ZOOM);
-    let wanted: Vec<(u32, u32)> = (xs..=xe)
-        .flat_map(|x| (ys..=ye).map(move |y| (x, y)))
-        .collect();
-
-    let mut collected = Collected::default();
-    let mut tiles_read = 0usize;
-    let mut bytes = 0u64;
-    let mut built: Vec<String> = Vec::new();
-
     if manifest.cell_zoom > ZOOM {
         return Err(format!(
             "archive index has cell zoom {} above zoom {ZOOM}",
             manifest.cell_zoom
         ));
     }
-    let shift = ZOOM - manifest.cell_zoom;
-    let side = 1u32 << manifest.cell_zoom;
-    let cells: HashSet<u32> = wanted
+    Ok(manifest)
+}
+
+impl TileRead {
+    /// Reads `wanted` from the archives of `manifest` at `base_url`; returns the tiles that held
+    /// data. Without `troubles` any error fails the read. With it, an unopenable archive or an
+    /// unreadable tile is listed there (as are tiles of cells no archive lists) and the read
+    /// goes on. Tiles in `peek` are lookups whose answer is optional: offline, a cache miss on
+    /// them is no miss of the run.
+    #[allow(clippy::too_many_arguments)]
+    fn read_set(
+        &mut self,
+        client: &Client,
+        base_url: &str,
+        manifest: &Manifest,
+        bbox: &LLBBox,
+        wanted: &[(u32, u32)],
+        mut troubles: Option<&mut Vec<Trouble>>,
+        peek: &HashSet<(u32, u32)>,
+    ) -> Result<HashSet<(u32, u32)>> {
+        let mut with_data = HashSet::new();
+        let shift = ZOOM - manifest.cell_zoom;
+        let side = 1u32 << manifest.cell_zoom;
+        let cell_of = |(x, y): (u32, u32)| (y >> shift) * side + (x >> shift);
+        let cells: HashSet<u32> = wanted.iter().map(|t| cell_of(*t)).collect();
+        let peek_of = |t: &(u32, u32)| peek.contains(t).then(crate::net::peek);
+        let all_peek = wanted.iter().all(|t| peek.contains(t));
+
+        if let Some(list) = troubles.as_deref_mut() {
+            for t in wanted {
+                let cell = HashSet::from([cell_of(*t)]);
+                if !manifest
+                    .archives
+                    .iter()
+                    .any(|a| a.file_is_safe() && a.covers(&cell, bbox))
+                {
+                    list.push(Trouble {
+                        tile: *t,
+                        reason: "cell-not-covered",
+                        detail: String::new(),
+                        file: None,
+                    });
+                }
+            }
+        }
+
+        for entry in manifest.archives.iter().filter(|a| a.covers(&cells, bbox)) {
+            // The tiles whose cell this archive holds: an archive's failure is theirs.
+            let own = || -> Vec<(u32, u32)> {
+                wanted
+                    .iter()
+                    .filter(|t| entry.covers(&HashSet::from([cell_of(**t)]), bbox))
+                    .copied()
+                    .collect()
+            };
+            let file_trouble = |list: &mut Vec<Trouble>, reason: &'static str, detail: String| {
+                for t in own() {
+                    list.push(Trouble {
+                        tile: t,
+                        reason,
+                        detail: detail.clone(),
+                        file: Some(entry.file.clone()),
+                    });
+                }
+            };
+            if !entry.file_is_safe() {
+                let e = format!("archive index has an unusable name: {:?}", entry.file);
+                match troubles.as_deref_mut() {
+                    Some(list) => {
+                        file_trouble(list, "archive-unusable", e);
+                        continue;
+                    }
+                    None => return Err(e),
+                }
+            }
+            let url = format!("{}/{}", base_url.trim_end_matches('/'), entry.file);
+            let local = pmtiles::local_path(base_url).is_some();
+            // A local archive is read in place; copying it into the cache would only double it.
+            let cache = cache_root_for(base_url)
+                .filter(|_| !local)
+                .map(|d| d.join(&entry.file));
+            let opened = {
+                let _g = all_peek.then(crate::net::peek);
+                Archive::open_allowing(client, &url, cache, &[TILE_TYPE_UNKNOWN])
+            };
+            let mut archive = match (opened, troubles.as_deref_mut()) {
+                (Ok(a), _) => a,
+                (Err(e), Some(list)) => {
+                    let missing = pmtiles::local_path(&url).is_some_and(|p| !p.exists());
+                    let reason = if missing {
+                        "archive-missing"
+                    } else {
+                        "archive-unreadable"
+                    };
+                    file_trouble(list, reason, e);
+                    continue;
+                }
+                (Err(e), None) => return Err(e),
+            };
+
+            let mut located = Vec::new();
+            for (x, y) in wanted {
+                let found = {
+                    let _g = peek_of(&(*x, *y));
+                    archive.locate(client, ZOOM, *x, *y)
+                };
+                match (found, troubles.as_deref_mut()) {
+                    (Ok(Some(loc)), _) => located.push((*x, *y, loc)),
+                    (Ok(None), _) => {}
+                    (Err(e), Some(list)) => {
+                        if own().contains(&(*x, *y)) {
+                            list.push(Trouble {
+                                tile: (*x, *y),
+                                reason: "locate-failed",
+                                detail: e,
+                                file: None,
+                            });
+                        }
+                    }
+                    (Err(e), None) => return Err(e),
+                }
+            }
+            let k = self.opened.len();
+            let mut is_aot2 = false;
+            let tiles_before = self.tiles_read;
+            // Fetched and decompressed in parallel: a large bbox is dozens of tiles, and serially
+            // that is dominated by round trips (72 tiles took 94s, most of it waiting). In batches,
+            // so a large area holds one batch of tiles rather than all of them.
+            for batch in located.chunks(TILE_BATCH) {
+                // Decoded here too, so only the merge below runs on one thread.
+                let fetched: Vec<Result<Option<(u64, bool, DecodedTile)>>> = batch
+                    .par_iter()
+                    .map(|(x, y, loc)| {
+                        let _g = peek_of(&(*x, *y));
+                        let raw = archive.tile(client, ZOOM, *x, *y, *loc)?;
+                        let (on_wire, plain) = unpack(raw, &format!("tile {ZOOM}/{x}/{y}"))?;
+                        if plain.is_empty() {
+                            return Ok(None);
+                        }
+                        let tile = decode(&plain)?;
+                        Ok(Some((on_wire, plain.starts_with(b"AOT2"), tile)))
+                    })
+                    .collect();
+                for ((x, y, _), fetched_tile) in batch.iter().zip(fetched) {
+                    let fetched_tile = match (fetched_tile, troubles.as_deref_mut()) {
+                        (Ok(t), _) => t,
+                        (Err(e), Some(list)) => {
+                            list.push(Trouble {
+                                tile: (*x, *y),
+                                reason: "tile-unreadable",
+                                detail: e,
+                                file: None,
+                            });
+                            continue;
+                        }
+                        (Err(e), None) => return Err(e),
+                    };
+                    let Some((on_wire, aot2_tile, tile)) = fetched_tile else {
+                        continue;
+                    };
+                    self.bytes += on_wire;
+                    is_aot2 |= aot2_tile;
+                    for r in &tile.relations {
+                        let list = self.seen_in.entry(r.0).or_default();
+                        if list.last() != Some(&k) {
+                            list.push(k);
+                        }
+                    }
+                    absorb(tile, &mut self.collected);
+                    self.tiles_read += 1;
+                    with_data.insert((*x, *y));
+                }
+            }
+            if self.tiles_read > tiles_before {
+                let date = entry
+                    .built
+                    .as_deref()
+                    .filter(|b| !b.is_empty())
+                    .map_or_else(|| "undated".to_string(), display_date);
+                if !self.built.contains(&date) {
+                    self.built.push(date);
+                }
+            }
+            self.opened.push(archive);
+            self.aot2.push(is_aot2);
+        }
+        Ok(with_data)
+    }
+}
+
+/// A local archive folder, with the public archive for what it cannot serve: tiles it cannot
+/// read, archives it cannot open, cells it does not list, or the whole area when its index is
+/// gone. A tile absent from an archive that lists the tile's cell is a hole (the same bake
+/// wrote every tile it had). Every fallback is logged ([`crate::local_fallback`]); an `Err`
+/// sends the area to Overpass as before.
+fn read_local_with_fallback(
+    r: &mut TileRead,
+    client: &Client,
+    base_url: &str,
+    bbox: &LLBBox,
+    wanted: &[(u32, u32)],
+) -> Result<()> {
+    use crate::local_fallback::{event, zxy, Outcome, Source};
+    let mut troubles: Vec<Trouble> = Vec::new();
+    let mut index_trouble = None;
+    match checked_manifest(client, base_url) {
+        Ok(m) => {
+            r.read_set(
+                client,
+                base_url,
+                &m,
+                bbox,
+                wanted,
+                Some(&mut troubles),
+                &HashSet::new(),
+            )?;
+        }
+        Err(e) => {
+            let index = pmtiles::local_path(base_url).map(|d| d.join("archives.json"));
+            let reason = if index.is_some_and(|p| !p.exists()) {
+                "index-missing"
+            } else {
+                "index-unreadable"
+            };
+            index_trouble = Some((reason, e));
+            troubles.extend(wanted.iter().map(|t| Trouble {
+                tile: *t,
+                reason,
+                detail: String::new(),
+                file: None,
+            }));
+        }
+    }
+    if troubles.is_empty() {
+        return Ok(());
+    }
+    // A cell the local index does not list (open sea, or a region it lacks) is only looked up.
+    let peek: HashSet<(u32, u32)> = troubles
         .iter()
-        .map(|(x, y)| (y >> shift) * side + (x >> shift))
+        .filter(|t| t.reason == "cell-not-covered")
+        .map(|t| t.tile)
+        .collect();
+    let mut asked: Vec<(u32, u32)> = troubles.iter().map(|t| t.tile).collect();
+    asked.sort_unstable();
+    asked.dedup();
+    let must = asked.iter().any(|t| !peek.contains(t));
+
+    let public = DEFAULT_OSM_TILES_URL;
+    let mut failed: HashSet<(u32, u32)> = HashSet::new();
+    let mut got: HashSet<(u32, u32)> = HashSet::new();
+    let public_manifest = {
+        let _g = (!must).then(crate::net::peek);
+        checked_manifest(client, public)
+    };
+    match public_manifest {
+        Ok(pm) => {
+            let mut ptroubles = Vec::new();
+            got = r.read_set(
+                client,
+                public,
+                &pm,
+                bbox,
+                &asked,
+                Some(&mut ptroubles),
+                &peek,
+            )?;
+            // A cell the public index does not list either is a hole.
+            failed.extend(
+                ptroubles
+                    .iter()
+                    .filter(|t| t.reason != "cell-not-covered")
+                    .map(|t| t.tile),
+            );
+        }
+        Err(e) => {
+            if !must {
+                return Ok(());
+            }
+            eprintln!("Warning: public OSM tile archive unavailable for the fallback ({e})");
+            failed.extend(asked.iter().copied());
+        }
+    }
+    let outcome = |t: &(u32, u32)| {
+        if got.contains(t) {
+            Outcome::Ok
+        } else if failed.contains(t) {
+            Outcome::Failed
+        } else {
+            Outcome::Hole
+        }
+    };
+    let worst = |tiles: &mut dyn Iterator<Item = (u32, u32)>| {
+        let all: Vec<Outcome> = tiles.map(|t| outcome(&t)).collect();
+        if all.contains(&Outcome::Failed) {
+            Outcome::Failed
+        } else if all.contains(&Outcome::Ok) {
+            Outcome::Ok
+        } else {
+            Outcome::Hole
+        }
+    };
+
+    // The index or an archive file: one event for the file, not one per tile.
+    if let Some((reason, e)) = index_trouble {
+        let result = worst(&mut asked.iter().copied());
+        event(
+            Source::Osm,
+            "file",
+            reason,
+            result,
+            &format!("{base_url}: {e}"),
+        );
+    } else {
+        let mut files: Vec<(&str, &'static str, &str)> = troubles
+            .iter()
+            .filter_map(|t| t.file.as_deref().map(|f| (f, t.reason, t.detail.as_str())))
+            .collect();
+        files.sort_unstable();
+        files.dedup_by(|a, b| a.0 == b.0);
+        for (file, reason, detail) in files {
+            let result = worst(
+                &mut troubles
+                    .iter()
+                    .filter(|t| t.file.as_deref() == Some(file))
+                    .map(|t| t.tile),
+            );
+            event(
+                Source::Osm,
+                "file",
+                reason,
+                result,
+                &format!("{file}: {detail}"),
+            );
+        }
+        let mut seen = HashSet::new();
+        for t in troubles.iter().filter(|t| t.file.is_none()) {
+            if !seen.insert(t.tile) {
+                continue;
+            }
+            let result = outcome(&t.tile);
+            // A lookup that found nothing online either is the hole it looked like.
+            if t.reason == "cell-not-covered" && result == Outcome::Hole {
+                continue;
+            }
+            event(
+                Source::Osm,
+                &zxy(ZOOM, t.tile.0, t.tile.1),
+                t.reason,
+                result,
+                &t.detail,
+            );
+        }
+    }
+    let lost = asked
+        .iter()
+        .filter(|t| !peek.contains(t) && failed.contains(t))
+        .count();
+    if lost > 0 {
+        return Err(format!(
+            "{lost} tile(s) the local archive could not serve are not in the public archive either"
+        ));
+    }
+    Ok(())
+}
+
+/// The area's data, the tiles read, the bytes fetched and the bake dates of the archives used.
+fn read_tiles(
+    bbox: LLBBox,
+    base_url: &str,
+    max_area_km2: f64,
+    judge_streams: bool,
+) -> Result<(OsmData, usize, u64, Vec<String>)> {
+    size_limit(&bbox, max_area_km2)?;
+    let client = client()?;
+
+    let (xs, xe, ys, ye) = pmtiles::tile_range(&bbox, ZOOM);
+    let wanted: Vec<(u32, u32)> = (xs..=xe)
+        .flat_map(|x| (ys..=ye).map(move |y| (x, y)))
         .collect();
 
-    // Relation id -> the opened archives whose tiles carried it.
-    let mut seen_in: HashMap<u64, Vec<usize>> = HashMap::new();
-    let mut opened: Vec<Archive> = Vec::new();
-    // Only AOT2 archives hold whole relations; AOT1 ones are not searched for them.
-    let mut aot2: Vec<bool> = Vec::new();
-    for entry in manifest.archives.iter().filter(|a| a.covers(&cells, &bbox)) {
-        if !entry.file_is_safe() {
-            return Err(format!(
-                "archive index has an unusable name: {:?}",
-                entry.file
-            ));
-        }
-        let url = format!("{}/{}", base_url.trim_end_matches('/'), entry.file);
-        // A local archive is read in place; copying it into the cache would only double it.
-        let cache = cache_root_for(base_url)
-            .filter(|_| pmtiles::local_path(base_url).is_none())
-            .map(|d| d.join(&entry.file));
-        let mut archive = Archive::open_allowing(&client, &url, cache, &[TILE_TYPE_UNKNOWN])?;
-
-        let mut located = Vec::new();
-        for (x, y) in &wanted {
-            if let Some(loc) = archive.locate(&client, ZOOM, *x, *y)? {
-                located.push((*x, *y, loc));
-            }
-        }
-        let k = opened.len();
-        let mut is_aot2 = false;
-        let tiles_before = tiles_read;
-        // Fetched and decompressed in parallel: a large bbox is dozens of tiles, and serially
-        // that is dominated by round trips (72 tiles took 94s, most of it waiting). In batches,
-        // so a large area holds one batch of tiles rather than all of them.
-        for batch in located.chunks(TILE_BATCH) {
-            // Decoded here too, so only the merge below runs on one thread.
-            let fetched: Vec<Result<Option<(u64, bool, DecodedTile)>>> = batch
-                .par_iter()
-                .map(|(x, y, loc)| {
-                    let raw = archive.tile(&client, ZOOM, *x, *y, *loc)?;
-                    let (on_wire, plain) = unpack(raw, &format!("tile {ZOOM}/{x}/{y}"))?;
-                    if plain.is_empty() {
-                        return Ok(None);
-                    }
-                    let tile = decode(&plain)?;
-                    Ok(Some((on_wire, plain.starts_with(b"AOT2"), tile)))
-                })
-                .collect();
-            for fetched_tile in fetched {
-                let Some((on_wire, aot2_tile, tile)) = fetched_tile? else {
-                    continue;
-                };
-                bytes += on_wire;
-                is_aot2 |= aot2_tile;
-                for r in &tile.relations {
-                    let list = seen_in.entry(r.0).or_default();
-                    if list.last() != Some(&k) {
-                        list.push(k);
-                    }
-                }
-                absorb(tile, &mut collected);
-                tiles_read += 1;
-            }
-        }
-        if tiles_read > tiles_before {
-            let date = entry
-                .built
-                .as_deref()
-                .filter(|b| !b.is_empty())
-                .map_or_else(|| "undated".to_string(), display_date);
-            if !built.contains(&date) {
-                built.push(date);
-            }
-        }
-        opened.push(archive);
-        aot2.push(is_aot2);
+    let mut r = TileRead::default();
+    if pmtiles::local_path(base_url).is_some() && crate::local_fallback::enabled() {
+        read_local_with_fallback(&mut r, &client, base_url, &bbox, &wanted)?;
+    } else {
+        let manifest = checked_manifest(&client, base_url)?;
+        r.read_set(
+            &client,
+            base_url,
+            &manifest,
+            &bbox,
+            &wanted,
+            None,
+            &HashSet::new(),
+        )?;
     }
+    let TileRead {
+        mut collected,
+        seen_in,
+        mut opened,
+        aot2,
+        tiles_read,
+        mut bytes,
+        built,
+    } = r;
 
     if tiles_read == 0 {
         // The public archive covers the whole planet, so a selection that an archive covering it
@@ -713,6 +1050,39 @@ fn read_tiles(
                 skipped.len()
             )
             .yellow()
+        );
+    }
+
+    if !judge_streams {
+        return Ok((assemble(collected, &bbox), tiles_read, bytes, built));
+    }
+    let (covered, unjudged) = covered_streams::mark(
+        &mut collected,
+        &bbox,
+        wanted.into_iter().collect(),
+        |tiles| {
+            let mut more = TileRead::default();
+            if pmtiles::local_path(base_url).is_some() && crate::local_fallback::enabled() {
+                read_local_with_fallback(&mut more, &client, base_url, &bbox, tiles).ok()?;
+            } else {
+                let manifest = checked_manifest(&client, base_url).ok()?;
+                more.read_set(
+                    &client,
+                    base_url,
+                    &manifest,
+                    &bbox,
+                    tiles,
+                    None,
+                    &HashSet::new(),
+                )
+                .ok()?;
+            }
+            Some(more.collected)
+        },
+    );
+    if covered + unjudged > 0 {
+        println!(
+            "Streams: {covered} piped under buildings, {unjudged} left open as too long to judge"
         );
     }
 
@@ -1273,7 +1643,12 @@ mod tests {
 
     #[test]
     fn a_box_past_the_area_limit_is_refused_before_any_request() {
-        let Err(e) = read_tiles(square(50.0, 26_000.0), "http://127.0.0.1:9/v1", 25_000.0) else {
+        let Err(e) = read_tiles(
+            square(50.0, 26_000.0),
+            "http://127.0.0.1:9/v1",
+            25_000.0,
+            true,
+        ) else {
             panic!("a 26,000 km² box was read at scale 1");
         };
         assert!(e.starts_with("that area needs 2"), "{e}");
@@ -1322,7 +1697,7 @@ mod tests {
             r#"{"zoom":13,"archives":[{"file":"ro.pmtiles","min_lat":43.6,"min_lon":20.2,"max_lat":48.3,"max_lon":29.7}]}"#,
         )
         .unwrap();
-        let client = Client::new();
+        let client = crate::phone::client();
         let m = manifest(&client, dir.path().to_str().unwrap()).unwrap();
         assert_eq!((m.zoom, m.archives[0].file.as_str()), (13, "ro.pmtiles"));
         assert!(manifest(&client, dir.path().join("none").to_str().unwrap()).is_err());
@@ -1343,7 +1718,21 @@ mod tests {
         )
         .unwrap();
         let munich = LLBBox::new(48.13, 11.56, 48.14, 11.58).unwrap();
-        let Err(e) = read_tiles(munich, dir.path().to_str().unwrap(), 25_000.0) else {
+        // This fork's local archives fall back to the public one for a cell they lack, which
+        // would read Munich online; the test is about the gap, so the fallback is off.
+        // The variable is the process's: one test at a time sets it, and it is put back even
+        // if the read panics.
+        static FALLBACK_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                std::env::remove_var("ARNIS_LOCAL_FALLBACK");
+            }
+        }
+        let _lock = FALLBACK_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = Restore;
+        std::env::set_var("ARNIS_LOCAL_FALLBACK", "0");
+        let Err(e) = read_tiles(munich, dir.path().to_str().unwrap(), 25_000.0, true) else {
             panic!("a local archive read an area it does not hold as empty");
         };
         assert_eq!(e, "the tile archive has no data for this area");

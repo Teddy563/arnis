@@ -760,7 +760,8 @@ pub fn run(args: &Args, world_dir: &Path) -> Result<(), String> {
     // The window clears them in its start command, where a click may already have set them.
     PAUSE.store(false, Ordering::Release);
     STOP.store(false, Ordering::Release);
-    run_with(args, world_dir, std::env::args_os().skip(1).collect(), &[])
+    let argv = crate::settings_file::argv().into_iter().skip(1).collect();
+    run_with(args, world_dir, argv, &[])
 }
 
 /// `argv` with `--christmas` settled: as given, else as the job started (off if older), else today.
@@ -1684,6 +1685,8 @@ fn generation_options(argv: &[OsString]) -> Vec<String> {
 /// Options whose value is a path on this machine. A job does not keep them: a world may be shared.
 const PATH_OPTIONS: &[&str] = &[
     "--file",
+    "--mini-earth",
+    "--mini-data",
     "--polygon-file",
     "--osm-pbf",
     "--osm-tiles-url",
@@ -1697,10 +1700,20 @@ const PATH_OPTIONS: &[&str] = &[
     "--mapillary-facades-dir",
     "--mapillary-debug-dir",
     "--mapillary-facade-debug-dir",
+    "--structure-data",
+    "--city-table",
+    "--village-table",
+    "--local-data",
+    "--overture-pmtiles",
+    "--elevation-pmtiles",
+    "--cells",
+    "--server-earth",
+    "--settings",
+    "--save-settings",
 ];
 
 /// Options whose value is a server, which a job keeps without user name, password or query.
-const URL_OPTIONS: &[&str] = &["--overpass-url", "--osm-pbf-url"];
+const URL_OPTIONS: &[&str] = &["--overpass-url", "--osm-pbf-url", "--mini-source"];
 
 /// `--name` or `--name=value` as a job keeps it: none for a path, a server without its
 /// credentials or query.
@@ -1979,6 +1992,11 @@ fn run_piece_until(
                             crate::progress::MESSAGE_ONLY,
                             notice,
                         );
+                    }
+                }
+                Some("warning") => {
+                    if let Some(message) = record["message"].as_str() {
+                        crate::progress::warn(message);
                     }
                 }
                 Some("done") => {

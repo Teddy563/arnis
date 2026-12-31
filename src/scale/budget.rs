@@ -173,7 +173,7 @@ fn piece_downloads(allowance: u32, workers: usize) -> u32 {
 
 /// Sizing for a job of `pieces` pieces, the largest `piece_regions` regions.
 pub fn sizing(args: &Args, pieces: usize, piece_regions: u64) -> Sizing {
-    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let cores = crate::phone::cap(std::thread::available_parallelism().map_or(4, |n| n.get()));
     let budget = args
         .thread_count()
         .unwrap_or(cores * CPU_TARGET / 100)

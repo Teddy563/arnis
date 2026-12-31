@@ -14,6 +14,7 @@ pub mod helicopter;
 pub mod hollywood_sign;
 pub mod jetbridge;
 pub mod lighthouse;
+pub mod lm;
 pub mod plane;
 pub mod playground;
 pub mod reichstag;
@@ -53,9 +54,23 @@ pub struct PropSet(u16);
 impl PropSet {
     pub const ALL: PropSet = PropSet((1 << (Prop::Windturbine as u16 + 1)) - 1);
     pub const NONE: PropSet = PropSet(0);
+    /// What ruins keep by default: no cranes, wind turbines and other tall or new machines.
+    pub const RUINS: PropSet = PropSet(
+        Self::ALL.0
+            & !((1 << Prop::Crane as u16)
+                | (1 << Prop::Excavator as u16)
+                | (1 << Prop::Helicopter as u16)
+                | (1 << Prop::Jetbridge as u16)
+                | (1 << Prop::Starship as u16)
+                | (1 << Prop::Windturbine as u16)),
+    );
 
     pub fn has(self, prop: Prop) -> bool {
         self.0 & (1 << prop as u16) != 0
+    }
+
+    pub fn without(self, prop: Prop) -> PropSet {
+        PropSet(self.0 & !(1 << prop as u16))
     }
 
     /// `all`, `none`, or a comma list of families.
@@ -75,6 +90,17 @@ impl PropSet {
         }
         Ok(set)
     }
+}
+
+/// Whether a column within `r` of (x, z) is water on the map: a lake, a pond or a fountain's
+/// basin, which no crane or excavator stands in.
+pub(crate) fn over_water(
+    editor: &crate::world_editor::WorldEditor,
+    x: i32,
+    z: i32,
+    r: i32,
+) -> bool {
+    (-r..=r).any(|dx| (-r..=r).any(|dz| editor.water_at(x + dx, z + dz)))
 }
 
 #[cfg(test)]

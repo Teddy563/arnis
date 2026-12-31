@@ -109,6 +109,15 @@ impl SavedRegion {
         self.read(x, z, |nbt| parse(nbt, false).map(|c| c.map(Box::new)))
     }
 
+    /// `InhabitedTime` and `LastUpdate` of the chunk at local `(x, z)`.
+    pub fn visits(&self, x: i32, z: i32) -> Saved<(i64, i64)> {
+        self.read(x, z, |nbt| {
+            fastnbt::from_bytes::<ChunkVisits>(nbt)
+                .ok()
+                .map(|c| Some((c.inhabited, c.saved)))
+        })
+    }
+
     /// The `Y` of each section of the chunk at local `(x, z)` that holds a block, read without
     /// its block data.
     pub fn block_ys(&self, x: i32, z: i32) -> Saved<Vec<i8>> {
@@ -181,6 +190,14 @@ struct ChunkNbt {
 struct ChunkFloor {
     #[serde(rename = "yPos")]
     y_pos: Option<i32>,
+}
+
+#[derive(Deserialize)]
+struct ChunkVisits {
+    #[serde(rename = "InhabitedTime", default)]
+    inhabited: i64,
+    #[serde(rename = "LastUpdate", default)]
+    saved: i64,
 }
 
 /// Arnis and the game write `minecraft:full`; older saves wrote `full`.
@@ -293,7 +310,7 @@ fn parse(nbt: &[u8], keep_air: bool) -> Option<Option<SavedChunk>> {
 }
 
 /// Arnis writes `{Name, Properties}`; 26.x writes a bare name, `{"": name}` in a mixed list, or `{id, properties}`.
-fn palette_item(entry: Value) -> Option<PaletteItem> {
+pub(crate) fn palette_item(entry: Value) -> Option<PaletteItem> {
     let mut map = match entry {
         Value::String(name) => {
             return Some(PaletteItem {

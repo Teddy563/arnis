@@ -431,6 +431,9 @@ pub(crate) fn lane_line(
         .iter()
         .map(|n| (n.x as f64 + 0.5, n.z as f64 + 0.5))
         .collect();
+    let drives_on_left = nodes.first().map_or(drives_on_left, |n| {
+        super::traffic_lights::left_at(n.x, n.z, drives_on_left)
+    });
     let side = |(dx, dz): (f64, f64)| {
         if drives_on_left {
             (dz, -dx)
@@ -815,7 +818,8 @@ fn lane_offset(half: i32, count: usize, k: usize, two_way: bool) -> f64 {
 
 /// Deterministic noise for picking colours, kinds and paces.
 fn hash(a: u64, b: u64) -> u64 {
-    let mut h = a.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    let mut h = crate::deterministic_rng::seeded_v2(a).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     h ^= h >> 29;
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h ^ (h >> 32)
@@ -2561,8 +2565,8 @@ fn parks(kind: Kind) -> bool {
     !kind.is_long() && !kind.racing()
 }
 
-#[cfg(test)]
-fn parked_look(h: u64, headroom: f64) -> Option<Look> {
+/// The car parked where the hash `h` falls, at 1:1 and no taller than `headroom` blocks.
+pub(crate) fn parked_look(h: u64, headroom: f64) -> Option<Look> {
     parked_kind(h, headroom).map(|(kind, colour)| kind.look(colour))
 }
 
