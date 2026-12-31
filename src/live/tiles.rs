@@ -65,6 +65,10 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         format!("--signage={}", value_name(&a.signage)),
         format!("--osm-tiles-url={}", a.osm_tiles_url),
     ];
+    // Not given stays not given: a piece then reads no online list.
+    if let Some(published) = a.published_models {
+        f.push(flag("published-models", published));
+    }
     if a.infinite_city {
         f.extend([
             "--infinite-city".to_string(),
@@ -575,6 +579,7 @@ mod tests {
             "--mode=terrain-only",
             "--no-3d",
             "--christmas=on",
+            "--published-models",
         ]);
         let manifest: crate::one_world::Manifest = serde_json::from_value(serde_json::json!({
             "version": 3, "created_with": "test", "created_at": 0, "origin_lat": 52.5,
@@ -595,6 +600,7 @@ mod tests {
         assert_eq!(back.signage, crate::args::SignageLevel::Full);
         assert_eq!(back.mode, crate::args::GenerationMode::TerrainOnly);
         assert!(back.christmas.is_on());
+        assert_eq!(back.published_models, Some(true));
 
         // A flat world keeps flat tiles, whatever the settings say now.
         let mut flat = manifest;

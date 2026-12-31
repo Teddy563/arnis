@@ -293,7 +293,7 @@ fn a_shortage_on_this_machine_is_no_answer_and_leaves_no_note() {
     assert_eq!((taken.asked, at_home.note((5, 6)).version), (0, 0));
     assert_eq!(
         taken.said(),
-        ["Building entries not refreshed (not asked for in a test): none is cached"]
+        ["Building entries not refreshed (not asked for in a test): none is cached, so the world is made without the published buildings"]
     );
     // A turn that does not come in time.
     let host = Host::new(|_, _| ok_body(square(&[("Q1", 1)]).as_bytes()));
@@ -406,7 +406,7 @@ fn a_host_that_refuses_limits_fails_or_stalls_leaves_what_is_cached() {
             &[(1, 2)],
         );
         assert!(taken.list.entries.is_empty(), "{why}");
-        assert!(taken.said()[0].ends_with("none is cached"), "{why}");
+        assert!(taken.said()[0].contains("none is cached"), "{why}");
     }
 }
 

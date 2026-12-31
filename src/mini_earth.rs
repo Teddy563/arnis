@@ -1266,7 +1266,7 @@ pub fn isolate(args: &mut crate::args::Args) -> Result<(), String> {
     // Set before `use_3d` goes off, so the bundled landmarks and props stay.
     args.props = Some(args.props());
     args.use_3d = false;
-    args.published_models = false;
+    args.published_models = Some(false);
     args.overture = false;
     args.no_tile_archive = args.file.is_some();
     args.field_parcels = None;

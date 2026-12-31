@@ -50,6 +50,7 @@ const SETTINGS = [
   { id: 'lidar-limit-group', kind: 'segmented', store: OWN, valueAttr: 'data-lidar-limit' },
   { id: 'post-apocalyptic-toggle', kind: 'checkbox', store: OWN },
   { id: 'christmas-group', kind: 'segmented', store: OWN, valueAttr: 'data-christmas' },
+  { id: 'published-buildings-group', kind: 'segmented', store: OWN, valueAttr: 'data-published-buildings' },
 
   // World
   { id: 'gamemode-group', kind: 'segmented', store: OWN, valueAttr: 'data-gamemode', preference: 'getGameMode' },

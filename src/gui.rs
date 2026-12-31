@@ -493,6 +493,8 @@ struct LiveStartOptions {
     lidar_max_mb: u32,
     overture_enabled: bool,
     use_3d_enabled: bool,
+    #[serde(default)]
+    published_models_enabled: Option<bool>,
     aws_only_elevation: bool,
     bake_lighting_enabled: bool,
     signage: String,
@@ -759,6 +761,7 @@ fn gui_live_start(options: LiveStartOptions) -> Result<(), String> {
     args.lidar_max_mb = options.lidar_max_mb;
     args.overture = options.overture_enabled;
     args.use_3d = options.use_3d_enabled;
+    args.published_models = options.published_models_enabled;
     args.aws_only_elevation = options.aws_only_elevation;
     args.bake_lighting = options.bake_lighting_enabled;
     args.signage = crate::args::SignageLevel::from_str_lossy(&options.signage);
@@ -3055,6 +3058,10 @@ fn piece_argv(args: &Args, world_path: &Path, flags: &[String]) -> Vec<std::ffi:
         format!("--facade-detail={}", name(&args.facade_detail)),
         format!("--facade-px={}", args.facade_px),
     ];
+    // Not given stays not given: a piece then reads no online list.
+    if let Some(published) = args.published_models {
+        values.push(format!("--published-models={published}"));
+    }
     let switches = [
         ("--fillground", args.fillground),
         ("--caves", args.caves),
@@ -3474,6 +3481,8 @@ fn gui_start_generation(
     lidar_max_mb: u32,
     overture_enabled: bool,
     use_3d_enabled: bool,
+    // The window's switch, in a One World too.
+    published_models_enabled: Option<bool>,
     disable_height_limit: bool,
     aws_only_elevation: bool,
     bake_lighting_enabled: bool,
@@ -3902,7 +3911,7 @@ fn gui_start_generation(
                 overture_source: crate::args::OvertureSource::Auto,
                 no_tile_archive: false,
                 use_3d: use_3d_enabled,
-                published_models: false,
+                published_models: published_models_enabled,
                 debug: false,
                 timeout: Some(std::time::Duration::from_secs(40)),
                 spawn_lat: None,

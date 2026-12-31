@@ -727,6 +727,24 @@
                   </div>
                 </div>
 
+                <div class="settings-row setting-tile is-wide">
+                  <label class="setting-label">
+                    <svg class="icon setting-icon" aria-hidden="true"><use href="#i-landmark"></use></svg>
+                    <span class="setting-text">
+                      <span class="setting-heading">
+                        <span data-localize="published_buildings">Published buildings</span><span class="tooltip-icon" data-tooltip-key="published_buildings_tip" data-tooltip="Single real buildings that the Arnis project publishes online are placed where they stand. They are read while the world is made; without internet the world is made without them. Needs 3D Models &amp; Props.">?</span>
+                      </span>
+                      <span class="setting-desc" data-localize="published_buildings_desc">Buildings from the online list of the Arnis project.</span>
+                    </span>
+                  </label>
+                  <div class="settings-control">
+                    <div class="segmented-control" id="published-buildings-group">
+                      <button type="button" class="segment active" data-default data-published-buildings="true" data-localize="published_buildings_on">On</button>
+                      <button type="button" class="segment" data-published-buildings="false" data-localize="published_buildings_off">Off</button>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="settings-row setting-tile">
                   <label for="interior-toggle" class="setting-label">
                     <svg class="icon setting-icon" aria-hidden="true"><use href="#i-house"></use></svg>

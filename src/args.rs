@@ -424,11 +424,11 @@ pub struct Args {
     #[arg(long = "no-3d", default_value_t = true, action = ArgAction::SetFalse)]
     pub use_3d: bool,
 
-    /// Building entries: single buildings read
-    /// from a list published online, so two runs on different days can differ. Off by default;
-    /// the other 3D models and props are not affected
-    #[arg(long, default_value_t = false, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
-    pub published_models: bool,
+    /// Building entries: single buildings read from a list published online, so two runs on
+    /// different days can differ. On by default; --one-world and --server-earth on the command
+    /// line leave it off unless given. The other 3D models and props are not affected
+    #[arg(long, action = ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    pub published_models: Option<bool>,
 
     /// Enable debug mode (optional)
     #[arg(long)]
@@ -1471,6 +1471,14 @@ impl Args {
     pub fn makes_street_room(&self) -> bool {
         self.street_room
             .unwrap_or(self.regional_style == RegionalStyle::On)
+    }
+
+    /// Whether this run reads the published building entries (`--published-models`). A One World
+    /// and server pieces stay without the online list unless asked: every piece must come out
+    /// alike, offline too.
+    pub fn places_published_models(&self) -> bool {
+        self.published_models
+            .unwrap_or(!self.one_world && self.server_earth.is_none())
     }
 
     /// Whether our own finished models stand on the map (`--own-models`).
@@ -4766,17 +4774,19 @@ mod tests {
     }
 
     #[test]
-    fn christmas_is_automatic_and_published_models_are_off() {
+    fn christmas_is_automatic_and_published_models_are_on_outside_one_world() {
         let parse =
             |extra: &[&str]| Args::parse_from(["arnis", "--bbox", "1,2,3,4"].iter().chain(extra));
         let args = parse(&[]);
         assert_eq!(args.christmas, ChristmasMode::Auto);
         assert!(
-            !args.published_models
+            args.places_published_models()
                 && args.use_3d
                 && parse(&[]).props() == crate::structures::PropSet::ALL
         );
-        assert!(parse(&["--published-models"]).published_models);
+        assert!(!parse(&["--published-models=false"]).places_published_models());
+        assert!(!parse(&["--one-world"]).places_published_models());
+        assert!(parse(&["--one-world", "--published-models"]).places_published_models());
     }
 
     #[test]

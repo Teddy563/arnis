@@ -25,7 +25,7 @@ Mode: Java, --one-world.
 | Option | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `--halo-blocks` | N | 0 | Blocks a single --one-world run builds past every side of its area without writing them, so trees and other features rooted in a neighbouring area, built by ... |
-| `--published-models` | true, false | false | Building entries: single buildings read from a list published online, so two runs on different days can differ |
+| `--published-models` | true, false | true, as main; false with `--one-world` and `--server-earth` unless given (the window passes its switch in One World too) | Building entries: single buildings read from a list published online, so two runs on different days can differ |
 
 ## Server Earth, cells, shell worlds
 
@@ -180,6 +180,7 @@ Mode: all map modes.
 | `--regional-animals` | switch | off | Put farm animals of the country on pastures and in villages |
 | `--no-parked-cars` | switch | off | Park no cars anywhere |
 | `--road-surface` | arnis, concrete, powder, terracotta | arnis | What asphalt roads are made of: arnis (gray concrete powder and cyan terracotta mixed), concrete (gray concrete only), powder (gray concrete powder only) or ... |
+| `--road-edge` | stairs, slabs, flat | stairs | The kerb where a sidewalk sits a block above a lowered street: stairs where the edge runs straight (the default), slabs (a half step everywhere) or flat (a full block). |
 | `--fit-road-slabs` | switch | off | Half steps in the colour of the road, its lines and bike lanes wherever it climbs a block, with or without --regional-style |
 | `--bike-lanes` | realistic, red, arnis | realistic | Cycle paths and lanes: realistic (with --regional-style on, the country's paint; a mapped colour wins), red (all red) or arnis (as before: paths red, no lanes ... |
 | `--mineplus-heights` | true, false | true | "Mineplus building heights": heights for buildings the map gives none, from the tiles of --height-tiles |

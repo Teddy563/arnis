@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 /// Whether this run reads the entries: with 3D models on, where it builds buildings on Earth.
 pub fn active(args: &Args) -> bool {
     args.use_3d
-        && args.published_models
+        && args.places_published_models()
         && !args.skip_objects()
         && args.buildings
         && args.body.is_earth()

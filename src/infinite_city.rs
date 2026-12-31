@@ -246,7 +246,7 @@ pub fn settings(args: &mut Args) -> Result<(), String> {
     args.no_tile_archive = true;
     args.overture = false;
     args.use_3d = false;
-    args.published_models = false;
+    args.published_models = Some(false);
     args.parked_cars = false;
     args.signage = SignageLevel::None;
     args.mob_spawning = MobSpawning::Off;

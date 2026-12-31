@@ -876,7 +876,7 @@ pub fn run_with(
     // A resumed job keeps the season it started in, unless on or off is asked for.
     let started = started_options(&world_dir.join(one_world::JOBS_DIR).join(&plan.name));
     // Where the choice is auto, a world keeps the season it began in.
-    let kept = one_world::Manifest::load(&world_dir)?.and_then(|m| m.christmas);
+    let kept = one_world::Manifest::load(world_dir)?.and_then(|m| m.christmas);
     let today = match kept {
         Some(true) if args.season_auto => ChristmasMode::On,
         Some(false) if args.season_auto => ChristmasMode::Off,

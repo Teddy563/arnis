@@ -166,7 +166,7 @@ impl Taken {
         let mut lines = Vec::new();
         if let Some(why) = &self.failed {
             let fallback = match self.known {
-                0 => "none is cached",
+                0 => "none is cached, so the world is made without the published buildings",
                 _ => "using what is cached",
             };
             lines.push(format!(

@@ -1709,7 +1709,7 @@ function initSettings() {
       refreshWorldRulesRows();
     });
   });
-  document.querySelectorAll('#world-type-group, #mob-spawning-group, #signage-group, #christmas-group, #field-water-group, #field-where-group, #field-crops-group, .segmented-control[id^="meld-"]').forEach((group) => {
+  document.querySelectorAll('#world-type-group, #mob-spawning-group, #signage-group, #christmas-group, #published-buildings-group, #field-water-group, #field-where-group, #field-crops-group, .segmented-control[id^="meld-"]').forEach((group) => {
     group.querySelectorAll(".segment").forEach((btn) => {
       btn.addEventListener("click", () => {
         group.querySelectorAll(".segment").forEach((b) => b.classList.remove("active"));
@@ -4467,6 +4467,7 @@ function refreshGenerationRows() {
     : fixed ? 'reason_world_set' : limits.elevation);
   setSegmentedRowAvailable('field-preset-group', !limits.fields, limits.fields);
   setSegmentedRowAvailable('christmas-group', !limits.christmas, limits.christmas);
+  setSegmentedRowAvailable('published-buildings-group', !limits.details, limits.details);
   setSegmentedRowAvailable('max-tree-size-group', !limits.treePack, limits.treePack);
   const signWhy = selectedWorldFormat === 'java' ? limits.details : 'reason_java';
   setSegmentedRowAvailable('signage-group', !signWhy, signWhy);
@@ -5768,6 +5769,7 @@ async function startLive(infiniteSeed = null) {
     lidarMaxMb: settings.lidarMaxMb,
     overtureEnabled: settings.overtureEnabled,
     use3dEnabled: settings.use3dEnabled,
+    publishedModelsEnabled: settings.publishedModels,
     awsOnlyElevation: settings.awsOnlyElevation,
     bakeLightingEnabled: settings.bakeLightingEnabled,
     signage: settings.signage,
@@ -6222,6 +6224,7 @@ function readGenerationSettings(oneWorld) {
     lidarMaxMb: lidarLimitMb(),
     overtureEnabled: enabledToggle("overture-toggle"),
     use3dEnabled: enabledToggle("use-3d-toggle"),
+    publishedModels: segment("published-buildings-group", "publishedBuildings", "true") === "true",
     disableHeightLimit: disableHeightLimit,
     awsOnlyElevation: oneWorld && typeof oneWorldInfo?.aws_only_elevation === 'boolean'
       ? oneWorldInfo.aws_only_elevation : enabledToggle('aws-only-elevation-toggle'),
@@ -6413,6 +6416,7 @@ async function startGeneration(confirmed = false, prewarm = false) {
       ...settings,
       bboxText: selectedBBox,
       ...generationTarget({ prewarm, oneWorld, savePath, worldPath }),
+      publishedModelsEnabled: settings.publishedModels,
       bedrockSavePath,
       luantiSavePath,
       hytaleSavePath,
