@@ -60,6 +60,17 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         flag("fit-road-slabs", a.fit_road_slabs),
         flag("rocks", a.scatter.rocks),
         flag("bushes", a.scatter.bushes),
+        flag("lidar", a.lidar),
+        format!("--lidar-max-mb={}", a.lidar_max_mb),
+        flag("garden-detail", a.garden_detail),
+        flag("measured-trees", a.measured_trees),
+        flag("measured-heights", a.measured_heights),
+        flag("measured-roofs", a.measured_roofs),
+        flag("mineplus-heights", a.mineplus_heights),
+        flag("road-grading", a.road_grading),
+        flag("lowered-streets", a.lowered_streets),
+        format!("--flood-level={}", a.flood_level),
+        format!("--cave-squeeze={}", a.cave_squeeze),
         format!("--overture-source={}", value_name(&a.overture_source)),
         format!("--fields={}", value_name(&a.fields)),
         format!("--max-tree-size={}", value_name(&a.max_tree_size)),
@@ -111,14 +122,50 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         {
             f.push(format!("--road-surface={}", v.get_name()));
         }
-        if a.road_edge != Default::default() {
-            if let Some(v) = clap::ValueEnum::to_possible_value(&a.road_edge) {
-                f.push(format!("--road-edge={}", v.get_name()));
-            }
-        }
         if a.vanilla_height {
             f.push("--vanilla-height".to_string());
         }
+    }
+    if a.road_edge != Default::default() {
+        f.push(format!("--road-edge={}", value_name(&a.road_edge)));
+    }
+    // A shell world: without these the tiles fill the ground down to the world floor.
+    if let Some(crust) = a.crust {
+        f.extend([
+            format!("--crust={crust}"),
+            format!("--crust-bedrock={}", a.crust_bedrock),
+            format!("--crust-skirt={}", a.crust_skirt),
+            flag("crust-skirt-skip-interior", a.crust_skirt_skip_interior),
+            flag("crust-ragged", a.crust_ragged),
+            format!("--crust-slope={}", a.crust_slope),
+            format!("--crust-reach={}", a.crust_reach),
+            format!("--edge-blocks={}", a.edge_blocks),
+            flag("crust-perp", a.crust_perp),
+        ]);
+    }
+    for (path, name) in [
+        (&a.field_parcels, "--field-parcels"),
+        (&a.local_data, "--local-data"),
+        (&a.overture_pmtiles, "--overture-pmtiles"),
+    ] {
+        if let Some(path) = path {
+            f.push(format!("{name}={}", path.display()));
+        }
+    }
+    if let Some(tiles) = &a.height_tiles {
+        f.push(format!("--height-tiles={tiles}"));
+    }
+    if let Some(seed) = a.cave_seed {
+        f.push(format!("--cave-seed={seed}"));
+    }
+    if let Some(blocks) = a.cave_coast {
+        f.push(format!("--cave-coast={blocks}"));
+    }
+    if let Some(y) = a.cave_datum_y {
+        f.push(format!("--cave-datum-y={y}"));
+    }
+    if let Some(version) = a.seed_version {
+        f.push(format!("--seed-version={version}"));
     }
     if manifest.height_multiplier != 1.0 {
         f.push(format!(
@@ -136,6 +183,7 @@ pub fn tile_flags(a: &Args, manifest: &crate::one_world::Manifest) -> Vec<String
         (a.no_tile_archive, "--no-tile-archive"),
         (manifest.aws_only_elevation, "--aws-only-elevation"),
         (a.bake_lighting, "--bake-lighting"),
+        (a.elevation_online_hires, "--elevation-online-hires"),
     ] {
         if on {
             f.push(name.to_string());
@@ -615,6 +663,37 @@ mod tests {
         argv.extend(tile_flags(&args, &flat));
         let back = Args::try_parse_from(argv).unwrap();
         assert_eq!(back.mode, crate::args::GenerationMode::GeoOnly);
+    }
+
+    #[test]
+    fn tiles_keep_the_shell_and_the_terrain_settings() {
+        let args = Args::parse_from([
+            "arnis",
+            "--bbox",
+            "0,0,0.01,0.01",
+            "--crust=8",
+            "--crust-bedrock=3",
+            "--crust-ragged=false",
+            "--edge-blocks=16",
+            "--lidar",
+            "--measured-trees=false",
+            "--flood-level=2",
+            "--cave-datum-y=-10",
+        ]);
+        let manifest: crate::one_world::Manifest = serde_json::from_value(serde_json::json!({
+            "version": 3, "created_with": "test", "created_at": 0, "origin_lat": 0.0,
+            "origin_lon": 0.0, "scale": 1.0, "ground_level": -62, "terrain": true,
+            "disable_height_limit": false, "aws_only_elevation": false, "elevation": null,
+            "next_area_id": 1, "areas": []
+        }))
+        .unwrap();
+        let mut argv = vec!["arnis".to_string(), "--bbox=1,2,3,4".to_string()];
+        argv.extend(tile_flags(&args, &manifest));
+        let back = Args::try_parse_from(argv).unwrap();
+        assert_eq!((back.crust, back.crust_bedrock), (Some(8), 3));
+        assert!(!back.crust_ragged && back.edge_blocks == 16);
+        assert!(back.lidar && !back.measured_trees);
+        assert_eq!((back.flood_level, back.cave_datum_y), (2.0, Some(-10)));
     }
 
     #[test]
