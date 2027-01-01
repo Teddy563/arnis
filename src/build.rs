@@ -118,6 +118,12 @@ fn pack_assets() {
     // The Live plugin is built from plugin/arnis-live (build.sh), not kept in git.
     let jar = Path::new("assets/arnis-live.jar");
     println!("cargo:rerun-if-changed={}", jar.display());
+    println!("cargo:rerun-if-env-changed=ARNIS_REQUIRE_LIVE");
+    // Release builds set this, so none leaves without the plugin.
+    assert!(
+        std::env::var_os("ARNIS_REQUIRE_LIVE").is_none() || jar.is_file(),
+        "assets/arnis-live.jar is missing: run plugin/arnis-live/build.sh first"
+    );
     fs::write(
         out.join("arnis-live.jar"),
         fs::read(jar).unwrap_or_default(),
