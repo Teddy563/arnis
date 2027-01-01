@@ -1,120 +1,94 @@
-<img src="assets/git/banner.png" width="100%" alt="Banner">
+# Arnis 3.7.0 beta 3
 
-# Arnis [![CI Build Status](https://github.com/louis-e/arnis/actions/workflows/ci-build.yml/badge.svg)](https://github.com/louis-e/arnis/actions) [<img alt="GitHub Release" src="https://img.shields.io/github/v/release/louis-e/arnis" />](https://github.com/louis-e/arnis/releases) [<img alt="GitHub Downloads (all assets, all releases" src="https://img.shields.io/github/downloads/louis-e/arnis/total" />](https://github.com/louis-e/arnis/releases) [![Download here](https://img.shields.io/badge/Download-here-green)](https://github.com/louis-e/arnis/releases) [![Discord](https://img.shields.io/discord/1326192999738249267?label=Discord&color=%237289da)](https://discord.gg/mA2g69Fhxq)
+This is a test version of a fork of [Arnis](https://github.com/louis-e/arnis) by Louis Erbkamm. It is not an official Arnis release. You get the official one at [arnismc.com](https://arnismc.com).
 
-Arnis creates complex and accurate Minecraft Java Edition (1.21.4+, or 1.21.1 and 1.20.1 for modpacks), Bedrock Edition, Luanti (Minetest) and Hytale worlds that reflect real-world geography, topography, and architecture.
+Arnis builds real places as Minecraft worlds. You pick an area on the map and press Start Generation. This beta changes how towns, water and nature look, and adds Mini Earth, Arnis Infinite and an Android app.
 
-This free and open source project is designed to handle large-scale geographic data from the real world and generate detailed Minecraft worlds. The algorithm processes geospatial data from OpenStreetMap as well as elevation data to create an accurate Minecraft representation of terrain and architecture.
-Generate your hometown, big cities, and natural landscapes with ease!
+![Paris, Arnis 3.6.0 on the left and this beta on the right](docs/beta3/paris.jpg)
 
-_**Want mobile generation or larger map sizes?** [MapSmith](https://arnismc.com/mapsmith/) generates worlds in your browser, no install required._
+The pictures on this page are rendered from generated worlds. They are not screenshots from the game, and the underwater ones have added fog.
 
-![Minecraft Preview](assets/git/preview.jpg)
-<i>This GitHub page and [arnismc.com](https://arnismc.com) are the only official project websites. Do not download Arnis from any other website.</i>
+## Towns
 
-## :keyboard: Usage
-<img width="60%" src="assets/git/gui.png"><br>
-Download the [latest release](https://github.com/louis-e/arnis/releases/) or [compile](#trophy-open-source) the project on your own.
+Houses get the walls, roofs, windows and shops of their region. Regional Style is on in the app. On the command line you turn it on with `--regional-style on`.
 
-Choose your area on the map using the rectangle tool, then simply click on <i>Start Generation</i>!
-Additionally, you can customize various generation settings, such as world scale, spawn point, or building interior generation.
+![A street corner in Patras, Greece](docs/beta3/patras.jpg)
 
-## 📚 Documentation
+The edge of a lowered street can be made of stairs or slabs, or left flat. Where a road climbs, the step is a grey slab close to the colour of the road.
 
-<img src="assets/git/documentation.png" width="100%" alt="Banner">
+### Region by region
 
-Full documentation is available in the [GitHub Wiki](https://github.com/louis-e/arnis/wiki/), covering topics such as generation settings, command line usage, technical explanations, FAQs and contribution guidelines.
+In each picture, Arnis 3.6.0 is on the left and this beta on the right. Both use the same map data.
 
-[backgroundvid.webm](https://github.com/user-attachments/assets/420acc19-a850-418e-8397-1a45b05582ab)
+| | |
+|---|---|
+| ![Colmar, France](docs/beta3/regions/colmar.jpg)<br>Colmar, France | ![Bergen, Norway](docs/beta3/regions/bergen.jpg)<br>Bergen, Norway |
+| ![Zermatt, Switzerland](docs/beta3/regions/zermatt.jpg)<br>Zermatt, Switzerland | ![London, United Kingdom](docs/beta3/regions/london.jpg)<br>London, United Kingdom |
+| ![Suzdal, Russia](docs/beta3/regions/suzdal.jpg)<br>Suzdal, Russia | ![Safranbolu, Turkey](docs/beta3/regions/safranbolu.jpg)<br>Safranbolu, Turkey |
+| ![Sidi Bou Said, Tunisia](docs/beta3/regions/sidi-bou-said.jpg)<br>Sidi Bou Said, Tunisia | ![Sanaa, Yemen](docs/beta3/regions/sanaa.jpg)<br>Sanaa, Yemen |
+| ![Jodhpur, India](docs/beta3/regions/jodhpur.jpg)<br>Jodhpur, India | ![Hoi An, Vietnam](docs/beta3/regions/hoi-an.jpg)<br>Hoi An, Vietnam |
+| ![Beijing, China](docs/beta3/regions/beijing.jpg)<br>Beijing, China | ![Seoul, South Korea](docs/beta3/regions/seoul.jpg)<br>Seoul, South Korea |
+| ![Olinda, Brazil](docs/beta3/regions/olinda.jpg)<br>Olinda, Brazil | ![Levittown, United States](docs/beta3/regions/levittown.jpg)<br>Levittown, United States |
+| ![Boston, United States](docs/beta3/regions/boston.jpg)<br>Boston, United States | ![Sydney, Australia](docs/beta3/regions/sydney.jpg)<br>Sydney, Australia |
 
-## :trophy: Open Source
-#### Key objectives of this project
-- **Modularity**: Ensure that all components (e.g., data fetching, processing, and world generation) are cleanly separated into distinct modules for better maintainability and scalability.
-- **Performance Optimization**: We aim to maintain strong performance and fast world generation.
-- **Comprehensive Documentation**: Detailed in-code documentation for a clear structure and logic.
-- **User-Friendly Experience**: Focus on making the project easy to use for end users.
-- **Cross-Platform Support**: We want this project to run smoothly on Windows, macOS, and Linux.
+Not every region is better yet. In southern Italy the new style brings little, and in Ostuni it looks worse than 3.6.0.
 
-#### How to contribute
-This project is open source and welcomes contributions from everyone! Whether you're interested in fixing bugs, improving performance, adding new features, or enhancing documentation, your input is valuable. Simply fork the repository, make your changes, and submit a pull request. Please respect the above-mentioned key objectives. Contributions of all levels are appreciated, and your efforts help improve this tool for everyone.
+## Building heights
 
-Command line Build: ```cargo run --release --no-default-features -- --output-dir="C:/YOUR_PATH/.minecraft/saves" --bbox="min_lat,min_lng,max_lat,max_lng"```<br>
-GUI Build: ```cargo run --release```<br>
+Many buildings on the map have no height. For 124.7 million of them, in 651 cities in 76 countries, this beta uses an estimate made from Google Open Buildings 2.5D Temporal.
 
-All command line options, like the generation modes, winter and One World, are explained on the [Command Line Usage](https://github.com/louis-e/arnis/wiki/Command-Line-Usage) wiki page.
+![Where buildings get an estimated height](docs/beta3/heights-map.png)
 
-After your pull request is merged, I will take care of regularly creating update releases which will include your changes.
+![A street in Cairo, without and with estimated heights](docs/beta3/cairo.jpg)
 
-If you are using Nix, you can run the program directly with `nix run github:louis-e/arnis -- --output-dir=YOUR_PATH/.minecraft/saves --bbox="min_lat,min_lng,max_lat,max_lng"`
+## Famous buildings
 
-## :star: Star History
+Arnis has a list of published buildings, and this beta loads them as Arnis does. Where that list has none, one of our 55 models can stand in. When both exist, only the published one is built.
 
-<a href="https://star-history.com/#louis-e/arnis&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=louis-e/arnis&Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=louis-e/arnis&Date&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=louis-e/arnis&Date&type=Date" />
- </picture>
-</a>
+## Water
 
-## :newspaper: Academic & Press Recognition
+The sea floor gets slopes, plants, patches of gravel and dirt and, in warm seas, coral reefs. Waterfalls marked on the map are built as falling water.
 
-<img src="assets/git/recognition.png" width="100%" alt="Banner">
+![Victoria Falls](docs/beta3/victoria-falls.jpg)
 
-Arnis has been recognized in various academic and press publications after gaining more attention in December 2024.
+![Niagara Falls](docs/beta3/niagara.jpg)
 
-[GitHub: Arnis turns any place on Earth into a Minecraft world](https://blog.github.com/open-source/maintainers/arnis-turns-any-place-on-earth-into-a-minecraft-world) [(Film)](https://www.youtube.com/watch?v=kyWeV-o1hDE)
+![A reef in the Maldives](docs/beta3/reef.jpg)
 
-[Building realistic Minecraft worlds with Open Data on AWS: How Arnis uses elevation datasets at scale](https://aws.amazon.com/de/blogs/publicsector/building-realistic-minecraft-worlds-with-open-data-on-aws-how-arnis-uses-elevation-datasets-at-scale/)
+![Kelp off the south coast of England](docs/beta3/kelp.jpg)
 
-[Floodcraft: Game-based Interactive Learning Environment using Minecraft for Flood Mitigation and Preparedness for K-12 Education](https://www.researchgate.net/publication/384644535_Floodcraft_Game-based_Interactive_Learning_Environment_using_Minecraft_for_Flood_Mitigation_and_Preparedness_for_K-12_Education)
+## Other kinds of worlds
 
-[Hackaday: Bringing OpenStreetMap Data into Minecraft](https://hackaday.com/2024/12/30/bringing-openstreetmap-data-into-minecraft/)
+- Mini Earth: the whole Earth made small, at 1:1000 (about 12 GB), 1:500 (about 48 GB) or 1:100 (about 1.2 TB). You can also build just a part of it.
+- Arnis Infinite: a made-up city with no end, built without map data
+- Live world: you play while Arnis builds the land, on a server on your computer. It always has the tall build height, up to Y 2031, and it uses the standard settings, so Regional Style is not in it yet.
+- Decay: weathered and damaged towns. In the app it is a look for Mini Earth, on the command line it works anywhere with `--style-decay`.
 
-[TomsHardware: Minecraft Tool Lets You Create Scale Replicas of Real-World Locations](https://www.tomshardware.com/video-games/pc-gaming/minecraft-tool-lets-you-create-scale-replicas-of-real-world-locations-arnis-uses-geospatial-data-from-openstreetmap-to-generate-minecraft-maps)
+## Structures and villages
 
-[XDA Developers: Hometown Minecraft Map: Arnis](https://www.xda-developers.com/hometown-minecraft-map-arnis/)
+You can add Minecraft's own structures, from dungeons and shipwrecks to strongholds under cities. Villagers can live in real villages. Both are off until you turn them on, and need Java Edition. Some structures need the files of your own Minecraft installation.
 
-Free to use press assets, including screenshots and logos, can be found [here](https://arnismc.com/presskit/).
+## Files
 
-## :lock: Code Signing Policy
+| System | File | Tested |
+|---|---|---|
+| Windows | zip, not signed, so Windows may warn | not yet on a Windows PC |
+| Linux | program | yes |
+| Android | APK for 64-bit phones | beta 2 on one phone |
+| iPhone and iPad | IPA without a signature, iOS 14 or newer. You sign it with your own Apple account, for example with AltStore | starts in Apple's simulator, not yet on an iPhone |
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+Back up a world before you open it with a new version.
 
-The Windows executable is built from this repository by the [release workflow](.github/workflows/release.yml) on GitHub-hosted runners and is only signed after a maintainer approves the signing request. All roles (committer, reviewer and approver) are held by [louis-&#8288;e](https://github.com/louis-e).
+## What this beta asks the internet for
 
-Privacy policy: https://arnismc.com/privacypolicy.html
+Buildings without a height on the map get one from tiles.mineplus.net. The server sees which map tiles your area needs. You can turn this off with `--mineplus-heights=false`.
 
-## :copyright: License Information
-Copyright (c) 2022-2026 Louis Erbkamm (louis-e)
+The live world downloads the Minecraft server and, if it is missing, the matching Java from Mojang. Together that can be more than 150 MB. Arnis asks you to accept the Minecraft EULA first.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Each player gets a book about the world on the first join. `--start-book=false` turns it off.
 
-http://www.apache.org/licenses/LICENSE-2.0
+All new commands are in [docs/CLI.md](docs/CLI.md).
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.[^3]
+## Credits and licence
 
-The Luanti block-name mapping in `src/luanti_block_map.rs` is derived from [MC2MT](https://github.com/rollerozxa/MC2MT) by rollerozxa and is licensed under the GNU Lesser General Public License v2.1 or later. The full attribution and license header are preserved in that file.
-
-The building data Arnis fetches for detailed buildings is not covered by this license; it is published under its own terms: https://tiles.arnisproject.com/entries/v1/TERMS.txt
-
-Hytale is a trademark of Hypixel Studios. Arnis is not affiliated with or endorsed by Hypixel Studios.
-
-Download Arnis only from the official source https://arnismc.com or https://github.com/louis-e/arnis/. Every other website providing a download and claiming to be affiliated with the project is unofficial and may be malicious.
-
-The logo was made by @nxfx21.
-
-NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
-
-
-[^1]: https://en.wikipedia.org/wiki/OpenStreetMap
-
-[^2]: https://en.wikipedia.org/wiki/Arnis,_Germany
-
-[^3]: https://github.com/louis-e/arnis/blob/main/LICENSE
+Arnis is made by Louis Erbkamm and its contributors. Advanced features by Teddy563 from the Mineplus project. Code and landmark models are under the Apache License 2.0. Map data © OpenStreetMap contributors. The other sources are listed in the app under Credits.
