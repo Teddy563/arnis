@@ -57,7 +57,6 @@ Compared with the main version of Arnis from 31 December 2026 (6343e5f29).
 - The Windows file has not been tried on a Windows PC, and the Android app of this beta not on a phone
 - In southern Italy, Regional Style brings little, and Ostuni looks worse than in 3.6.0
 - The iPhone and iPad file has no signature, and has only been started in Apple's simulator
-- The live world ignores `--crust` in land it builds while you play, so the ground there is solid
 - The live world cannot use Regional Style yet
 - In the live world, a teleport far into unbuilt land is refused at first. Wait a few seconds and try again
 - The 3D view of the map is not in this version
